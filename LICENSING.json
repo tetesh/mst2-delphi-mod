@@ -140,7 +140,7 @@
       "classification": "licensing-instrument",
       "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
       "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
-      "sha256_at_inventory": "30a2cf57d55646ac824e9881a939db47bd4275c0da8f638c25b76c5996b72b51"
+      "sha256_at_inventory": "f68286a81c05579b8e71ca49ac0d31f5c897ff766052201245cf78103aea54a4"
     },
     {
       "path": "docs/README.md",

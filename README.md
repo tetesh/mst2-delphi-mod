@@ -47,7 +47,7 @@ These observations do not verify every maneuver type or every app version. CarPl
 | AID | `5NA920790D`, SW `1701` / HW `508` |
 | Phone integration | Android Auto |
 
-The two prepared MU0883 profiles, EU/17263 and NAR → EU/17264, are **experimental and not vehicle-tested**. The converted profile requires EU software; it does not support stock NAR software.
+The release supports installation on **NAR → EU MU0883**, factory variant `17264`. This combination was vehicle-tested with AID `17A920790D` in closed testing. The compatibility matrix lists the tested versions. The factory EU/17263 MU0883 profile remains experimental. With `profile=auto`, the installer selects the converted profile when its EU software and NAR factory identity match.
 
 The installer selects a **HU profile**, not an AID model. Check the [compatibility matrix](docs/en/PROJECT-compatibility-matrix.md) for your HU and AID combination; successful profile selection alone does not establish cluster support.
 

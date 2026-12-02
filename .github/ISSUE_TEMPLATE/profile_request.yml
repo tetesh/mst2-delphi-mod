@@ -1,0 +1,42 @@
+name: New profile or compatibility report
+description: Propose a HU profile or report a new HU/AID combination you tested.
+title: "[Profile] "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Read the [compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md)
+        first. Share only redacted device facts or test excerpts. Leave firmware images,
+        complete backups, VINs, serial numbers, and keys out of the issue.
+  - type: input
+    id: hu
+    attributes:
+      label: Head-unit identity
+      description: Enter the model, full software train/MU, equipment class, factory variant ID, factory region, and any change of firmware region.
+      placeholder: "Delphi MST2, MST2_EU_VW_P0883D / MU0883, STD2Plus, 17263, EU/VW"
+    validations:
+      required: true
+  - type: input
+    id: aid
+    attributes:
+      label: AID model and firmware
+      description: Enter the part number, software and hardware versions, or say unknown.
+    validations:
+      required: true
+  - type: dropdown
+    id: testing
+    attributes:
+      label: Testing performed
+      options:
+        - Untested
+        - Build or stand only
+        - Tested in a vehicle
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Version, results and evidence
+      description: Enter the release or commit, verified features, failures and supporting links or redacted excerpts. For an untested request, describe the intended combination.
+    validations:
+      required: true

@@ -13,6 +13,10 @@ Every proposed profile or feature needs an explanation, suitable tests, English 
 
 Каждый новый профиль или функция должны сопровождаться объяснением, подходящими тестами, документацией на английском и соответствующими записями совместимости. Перевод на русский необязателен: его могут подготовить мейнтейнеры. Разделяйте результаты хоста/стенда и наблюдения в машине. Изменения общего кода требуют проверки существующих профилей: работа нового устройства сама по себе не подтверждает сохранность старого.
 
+CI checks the tracked file inventory, local documentation links, profile startup files and host tests. After staging your changes and updating `SOURCE_MANIFEST.json`, run `python3 -B tools/check_source_tree.py` from a Git checkout. See the [CI workflow](.github/workflows/ci.yml) for the other commands.
+
+CI проверяет список файлов и хеши, локальные ссылки, файлы запуска профилей и тесты на компьютере. Добавьте изменения в индекс Git, обновите `SOURCE_MANIFEST.json` и запустите `python3 -B tools/check_source_tree.py` из Git-копии проекта. Остальные команды приведены в [настройке CI](.github/workflows/ci.yml).
+
 Do not submit keys, VIN/FEC data, personal backups, proprietary firmware/SDK archives, credentials or unsanitized logs. Use the applicable grant in [LICENSE.md](LICENSE.md), preserve upstream notices and identify any different origin. Contributors retain their rights; a contribution does not authorize maintainers to grant commercial permission on their behalf. Release distribution clearance for excluded/OEM inputs remains separate.
 
 Не присылайте ключи, VIN/FEC, личные бэкапы, архивы закрытых прошивок/SDK, учётные данные или необезличенные журналы. Используйте применимую лицензию из [LICENSE.md](LICENSE.md), сохраняйте чужие уведомления и указывайте другое происхождение. Участники сохраняют свои права; вклад не даёт мейнтейнерам полномочий выдавать коммерческие разрешения от их имени. Право распространять исключённые/OEM-входы полного релиза проверяется отдельно.

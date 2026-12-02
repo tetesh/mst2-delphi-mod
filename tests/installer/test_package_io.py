@@ -32,7 +32,7 @@ class PackageIOTest(unittest.TestCase):
         cls.binary = Path(temp.name) / 'package-io'
         cls.engine = Path(temp.name) / 'installer-engine'
         cc = shlex.split(os.environ.get('CC', 'cc'))
-        flags = cc + ['-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic']
+        flags = cc + ['-std=c99', '-D_XOPEN_SOURCE=700', '-Wall', '-Wextra', '-Werror', '-pedantic']
         flags += shlex.split(os.environ.get('PACKAGE_IO_CFLAGS', ''))
         for source, output in [('installer/package_io.c', cls.binary), ('installer/install_engine.c', cls.engine)]:
             subprocess.run(flags + [str(RELEASE / source), str(RELEASE / 'installer/sha256.c'),

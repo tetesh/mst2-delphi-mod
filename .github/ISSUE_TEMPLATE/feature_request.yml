@@ -1,0 +1,22 @@
+name: Feature request
+description: Propose a new feature or an improvement to an existing one.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case and expected behavior
+      description: Describe what you are trying to do and how the feature should behave.
+    validations:
+      required: true
+  - type: input
+    id: scope
+    attributes:
+      label: Affected HU/AID or phone integration
+      description: Give the models or profile if known.
+  - type: textarea
+    id: verification
+    attributes:
+      label: How could it be verified?
+      description: Describe useful test scenarios, references or representative examples.

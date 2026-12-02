@@ -38,7 +38,7 @@ class IdentityPolicyTest(unittest.TestCase):
         cls.selector = path / "package-io"
         cls.engine = path / "installer-engine"
         flags = shlex.split(os.environ.get("CC", "cc"))
-        flags += ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic"]
+        flags += ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic"]
         flags += shlex.split(os.environ.get("IDENTITY_POLICY_CFLAGS", ""))
         for source, output in (
             ("installer/package_io.c", cls.selector), ("installer/install_engine.c", cls.engine),

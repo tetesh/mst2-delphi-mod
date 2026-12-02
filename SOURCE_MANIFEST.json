@@ -6,6 +6,26 @@
       "sha256": "9771802711659007990608387267408af45858150ec3f610eb02369fc4ee1519",
       "bytes": 138
     },
+    ".github/ISSUE_TEMPLATE/bug_report.yml": {
+      "sha256": "b74d718579cc95893bcfae0397cb46391d1e7804ff2a468f5507f62fad849e4f",
+      "bytes": 1603
+    },
+    ".github/ISSUE_TEMPLATE/feature_request.yml": {
+      "sha256": "012850ebba4204c37edc8e71c8333082c5f2c450ec692991872c3d8a64dedcc2",
+      "bytes": 703
+    },
+    ".github/ISSUE_TEMPLATE/profile_request.yml": {
+      "sha256": "6a5b1a6148f5121558442efaf64c8dad1fb2082f1bd570ac4cd94c5ddf58a897",
+      "bytes": 1577
+    },
+    ".github/pull_request_template.md": {
+      "sha256": "fccc2987ec4c075f4cb3968d5bf3219bafc384378e2b81e662e8bf0ada4f0b1f",
+      "bytes": 1034
+    },
+    ".github/workflows/ci.yml": {
+      "sha256": "bb3eeb6d4b8460f04a64ff461017bf0f34c71f2fdfef56f61ed70027ca04bf61",
+      "bytes": 1458
+    },
     ".gitignore": {
       "sha256": "443603ead46249cf0a9e5725f65a5151e01fd2509aa6eb426d3fe1333a1a316e",
       "bytes": 165
@@ -19,8 +39,8 @@
       "bytes": 4618
     },
     "CONTRIBUTING.md": {
-      "sha256": "c4e5be162af92f60e332891a0ec848ec1a18066ba5033d99ad41ac43f241f7d2",
-      "bytes": 5202
+      "sha256": "4be49c23ac68b74460f6540e26bdc9fd8f450e0546a15d23a1e387f520faf26b",
+      "bytes": 5988
     },
     "LICENSE.md": {
       "sha256": "08a383046e661f570a5fcf56732e5aba9258ca8bd8c79ea111071c880105d65d",
@@ -43,8 +63,8 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "3e24497cce2b28e90708c86068c3fa3ba3e3c603e7bc996e02fb5fd8ab9c210c",
-      "bytes": 174456
+      "sha256": "4117cdbcefdd8f7e9fcc84fdc6dc92c48bee5a9bc0293346df8def1a99071141",
+      "bytes": 176855
     },
     "README.md": {
       "sha256": "66f0f8d863d7ce5d5d598598a9c8bfd35fd9e51b8dac1ee5b543b969d5621928",
@@ -1575,8 +1595,8 @@
       "bytes": 20784
     },
     "tests/installer/test_engine.py": {
-      "sha256": "3801ead6c92d14118bdb6244e32b4312ac83e2ccb70e5e10aa68b388f6f0a889",
-      "bytes": 57350
+      "sha256": "52311f2e12b1a75d87f5452c6b602b31133544db63a40f9f597616eb296b321f",
+      "bytes": 57373
     },
     "tests/installer/test_identity.py": {
       "sha256": "6507999deefa04ce0c2bca6242b43420bed58dbdcc0db1e5c87a3eb4f86f26ea",
@@ -1587,12 +1607,12 @@
       "bytes": 6154
     },
     "tests/installer/test_identity_policy.py": {
-      "sha256": "c0ced20a9a47927891171f78d628584b4a78d32f24da07d73df3db3ecce56d12",
-      "bytes": 12379
+      "sha256": "4764c5040698d89524f8c3fe33a30887f889ca6e69b73df6c79a304e90a8e9c9",
+      "bytes": 12402
     },
     "tests/installer/test_package_io.py": {
-      "sha256": "21a450f56f997e9e0c85106c6f6b8b3c543f024510ef747be0daef17170774ec",
-      "bytes": 21436
+      "sha256": "99adc20bce1e3ef0df6c1cccfd2a9355ab8d127071a587173e1b9923ac79898e",
+      "bytes": 21459
     },
     "tests/navigation/test_java_rebuild.py": {
       "sha256": "8b0f0b4cd0616d16a82b1451f32559f0fb329a8ee61abb48a47b45092f1974c5",
@@ -1657,6 +1677,10 @@
     "tools/build_video.py": {
       "sha256": "4de71338be3410b28504e42523136c6c99bcfcffc6ee637179ebec1ea140f3d5",
       "bytes": 29843
+    },
+    "tools/check_source_tree.py": {
+      "sha256": "204e3a2078715856bb36c5fb297bc7341990e74955ba8909c3a2aca487b963f2",
+      "bytes": 3885
     },
     "tools/java_archive.py": {
       "sha256": "c1c8489a52363e4c21e657bdf1211c998006b50da2a5913ec565ec557f67f101",

@@ -37,9 +37,27 @@ body:
       description: Include the SD slot and config mode for installer issues, or the exact build command for build issues.
     validations:
       required: true
+  - type: input
+    id: phone_and_app
+    attributes:
+      label: Phone and app versions (optional)
+      description: Include the phone model, Android and Android Auto versions, the affected app, and whether the connection is wired or wireless if relevant.
+    validations:
+      required: false
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen? (optional)
+      options:
+        - Every time
+        - Intermittently
+        - Observed once
+    validations:
+      required: false
   - type: textarea
     id: diagnostics
     attributes:
-      label: Redacted diagnostic excerpt
-      description: Include the relevant entry status, error lines, or build failure. Leave blank if no log is available.
-      render: text
+      label: Redacted logs and screenshots (optional)
+      description: Paste the relevant entry.status or error lines. For an intermittent issue, include the approximate time of the failure within the boot. You can also attach a redacted screenshot or short log excerpt.
+    validations:
+      required: false

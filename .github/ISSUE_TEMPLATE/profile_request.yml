@@ -34,9 +34,16 @@ body:
     validations:
       required: true
   - type: textarea
-    id: evidence
+    id: results
     attributes:
-      label: Version, results and evidence
-      description: Enter the release or commit, verified features, failures and supporting links or redacted excerpts. For an untested request, describe the intended combination.
+      label: Version and results
+      description: Enter the release or commit and describe the features that worked or failed. For an untested request, describe the intended combination.
     validations:
       required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Compatibility evidence (optional)
+      description: Add a relevant PR or commit, redacted identity or installer output, or photos that demonstrate the reported result.
+    validations:
+      required: false

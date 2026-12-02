@@ -19,4 +19,11 @@ body:
     id: verification
     attributes:
       label: How could it be verified?
-      description: Describe useful test scenarios, references or representative examples.
+      description: Describe useful test scenarios and what would count as success.
+  - type: textarea
+    id: references
+    attributes:
+      label: Related issues and examples (optional)
+      description: Link related issues or documentation, or attach a redacted screenshot that illustrates the requested behavior.
+    validations:
+      required: false

@@ -7,16 +7,16 @@
       "bytes": 138
     },
     ".github/ISSUE_TEMPLATE/bug_report.yml": {
-      "sha256": "b74d718579cc95893bcfae0397cb46391d1e7804ff2a468f5507f62fad849e4f",
-      "bytes": 1603
+      "sha256": "6cf16e48d8ae1bb8ad8300609e39d36a598b3095addb0b8bdd4fcf0e9089c601",
+      "bytes": 2259
     },
     ".github/ISSUE_TEMPLATE/feature_request.yml": {
-      "sha256": "012850ebba4204c37edc8e71c8333082c5f2c450ec692991872c3d8a64dedcc2",
-      "bytes": 703
+      "sha256": "8a6ec849619842da267ea3c7e5bbcd0956688bd622551e349184c57c573ab387",
+      "bytes": 971
     },
     ".github/ISSUE_TEMPLATE/profile_request.yml": {
-      "sha256": "6a5b1a6148f5121558442efaf64c8dad1fb2082f1bd570ac4cd94c5ddf58a897",
-      "bytes": 1577
+      "sha256": "16835f5f940c56fe5f046027fdbf2dba8a49d8ce4c6adb4d93a2d51703912cf1",
+      "bytes": 1816
     },
     ".github/pull_request_template.md": {
       "sha256": "fccc2987ec4c075f4cb3968d5bf3219bafc384378e2b81e662e8bf0ada4f0b1f",
@@ -63,7 +63,7 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "4117cdbcefdd8f7e9fcc84fdc6dc92c48bee5a9bc0293346df8def1a99071141",
+      "sha256": "57449171c34637566d29e0762051a9239683b3cf234e364b60316ad63b065c80",
       "bytes": 176855
     },
     "README.md": {

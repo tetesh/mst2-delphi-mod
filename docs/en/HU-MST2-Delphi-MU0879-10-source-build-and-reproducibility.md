@@ -1,5 +1,7 @@
 # Delphi MU0879: source builds and reproducibility
 
+The verified full build ran on macOS arm64 with Python 3.15.0, zlib 1.2.12 and Azul Zulu 8.78.0.19 (`1.8.0_412-b08`). Start with the [input checklist](PROJECT-build-inputs.md) and the [pinned Java inputs](../../src/navigation/README.md#external-inputs). `--portable` selects the video build and its generated inputs. Full-build verification covers the host configuration above.
+
 ## Source tree
 
 This tree contains project C/C++, Java, ASM generators, shell scripts, templates, editable slate resources and tests. Shared algorithms have one home; firmware bindings reside in `src/platform/delphi/`. Some internal filenames/functions retain their existing names for exact reproduction; they are not user-package versions.
@@ -27,7 +29,7 @@ The SDK and factory programs are not project-owned sources. Supply them explicit
 - ARM GCC/G++ and binutils. The validated configuration uses GCC16.2.0 and binutils2.47. ABI flags are part of the contract, not interchangeable optimization choices.
 - Factory AndroidAuto, GAL and ClusterServices for the selected MU. Reference-libc and SDK-libc inputs have distinct roles/pins; equal filenames do not justify substitution.
 - FFmpeg6.1.5 with pinned configuration and project adaptations. [Preparation and limits](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md). The source patch, preparer, offline dependency builder and assembler wrapper are included; upstream source archives and the SDK remain external inputs. The dependency recipe can rebuild its configure-time x264 from source.
-- The portable build generates `test.ts` from the “Connect your phone” slate using the existing MPEG-TS packetizer and production tables. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [Generator](../../tools/video_encode_slate.py)
+- The portable build encodes the slate as H.264 and packages it into `test.ts` using the production MPEG-TS packetizer. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 encoding](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
 - J9/OEM Java API, DSI, ASM and JDK. No previously modified project JAR or opaque project object is required as a build input.
 
 Create a separate local JSON from the [example](../../tools/build-config.example.json). Keep actual paths, logs and outputs outside this project. The AID AES key, VIN, FEC, personal backups and account details are not build inputs and are not included.
@@ -47,7 +49,7 @@ The output must be new and outside the project. Select a corresponding ID for MU
 
 The driver builds four installer helpers, the project Thumb handler, early ARM helper, utility/JNI, video/MOST, Java and AA/media/launchers. It then creates a **verification runtime tree**, not an SD installer or ZIP. The report compares all 35 installed files against the reference profile. A portable build accepts the regenerated hashes for the codec, its dependent launch files and the test clip and metadata. The other runtime files and the four installer helpers must match their pinned hashes.
 
-`BUILD_COMPARISON.json` records each file's source, role and hash. Child `BUILD.json`, `java-build.json`, command lists and logs explain component builds. For direct byte comparison against extracted accepted files, append:
+`BUILD_COMPARISON.json` records each file's source, role and hash. `pass: true` means the profile checks passed, including the permitted regenerated hashes for six runtime files in portable mode. For whole-archive identity, compare the finished ZIP's SHA-256 with the reference or use `tools/package_sd.py --reference`. For a byte and mode comparison against extracted runtime files, append the following to the profile build command:
 
 ```sh
 --reference-profile /reference/profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263

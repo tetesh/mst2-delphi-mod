@@ -21,7 +21,7 @@ Read the [profile schema](PROJECT-profile-schema.md), [porting walkthrough](HU-M
 2. Create `profiles/<new-ID>/` from the closest verified example. Keep the directory name, `profile.json` `id`, `build.json` `profile_id` and matrix ID references consistent; include the actual factory variant in the profile name.
 3. Set observed `target` and `component_types`, retaining the distinction between factory and software regions. Keep `firmware_adapter`, `mu_version`, `components` and `video_profile` bound to the implementation actually verified. Copy/adapt `diagnostics.json` only for sources that exist on the new combination.
 4. Explain all destination files, modes, hashes and monitored CRC32/size conditions. Relative payload paths stay under the profile. The source checkout does not contain a ready payload or create it by copying another profile's ID.
-5. Add positive/negative identity cases and a new matrix/report row initially marked `UNTESTED` or `STAND_ONLY`. Build, then validate the exact installer archive and device behavior before promoting the row. Source verification alone does not produce that archive.
+5. Add identity cases that should match and cases that should be rejected. Add the HU profile to the matrix and link any available bench results. Package the SD archive and test that exact build in the vehicle before recording a vehicle result for the release.
 
 ## Understand and reproduce the baseline
 
@@ -60,13 +60,25 @@ Use the documented command/input requirements in the [AA/media guide](HU-MST2-De
 
 Select meaningful regression checks for the component rather than repeating every expensive build for prose changes. For shared runtime changes, build/check all affected declared profiles and preserve their integrity conditions. Record unexecuted tests and unavailable dependencies. Component checks do not prove a full device boot or physical AID image.
 
+<a id="compatibility-evidence"></a>
+
 ## Profile and feature evidence
 
-Each new combination needs a row and report in the [compatibility matrix](PROJECT-compatibility-matrix.md). Include full software train/MU, factory variant and region, software region, component class/types, profile ID, AID part/software and phone source. Do not equate an identical MU number with an identical interface.
+**Add a row for a new HU profile.** Link its `profile.json` and copy the installed software train, MU, factory region, variant and class from it. A new profile can be listed before vehicle testing. Keep the table label short and use the exact profile ID in its JSON and report.
 
-For a profile, verify matching and rejection controls, install, update preserving the first backup, complete removal and same-SD reinstall. For runtime changes, check map/slate, guidance/media as applicable, phone reconnection, tab switching, AID OFF/ON and cold-start behavior. Preserve the distinction between local transmission, receiver response and an actually displayed image.
+**Add a column for a new mod release.** For each tested profile, put the result in that release’s cell and link its [validation report](PROJECT-validation-summary.md). Use ✅ for scenarios tested successfully in a vehicle with that build, 🧪 for bench checks, ❌ for a reproduced failure and — when there is no result. Use ↗ to point to a vehicle result on an earlier release for the same HU profile, video profile and AID. When another AID is tested with an existing video profile, add its model and known software and hardware versions to the AID list below the [matrix](PROJECT-compatibility-matrix.md).
 
-Use `UNTESTED`, `STAND_ONLY`, `PARTIAL`, `WORKS` or `FAIL` with an explicit scope. A prepared profile stays untested until its combination has evidence. New functionality must list which existing combinations were checked and which remain untested. Update English documentation in the same contribution. Russian translation is not required from contributors; maintainers can add it.
+For unreleased builds, record the tested commit and results in the PR or a linked report. Add a version column when preparing the release. A successful build establishes that the artifact was built. Use 🧪 for checks that executed on the host or bench and describe their scope in the report.
+
+Each report records:
+
+- **Build and environment.** Test date, mod version or commit, archive SHA-256 when available, profile ID, HU hardware and identity, starting software and activator, and any relevant existing mods.
+- **Vehicle setup.** AID model, known software/hardware version and required module 17 coding. Record the phone integration and the app or device versions relevant to the result.
+- **Evidence and limits.** Record vehicle and bench results separately. Link sanitized logs, photos or a PR where available. Mark scenarios as `PASS`, `FAIL`, `NOT_TESTED` or `N/A`. Include the measurement method if you report measured FPS, bitrate or latency.
+
+For installer changes, cover profile matching and rejection, installation, backup preservation during updates, rollback, removal with original permissions restored and same-SD reinstall. Record recovery from an interrupted operation if tested. For runtime changes, cover the relevant display, guidance and media scenarios, phone reconnection, AID view changes, AID power cycling, cold and late startup, and diagnostics with or without SD. For navigation guidance, name the app and record which maneuver or destination data appeared. For a new feature, list the existing combinations checked and any gaps in coverage.
+
+Update the English documentation and compatibility records in the same contribution. Maintainers can add Russian translations. Keep VINs, serial numbers, phone numbers, full backups and other private material out of public reports.
 
 ## Proposed PR/MR description
 
@@ -88,7 +100,9 @@ Host and stand checks; vehicle observations; negative controls;
 existing-profile regressions; skipped or unexecuted checks.
 
 ## Documentation and compatibility records
-Updated English articles and matrix/report IDs. Translations are optional.
+Updated English articles, HU profile IDs, and the tested mod version or commit.
+Link the updated matrix cells for releases and the reports or evidence for the tests.
+Translations are optional.
 
 ## Limitations and provenance
 Known issues, external dependencies and code/resource origin.

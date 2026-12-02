@@ -15,12 +15,12 @@
       "bytes": 884
     },
     ".github/ISSUE_TEMPLATE/profile_request.yml": {
-      "sha256": "16835f5f940c56fe5f046027fdbf2dba8a49d8ce4c6adb4d93a2d51703912cf1",
-      "bytes": 1816
+      "sha256": "dd125d4826e02885090c0700080ca6a621f4e387ce3e4b5b9224c79125ea9ca2",
+      "bytes": 1928
     },
     ".github/pull_request_template.md": {
-      "sha256": "fccc2987ec4c075f4cb3968d5bf3219bafc384378e2b81e662e8bf0ada4f0b1f",
-      "bytes": 1034
+      "sha256": "725f90006a8fdbb4ba441ff4007ba9bee031503316e1b797d263e4ace83bd0d5",
+      "bytes": 1319
     },
     ".github/workflows/ci.yml": {
       "sha256": "bb3eeb6d4b8460f04a64ff461017bf0f34c71f2fdfef56f61ed70027ca04bf61",
@@ -31,16 +31,16 @@
       "bytes": 165
     },
     "AGENTS.md": {
-      "sha256": "4bbd00f83548b36ea21d141088b67e56f335f38e2cf11fc0284d86d574d1ed8a",
-      "bytes": 1987
+      "sha256": "f6fb1a79e872333ecb3edc7843c570ac0b0183a5a98dae5068c041ae004cd658",
+      "bytes": 2101
     },
     "COMMERCIAL-POLICY.md": {
       "sha256": "b5dd2fbe680263e77b33e8f8d39548df09b48e9e2e5c4af4b0798153410c1f1d",
       "bytes": 4618
     },
     "CONTRIBUTING.md": {
-      "sha256": "4be49c23ac68b74460f6540e26bdc9fd8f450e0546a15d23a1e387f520faf26b",
-      "bytes": 5988
+      "sha256": "097f72508ccc866dc7e17c1af2c33d71d5337cb844a10f25244af74fcad4e27e",
+      "bytes": 5996
     },
     "LICENSE.md": {
       "sha256": "08a383046e661f570a5fcf56732e5aba9258ca8bd8c79ea111071c880105d65d",
@@ -63,20 +63,20 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "c00a5dfc0fdd5c9d6f1823020bc8a4ce0ccd0b92e29d8183c4781f3c3c1c717e",
+      "sha256": "ae7ecd535d510f7151a305c0787284b6c645b4d0e32d5e15be18c0e1b953f86e",
       "bytes": 176855
     },
     "README.md": {
-      "sha256": "4f67c2661e03ad1b8f1d053b6aa6726c1fb8e5715f01b19ccca5536983bd4c27",
-      "bytes": 11096
+      "sha256": "b5f4448c447b3443f0f8c923e1aeea79ce2ad4d1de833a51abebf5167d8948b3",
+      "bytes": 10680
     },
     "README.ru.md": {
-      "sha256": "b95d94237597279b04f5e3537bf1798442d8a55a58675d436aa1ef2156635aa1",
-      "bytes": 17938
+      "sha256": "b59c5af4d5336de746ff2118e205323597203252a8094dee241ec42580ea28e5",
+      "bytes": 17357
     },
     "THIRD_PARTY_NOTICES.md": {
-      "sha256": "f68286a81c05579b8e71ca49ac0d31f5c897ff766052201245cf78103aea54a4",
-      "bytes": 5333
+      "sha256": "3b8829529b3518241b7f052843fce07af8808bb84ed6cd2fafd3ff28e47ecfe9",
+      "bytes": 5889
     },
     "docs/README.md": {
       "sha256": "c34e1be158431111c29e3fec5e6bea1d800df3e9cacc6ee36d53e123e3aeed55",
@@ -99,16 +99,16 @@
       "bytes": 6893
     },
     "docs/en/AID-5NA920790D-05-troubleshooting.md": {
-      "sha256": "8b02837e509ce80ca57bf67576ac212517452bc9c09192d2fa2cd461a53dc3a6",
-      "bytes": 4688
+      "sha256": "942ec70a7ea40aa8c5e598acf50d8b7586cc3f25f9877b87e3d9224fb8d92c75",
+      "bytes": 4548
     },
     "docs/en/HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md": {
       "sha256": "666e5a52de955d3ac561ffa88b2290b0993970e35121ee94320f0565cd94d9b8",
       "bytes": 5992
     },
     "docs/en/HU-MST2-Delphi-MU0879-02-identity-and-variants.md": {
-      "sha256": "5234730241f3584c17f6c11c018600a1908a946e916aaa2471a216811d75e8dc",
-      "bytes": 3633
+      "sha256": "9e164de775fa58e808631e02f4c8a47495287c4d08468018da64276a3461b9e2",
+      "bytes": 3668
     },
     "docs/en/HU-MST2-Delphi-MU0879-03-startup-and-navsd.md": {
       "sha256": "01317be12860961bfb5aabe3652d5c2c493a03c7daed40d08d78c3ed9c787c1a",
@@ -119,64 +119,64 @@
       "bytes": 4684
     },
     "docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "925bd5fe07b25689a6a8f6cf24d0d507ae5753b4eb6e13b0c4d99793c4c6db96",
-      "bytes": 10378
+      "sha256": "e2fdb28f9de7ca41afc18e468ec1577b36fa2064c304f8217634a9d1849f7465",
+      "bytes": 10501
     },
     "docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "5e572c23547feb55cae590294d80acdb514c0ca02a6deb127e51e49ffd555cc1",
-      "bytes": 16843
+      "sha256": "55e47becdef2d15e3da710ddade7b1cd5068c75cc52106819acba5a46a1b961e",
+      "bytes": 16787
     },
     "docs/en/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
-      "sha256": "ed7bd0f65ac53cd619e514eef6fd9e83359bd576b0b0ec767af5188f3136a07e",
-      "bytes": 10198
+      "sha256": "2e7e13945d1a91abffd6c9c84176c9a939012c192c0c41b4cd045f4530cf2fbc",
+      "bytes": 10193
     },
     "docs/en/HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md": {
-      "sha256": "fb48ef71826776d772a4a8d3378c320f63c5eb74563a86b22b1fa2a914a4bf09",
-      "bytes": 8847
+      "sha256": "f12d5f8166c2fc7c6e5ca976327e270ef569a678b8c1b626aaf987d7841d2c0e",
+      "bytes": 9231
     },
     "docs/en/HU-MST2-Delphi-MU0879-09-navsd-and-guidance-internals.md": {
       "sha256": "eb2cffbc607d60e2811f756055868db3ddc724acbc8ad2c33c3d9b81c6290c3d",
       "bytes": 10677
     },
     "docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "cfa5495db214de75c0a622d6b6b2b1644d5c87f31a19b51517ae59e29e63853d",
-      "bytes": 10230
+      "sha256": "726d4d4fea89373fdf40370fd2bb2919aef842ed905cfc1abd29e9673f9f61aa",
+      "bytes": 10999
     },
     "docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
-      "sha256": "5eee34d17aef6b728598211f33c2e97dffc7609763259bb23887eaa25b9e8ebb",
-      "bytes": 6102
+      "sha256": "76269570b40f879144ae2271088fded5cac522fe94ac815aa26ec51eb432ef9e",
+      "bytes": 6077
     },
     "docs/en/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md": {
       "sha256": "05affd2779e08318c39ffb581b8e5895c4fdb3c22db8b872ddd063f4c36dbea7",
       "bytes": 5576
     },
     "docs/en/PROJECT-build-inputs.md": {
-      "sha256": "84f7e25f403fc81a4762bdf69552c45696f74f99ef9fcfbf8c8d177d64a3223e",
-      "bytes": 15204
+      "sha256": "7e6f28a9405708e5899e0661b90ea4dcbb4ff6c164fd1a424323f957c223df48",
+      "bytes": 14595
     },
     "docs/en/PROJECT-compatibility-matrix.md": {
-      "sha256": "ff92d2bfe2b4b606060e8637a2467026a54b6b733c8e8d4f3716a76bbbcee1ee",
-      "bytes": 9558
+      "sha256": "05d3e5bb6cf54828ab7e6ada878d705a979e04ea61249df9218c5122ee549f6d",
+      "bytes": 3009
     },
     "docs/en/PROJECT-contributing.md": {
-      "sha256": "0674dbe14b32309ac5409241ce44da919bc36a83f9b7d20a3d95deac713281a3",
-      "bytes": 10997
+      "sha256": "ab62008916f1ad5a5e13969b1eb689e1d680c8332e8191edad90e0de3699a72d",
+      "bytes": 12761
     },
     "docs/en/PROJECT-profile-schema.md": {
-      "sha256": "d8ef289fd8a8e1825d502218aac7d6f33b4d3e80e3ad4518c55dc35f093bb574",
-      "bytes": 4448
+      "sha256": "3b06734ad103b6b97455720513f4111cfd9f916c1bf85ed3f115a1c1e4fbf3c2",
+      "bytes": 4678
     },
     "docs/en/PROJECT-user-guide.md": {
-      "sha256": "338e1c77da51ad47c3c7145696e2db953344f095be3f907c038661a1fed06e48",
-      "bytes": 8781
+      "sha256": "f6bfce1600951ba86f6f5653625550cdd36e1948c64eb851652b496ac990fd6d",
+      "bytes": 10336
     },
     "docs/en/PROJECT-validation-summary.md": {
-      "sha256": "cbc47b3b5430c44a3c2f3813a03f4c5672493ee6061f9b44f77f392b02852592",
-      "bytes": 4518
+      "sha256": "fb754ca87d42c8dab1ddf5faeac9e982aa52b16923623613a1866702ab56716e",
+      "bytes": 4398
     },
     "docs/en/README.md": {
-      "sha256": "a6c630894a8a859b152a79cf54dfa9f9dd100acd1870741b3e478289919a7f5d",
-      "bytes": 2939
+      "sha256": "a4cdb2c53dc396793711a0d1290d82024605c2a71d37d4b1de60eb5eb836996f",
+      "bytes": 3522
     },
     "docs/images/aid-connect-phone.jpg": {
       "sha256": "f70ee0aa1af7f0bcb0fb41c3688794e475e171df6b202cf858f6971951657e19",
@@ -223,16 +223,16 @@
       "bytes": 12077
     },
     "docs/ru/AID-5NA920790D-05-troubleshooting.md": {
-      "sha256": "f80e8d5084716f65e9f9abea79cd0e44db304a6f156d318f2bfed0a91dd53c5f",
-      "bytes": 8540
+      "sha256": "312db15f4296a46d3296c9be945cfb602e5899195e2b092c0694593dfb3218d6",
+      "bytes": 8301
     },
     "docs/ru/HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md": {
       "sha256": "10e4b4751fc386bc42c7d5b8e977e93d094b7a2db6a6df0604846271064c40a1",
       "bytes": 9685
     },
     "docs/ru/HU-MST2-Delphi-MU0879-02-identity-and-variants.md": {
-      "sha256": "2b0411f8961b5968543a4d3fc3a99765c3f751e6f4c9beabf24f01f2dcecbd6b",
-      "bytes": 6324
+      "sha256": "3c78dd4ff84dd11eb92305b3abbc0b3d609d5419b880806e5a3931bb8da823fd",
+      "bytes": 6353
     },
     "docs/ru/HU-MST2-Delphi-MU0879-03-startup-and-navsd.md": {
       "sha256": "4df2ef828429d4b265c8bea721d6d162aade623b42bb7bf7bcf8d9235942ba12",
@@ -243,64 +243,64 @@
       "bytes": 8312
     },
     "docs/ru/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "6ae5730e11fdbe2b6183e9f7770796bbf319eac9d11957fcff436fbc232b816b",
-      "bytes": 16584
+      "sha256": "2b6d57db7a5620afe6594665e633ea31d0f108df2e7253c226edc96a192ad5e7",
+      "bytes": 16744
     },
     "docs/ru/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "cf2129e9798256876fc598866b43e56c091604c24ce9a10f6f4f03f2d30473be",
-      "bytes": 25589
+      "sha256": "0c74cabf99f7558a2aa92a47d85ea4f1cb35b597fbb02ad132e4d2ca1699c5bd",
+      "bytes": 25824
     },
     "docs/ru/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
-      "sha256": "2f485a7d450387e527f2d3fb726f7d36e325acf228ce58496fa760fabb0f5b31",
-      "bytes": 16949
+      "sha256": "02bd5d3cb86c9df08d3c2158291fc0d81220f8adc8b452c7b569b18faf02c669",
+      "bytes": 16958
     },
     "docs/ru/HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md": {
-      "sha256": "8bffde42114c67baf716d294ce662d5eabd8da55c99fb6fd6e8f132c58ab2ca2",
-      "bytes": 14113
+      "sha256": "dde162e46a120a19056e96d0aca70fd0fbc51077dc1663d8a1ac2cf94384b38b",
+      "bytes": 14750
     },
     "docs/ru/HU-MST2-Delphi-MU0879-09-navsd-and-guidance-internals.md": {
       "sha256": "2a24ed2afd990294c5e9a6d8a1fdbd368c74cc814923cb9feb841e5fd648821e",
       "bytes": 16873
     },
     "docs/ru/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "3bed92b0421600af48598c8b2463ca7c019aedbe0c21ef807722e459fb230585",
-      "bytes": 16284
+      "sha256": "97c940853174db15687ee47b29c02ce480babc2de0c0482d18c1d86a2b9b964e",
+      "bytes": 17760
     },
     "docs/ru/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
-      "sha256": "b22d4eb34d8c7754ec787e4d7ab0a1384bf6b5681b9e69b38bd1704a6f3383a5",
-      "bytes": 11346
+      "sha256": "4a442b2d041903da689e58adb4f57c8b22437abefe995699ad8249d8325b5e7d",
+      "bytes": 11158
     },
     "docs/ru/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md": {
-      "sha256": "e16da6b64e589a1e794beca3a796434b500686bf7a37fcbef195e9c7b99c367b",
-      "bytes": 9946
+      "sha256": "8b1ea46e05e4a459aeb2939496c67ec572e2823cb122cec72827eafe534ca5e4",
+      "bytes": 10169
     },
     "docs/ru/PROJECT-build-inputs.md": {
-      "sha256": "c0075cc26eea4a687b724d8468779b80aefd386b9dd0a5bbc8c349123f2f48a9",
-      "bytes": 24040
+      "sha256": "fe4bc45328beb7bd09daecbdc98b93847c6220401f9b8aa0779e0d6ea8000788",
+      "bytes": 22778
     },
     "docs/ru/PROJECT-compatibility-matrix.md": {
-      "sha256": "7d07e75894c5114b8e51f275e396178de0947fb5028f962d783f28d61c972d8b",
-      "bytes": 16072
+      "sha256": "da008aee6bcba2e2063d42c2a7a1e663ef9ff31b0d5a65ca4e28a7bcbb1ade31",
+      "bytes": 4105
     },
     "docs/ru/PROJECT-contributing.md": {
-      "sha256": "0bf8b25cdded8934b480113ed8fabb5cc79185b2ef14ad7f7daea74f3e8499cd",
-      "bytes": 18976
+      "sha256": "6174430c746ac2d0d864924ec0d813247bc0b85e48b5137ad1e3a08516f9d449",
+      "bytes": 22025
     },
     "docs/ru/PROJECT-profile-schema.md": {
-      "sha256": "a9da8a6698097530fa7e23502a3fd11267c2a3dde7bd21868f2c635c95bbe7ed",
-      "bytes": 7998
+      "sha256": "829b47b8b346b9428e5194c2c6ad0b9a36763b23eaf833ee61ddeb65fab1f95b",
+      "bytes": 8095
     },
     "docs/ru/PROJECT-user-guide.md": {
-      "sha256": "b44422b97ae333fce45eb5e1c3f8d0388670f6c5e920919f58bba5e2d89a7183",
-      "bytes": 14500
+      "sha256": "bd2faa46a77d0ea75962adb824a1f2983ad1c2ab88bc615f4630cd81d94a4db1",
+      "bytes": 16968
     },
     "docs/ru/PROJECT-validation-summary.md": {
-      "sha256": "7da7046f64ea41868b9949c414e09049aa0159c26eef51b9dcc9056a76372fa1",
-      "bytes": 7530
+      "sha256": "0bc6202d5431c188fa167dbcefa008226e181c649171393cc95c1e8d553d3e95",
+      "bytes": 7436
     },
     "docs/ru/README.md": {
-      "sha256": "eb589b262cd1cd08de8ad46f30afd1639f17781888303acf854c8a427a8d5227",
-      "bytes": 4274
+      "sha256": "0670b9709d492ed75a1bbd1f91fd845f6f76b1210210a5cb79d24d918f9196f0",
+      "bytes": 5240
     },
     "installer/delphi.sh": {
       "sha256": "eca9ac70ca914dc5f41a7b2cc252b0674c187d1435152b2519e64f9ea5b2e44e",

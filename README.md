@@ -37,25 +37,23 @@ These observations do not verify every maneuver type or every app version. CarPl
 
 > **For advanced users and developers only.** This project modifies the head unit's software and is intended for people able to assess compatibility, preserve backups, diagnose failures and restore their device.
 
-**Vehicle-tested reference combination:**
+**Author’s vehicle and reference configuration**
+
+Development and vehicle testing started on this configuration.
 
 | Component | Configuration |
 |---|---|
 | HU | Delphi MST2 STD2Plus Volkswagen |
-| Factory software | `MST2_EU_VW_P0879D` / MU `0879` |
+| Installed software train / MU | `MST2_EU_VW_P0879D` / `0879` |
 | Factory identity | variant `17263`, EU |
 | AID | `5NA920790D`, SW `1701` / HW `508` |
 | Phone integration | Android Auto |
 
-The release supports installation on **NAR → EU MU0883**, factory variant `17264`. This combination was vehicle-tested with AID `17A920790D` in closed testing. The compatibility matrix lists the tested versions. The factory EU/17263 MU0883 profile remains experimental. With `profile=auto`, the installer selects the converted profile when its EU software and NAR factory identity match.
+Find your HU profile and mod version in the matrix. Open the linked test report for the AID model and the scenarios tested. [Compatibility matrix](docs/en/PROJECT-compatibility-matrix.md)
 
-The installer selects a **HU profile**, not an AID model. Check the [compatibility matrix](docs/en/PROJECT-compatibility-matrix.md) for your HU and AID combination; successful profile selection alone does not establish cluster support.
-
-- **Congo (Condo) + Duke MST2 activator:** the installer depends on its SD `delphi.sh` execution capability. The activator is a separate prerequisite and is not included in this project.
-- **A matching HU profile and a compatible AID:** check the [compatibility matrix](docs/en/PROJECT-compatibility-matrix.md). Having a similar model or the same MU number alone does not establish support.
+- **Congo + Duke MST2 activator:** the installer depends on its SD `delphi.sh` execution capability. The activator is a separate prerequisite and is not included in this project.
+- **A matching HU profile and a compatible AID.** The installer matches the installed software and factory identity of the HU. Cluster compatibility is established through vehicle testing.
 - **Compass/navigation enabled in the cluster:** on the reference `5NA920790D SW1701 HW508`, used with a head unit without factory navigation, compass/navigation display must be enabled in module `17 — Dashboard`. This is separate vehicle coding, not an installer action. See the [CarScanner instructions](docs/en/AID-5NA920790D-02-coding-carscanner.md).
-
-The compatibility matrix records which scenarios were verified in a vehicle for each release. [Compatibility matrix](docs/en/PROJECT-compatibility-matrix.md)
 
 ## Install, update or remove
 
@@ -63,7 +61,7 @@ The compatibility matrix records which scenarios were verified in a vehicle for 
 2. Read the latest release notes for supported profiles and upgrade steps. Download the SD ZIP if it is available as a release asset, or build it from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
 
-The reference combination passed clean installation and automatic basic diagnostics in the vehicle. Update, two-phase removal and reinstall were also tested on the stand. [Validation details](docs/en/PROJECT-validation-summary.md)
+The reference combination passed clean installation and automatic basic diagnostics in the vehicle. Update, two-phase removal and reinstall were also tested on the stand. [Vehicle and bench test details](docs/en/PROJECT-validation-summary.md#compat-0006)
 
 ## In the vehicle
 
@@ -96,7 +94,7 @@ The project also shares accumulated knowledge, source code and reproducible tech
 - **Contribute a feature or fix:** [contributor guide](CONTRIBUTING.md), including evidence, regression checks and documentation requirements.
 - **Find what each file does:** [package and source file map](docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md).
 
-**Profile preparation is experimental.** An activator backup and firmware image supply investigation inputs. Another software version or variant can require source-code adaptation, as MU0883 did. Copying a JSON profile and completing a build do not establish device support.
+**Profile preparation is experimental.** Use an activator backup and firmware image to investigate a new target. Another firmware version or variant can require source-code changes. Verify the resulting profile in a vehicle.
 
 Profile definitions live under `profiles/`, common code and firmware adapters under `src/`. Payload paths describe the release layout; ready payload binaries are not stored in profile directories. Build outputs, device backups, private firmware images, keys and internal plans stay outside the source project. The SDK and pinned factory inputs are supplied externally; the [input checklist](docs/en/PROJECT-build-inputs.md#3-identify-inputs-still-read-from-the-project-tree) identifies OEM-derived inputs still read from this tree.
 
@@ -108,7 +106,9 @@ Profile definitions live under `profiles/`, common code and firmware adapters un
 
 Special thanks to **[perkthefox](https://github.com/perkthefox)** for consultations and explanations of how AID works.
 
-**Congo (Condo) and Duke** — authors of the MST2 activator used to enable SD script execution through `delphi.sh`. This provided the deployment entry point used by our installer; the activator remains a separate prerequisite.
+**Congo and Duke** — authors of the MST2 activator used to enable SD script execution through `delphi.sh`. This provided the deployment entry point used by our installer; the activator remains a separate prerequisite.
+
+Thanks to **luka-dev** for [jxe2jar](https://github.com/luka-dev/jxe2jar), the converter used to prepare the factory Java class archive for source builds.
 
 Projects that helped us understand the protocols and platform:
 

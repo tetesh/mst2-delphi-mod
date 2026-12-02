@@ -30,6 +30,10 @@ For subsequent binary releases, use the matching source tag and attach the corre
 
 Do not treat original-program hashes as copyright permission. Do not publish personal device backups or substitute a universal factory image for the user's original backup. The [file map](docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md) distinguishes source-built files, generated data and external inputs.
 
+## jxe2jar
+
+[jxe2jar at `9eeb45bb`](https://github.com/luka-dev/jxe2jar/commit/9eeb45bbf14bf8afe3452c7be96a4d1f0206a286) runs from a separate local checkout when regenerating the Java build input from the factory MU0879 JXE. This is the build baseline described in the [build-input guide](docs/en/PROJECT-build-inputs.md#java-input-from-a-factory-jxe). The converter code is absent from both this source tree and the SD package. No explicit license was found for the converter at that revision. Consult the upstream author before redistributing its code.
+
 ## Research acknowledgements
 
 See the [README acknowledgements](README.md#acknowledgements) for consultations and projects that helped explain Android Auto, BAP, MOST and instrument-cluster operation. Inspection of a project is not itself code incorporation. Reference-only projects are not listed here as licensed dependencies.

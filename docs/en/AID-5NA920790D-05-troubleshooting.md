@@ -20,18 +20,18 @@ These display messages are UI states, not unique fault codes. A diagnosis needs 
 
 ## What makes a useful report
 
-1. Cluster identity and factory HU software version. Do not publish a full VIN or a complete coding dump.
+1. AID part number and software version, installed HU software train and MU, and the mod version. Share only the identifying fields needed for the report.
 2. Startup order: when the HU interface appeared, when AID came up and whether a phone was connected.
 3. Navigation app, route state, selected AID view and whether even the placeholder appeared.
 4. Event order and approximate timestamps: connection, AID off/on, tab change and picture loss.
 5. Fresh BAP/MOST replies, current session identifiers and sender stop reasons. An old ACK does not automatically belong to a new connection.
 6. Input/output frame counters, maximum picture size, overflows, missing ACKs and PTS faults. A process-started counter alone is insufficient.
 
-Save RAM diagnostics before rebooting. An SD card can alter load if heavy logging or video copying is enabled; separate that work from stream startup and bound its size. A missing file does not establish a missing event unless collection itself was validated.
+For a reproducible issue, prepare the diagnostic boot before reproducing it and save the recorded data before your next reboot. RAM-only data is lost on reboot. Check the collection status before drawing conclusions from missing records. [Diagnostic procedure](PROJECT-user-guide.md#diagnostics)
 
 ## Flicker after installation with SD left inserted
 
-If the map repeatedly switches to the placeholder when booting with diagnostic SD, collection and synchronized writes are a possible contributor. Preserve the required logs and wait for confirmed write completion, then check the next normal startup without the card. In the observed case, flicker disappeared without SD and AID OFF/ON recovery worked. This is a useful first check, but causation by a particular collection operation is unproven and the outcome is not guaranteed for every interruption. If symptoms persist without SD, continue with the distinctions in the table above.
+If the map repeatedly switches to the placeholder on a diagnostic boot, SD writes can add load. Wait for collection to finish, save the results and repeat the check on a boot without the card. In the observed case, the flicker disappeared without SD and the map returned after turning AID off and back on. If the flicker persists, use the symptoms table above.
 
 ## Separate data paths
 

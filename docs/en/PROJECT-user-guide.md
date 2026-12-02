@@ -8,30 +8,22 @@ This mod is for advanced users and developers. Check your HU and instrument clus
 
 ## Before installation
 
-- Download the **latest complete SD package from [Releases](https://github.com/tetesh/mst2-delphi-mod/releases)**. Read its release notes for supported profiles, limitations and any special upgrade steps. A source archive is not an installation package.
-- Check your combination in the [compatibility matrix](PROJECT-compatibility-matrix.md). Use the [HU identification guide](HU-MST2-Delphi-MU0879-02-identity-and-variants.md) if needed.
-- The HU must already have the **Congo (Condo) and Duke MST2 activator**, with working SD execution of `delphi.sh`. Install the activator separately.
+- Get the **latest complete SD ZIP** from the release assets, or use a ZIP you built with the release packager. Read the notes for that release for supported profiles, limitations and any special upgrade steps. GitHub’s “Source code” download contains the build inputs tracked by Git. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build an SD ZIP](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+- Identify the HU’s software train, MU version, variant, class and factory region. In the matrix, find your HU row and the column for the version in your SD package. Open the linked report to check which AID model, software and scenarios were tested. [HU identification](HU-MST2-Delphi-MU0879-02-identity-and-variants.md) · [Compatibility matrix for this package version](PROJECT-compatibility-matrix.md)
+- The HU must already have the **Congo and Duke MST2 activator**, with working SD execution of `delphi.sh`. Install the activator separately.
 - **AID coding may be required.** On the tested `5NA920790D` with a HU without factory navigation, compass/navigation display must be enabled. Save the original coding and follow the [CarScanner instructions](AID-5NA920790D-02-coding-carscanner.md). The mod installer does not perform this coding.
 - Other modifications to affected files may be replaced. Complete the removal of another mod that has its own removal procedure before installing. Updating this project does not require uninstalling it first.
 
 Video uses the existing MOST connection between the HU and cluster. The mod does not add missing hardware or wiring.
 
+> [!IMPORTANT]
+> Make sure the vehicle battery is sufficiently charged before starting. Keep the ignition on and avoid cutting power to the HU during installation, updates, rollback, and removal. Reboot the HU when the procedure calls for it. If the ignition is off, keep the driver’s door closed until the operation finishes. Opening it can shut down the HU. [Volkswagen owner’s manual](https://www.volkswagen.co.in/idhub/content/dam/onehub_pkw/importers/in/pdf/Tiguan-User-Manual.pdf#page=243)
+
 ## Prepare the SD card
 
-Before extraction, calculate the download's SHA-256 and compare it with the entry for that ZIP in the release's `SHA256SUMS` attachment. Run `shasum -a 256 /path/to/downloaded.zip` on macOS, `sha256sum /path/to/downloaded.zip` on Linux, or `Get-FileHash -Algorithm SHA256 <path-to-zip>` in PowerShell, replacing the placeholder with your download path.
+Before extraction, calculate the ZIP’s SHA-256. For a release download, compare it with the entry for the ZIP in the `SHA256SUMS` asset on the release page. For a local build, save the ZIP’s hash with the build records and use it to verify copies. Run `shasum -a 256 /path/to/package.zip` on macOS, `sha256sum /path/to/package.zip` on Linux, or `Get-FileHash -Algorithm SHA256 <path-to-zip>` in PowerShell, replacing the placeholder with your ZIP path.
 
-Use a writable **FAT32** card and **SD1**, the slot tested for installation. Extract the contents of the distribution folder into the card root:
-
-```text
-delphi.sh
-config.ini
-release.json
-MANIFEST.json
-SHA256SUMS
-installer/
-profiles/
-docs/
-```
+Use a writable SD card formatted as **FAT32**. Extract the distribution so that `delphi.sh` and the other top-level files and folders are directly in the card root.
 
 Keep files under `profiles/<ID>/payload/` in their original directories. Preserve existing `result/` and backup copies when updating.
 
@@ -52,12 +44,12 @@ diagnostics_duration_sec=180
 | Setting | What to choose |
 |---|---|
 | `action` | `install` installs or updates; `uninstall` removes the mod completely; `rollback` restores the previously installed mod version; `status` saves a state-check result to SD; `collect` gathers diagnostics without changing the installation. |
-| `profile` | `auto` selects a profile by HU identity. It can select an experimental profile, including either MU0883 profile when present in the release. Check the [compatibility matrix](PROJECT-compatibility-matrix.md) for vehicle test results. An explicit ID is useful for targeted testing and still requires a matching HU. |
-| `diagnostics` | `basic` is the recommended single snapshot on the diagnostic boot; `debug` observes the system for a configured time to investigate a problem; `off` disables automatic collection. |
-| `diagnostics_wait_sec` | Maximum readiness wait for `basic`, in seconds. Default `180`, allowed `1`–`3600`. Collection starts earlier if the system becomes ready earlier. |
+| `profile` | `auto` selects a profile from the package by HU identity, including experimental profiles when available. Choose an explicit ID for targeted testing. The HU must match that profile. See the [compatibility matrix](PROJECT-compatibility-matrix.md) for vehicle test results. |
+| `diagnostics` | `basic` saves one snapshot. `debug` records activity for the configured window. `off` disables automatic collection after install or update. With `action=collect`, `off` uses `basic`. |
+| `diagnostics_wait_sec` | Maximum wait for readiness during the automatic `basic` boot. Default `180` seconds, range `1`–`3600`. `action=collect` uses a one-second wait in `basic` mode. |
 | `diagnostics_duration_sec` | Observation time for `debug`, in seconds. Default `180`, allowed `1`–`3600`. |
 
-Normal operation needs no SD after testing. To record a later problem, choose `debug`, leave the card inserted for boot and reproduce the problem during the observation window. Wait for `successfully` before removing the card.
+Normal operation needs no SD after testing. To capture a later problem, set `action=collect` and `diagnostics=debug` on the computer. Boot with the card in the HU’s SD1 slot, reproduce the problem within the observation window, and wait for `successfully` before removing the card. Check the result files below for the collection outcome.
 
 ## Backup
 
@@ -75,7 +67,7 @@ Updates preserve the original backup. Full removal restores the state before the
 ## Install
 
 1. Disconnect the phone. Keep `action=install`, `profile=auto` and `diagnostics=basic`.
-2. Insert the card in SD1 and reboot the HU to start installation. Wait for **`successfully` on the HU screen**.
+2. Insert the card into **slot SD1 on the vehicle’s head unit** and reboot the HU to start installation. Wait for **`successfully` on the HU screen**.
 3. Reboot **with the same SD**. With the AID map view selected, check the **Connect your phone** placeholder. Wait for the second **`successfully`**: diagnostic collection has finished. The default readiness wait can take up to 180 seconds; saving the snapshot also takes time.
 4. Remove the SD and reboot the HU without it.
 5. Connect the phone and check the Android Auto map, guidance, music and artwork. Then check phone reconnection and recovery after switching AID off and back on while the HU remains running.
@@ -98,7 +90,7 @@ You can skip intermediate versions when the target release supports that upgrade
 
 ## Restore the previous mod version
 
-To undo the last update, choose `action=rollback`. Boot the HU with the matching SD, wait for `successfully`, then remove the card and reboot. This action is available when the installer has a saved previous version. Use full removal to restore the state before the mod.
+To undo the last update, set `action=rollback` on an SD with a matching HU profile, such as the card used for the update. The installer uses the previous version saved on the HU. Boot with the card, wait for `successfully`, then remove it and reboot. Use full removal to restore the state before the first installation.
 
 <a id="removal"></a>
 
@@ -109,7 +101,9 @@ To undo the last update, choose `action=rollback`. Boot the HU with the matching
 3. Reboot **with the same SD** and wait for **`successfully`** again: removal has finished.
 4. Remove the SD and reboot the HU without it.
 
-The installer restores original files and permissions from the first backup, removes files added by the mod and clears its installation state on the HU. This restores your saved state rather than installing a universal factory firmware image.
+After removing the card, check the last `entry.status` on your computer. `UNINSTALL_OK_REBOOT_WITHOUT_CARD` or `ALREADY_UNINSTALLED` confirms completion. If it says `UNINSTALL_PENDING_REBOOT_SAME_SD`, boot the HU again with the same card to finish phase two.
+
+The installer restores original files and permissions from the first backup, removes files added by the mod and clears its installation state on the HU.
 
 After completed removal, reuse the same SD by selecting `action=install`. You do not need to delete its previous `result/` or backups.
 
@@ -119,7 +113,7 @@ After completed removal, reuse the same SD by selecting `action=install`. You do
 
 Use `basic` for a normal check and `debug` for a problem that occurs later. Diagnostics can add load. After collection finishes, assess normal smoothness during the next boot without SD.
 
-**Read result files on your computer after removing the card.** They are under `result/run-*/`; backups are under `result/backup-*`. Save the complete `result/` directory to keep installation, diagnostic and removal runs together.
+**Read result files on your computer after removing the card.** Start with `result/run-*/entry.status`. A collection can display `successfully` even when its status is `DIAGNOSTICS_PARTIAL_READY_REMOVE_SD`. `diagnostics.result.json` in that run records the reason and the `run` directory name under `result/diagnostics/`. Save the complete `result/` directory, including `backup-*`, before repeating tests. Older diagnostic captures can be removed when the collector makes space for a new one.
 
 For result interpretation, backup internals and additional actions, see the [installer and diagnostics reference](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md). Successful collection does not replace checking the visible AID image.
 

@@ -22,7 +22,7 @@ The HU part number and hardware revision are not inferred from the profile name.
 
 The reader reports observed values; the profile declares identity-matching conditions. The database is read from `/persistence/vip_sys_db.sql.gz`; `100` and `156` are record identifiers, not physical row positions in a file. Successfully reading JSON does not establish compatibility. Unknown variants are not replaced with known ones.
 
-Matching a profile establishes identity only. It does not replace a working Condo SD entry, required source size/CRC32 checks for the three modified SystemManager-listed files, payload integrity or the ability to save the actual backup.
+Matching a profile establishes identity only. It does not replace a working SD entry provided by the Congo and Duke activator, required source size/CRC32 checks for the three modified SystemManager-listed files, payload integrity or the ability to save the actual backup.
 
 ## Why a single region field is insufficient
 

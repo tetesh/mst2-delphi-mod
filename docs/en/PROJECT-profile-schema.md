@@ -4,9 +4,9 @@ Profiles reside in `profiles/<ID>/`. The directory name equals `id`; the `varian
 
 ## Identity fields
 
-`target` contains manufacturer, family, firmware_train, mu_version, variant_class, factory_variant_id, factory_region, region and brand, all nonempty strings. Factory variant is never substituted. `factory_region` comes from `Board region`, normalizing `Europe` to `EU`. `region` describes installed software, normalizing the train's `US` to `NAR`. Archive names are not device identity.
+`target` contains `manufacturer`, `family`, `firmware_train`, `mu_version`, `variant_class`, `factory_variant_id`, `factory_region`, `region` and `brand`. Each is a nonempty string, at most 63 bytes. `factory_variant_id` records the actual board variant. `factory_region` comes from `Board region`, normalizing `Europe` to `EU`. `region` describes installed software, normalizing the train's `US` to `NAR`.
 
-`component_types` maps component labels to exact types reported by `APUpdateLight -i`. This release requires IPL, BOOT1, BOOT2, VIP1, VIP2, STDB and STDF. DIAG, EMB and HOME are also observed. All seven types are `STD2Plus_EU_VW` for normal EU profiles. The 17264 NAR → EU profile expects only IPL to be `STD2Plus_NAR_VW`; its other six required components are EU. A missing required component is a mismatch.
+`component_types` requires at least one entry. Use supported labels (`IPL`, `BOOT1`, `BOOT2`, `VIP1`, `VIP2`, `DIAG`, `STDB`, `STDF`, `EMB`, `HOME`) and the exact nonempty type strings reported by `APUpdateLight -i`. Every component listed by the profile must match. The EU profiles in the project check seven components, all of type `STD2Plus_EU_VW`. The 17264 NAR → EU profile expects `STD2Plus_NAR_VW` for `IPL` and EU types for its other six components. See each profile JSON for its actual checks.
 
 The generic reader can report an unsupported variant/version. Observation does not admit installation: the selector requires one complete profile match and the engine repeats the same check. Unknown or ambiguous combinations are refused. `profile=` restricts selection; it does not bypass identity comparison.
 
@@ -15,9 +15,9 @@ The generic reader can report an unsupported variant/version. Observation does n
 1. Obtain captured unit facts and the exact factory software image.
 2. Choose a new ID and declare target and component_types.
 3. Prepare verified matching payloads, file modes, monitored CRC32/size guards and cleanup paths. Copying another software version's payload does not establish compatibility.
-4. Test selection, negative controls, install/update/removal/reinstall and vehicle functions. Record AID model/software and limitations in the compatibility matrix.
+4. Test profile selection and rejection, installation, update, removal and reinstall. Record vehicle results when available. Put the HU profile in the matrix and write the tested version, AID model/software and limitations in the linked report. [Compatibility evidence guide](PROJECT-contributing.md#compatibility-evidence)
 
-Routine new variants/regions using the same input format do not require recompiling the reader. A new incompatible input format or different architecture remains separate development. Eight-field legacy profiles remain readable for compatibility; all three profiles shipped here use full declarative conditions.
+Routine new variants/regions using the same input format do not require recompiling the reader. For new profiles, use the full conditions. The selector and installer also accept legacy eight-field profiles, which omit both `target.factory_region` and `component_types`.
 
 ## Backup and update
 

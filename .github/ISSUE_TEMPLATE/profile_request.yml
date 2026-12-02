@@ -6,7 +6,7 @@ body:
     attributes:
       value: >-
         Read the [compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md)
-        first. Share only redacted device facts or test excerpts. Leave firmware images,
+        first and include the HU profile ID if it is already listed. Share only redacted device facts or test excerpts. Leave firmware images,
         complete backups, VINs, serial numbers, and keys out of the issue.
   - type: input
     id: hu
@@ -29,7 +29,8 @@ body:
       label: Testing performed
       options:
         - Untested
-        - Build or stand only
+        - Build only
+        - Host or bench tests
         - Tested in a vehicle
     validations:
       required: true
@@ -37,7 +38,7 @@ body:
     id: results
     attributes:
       label: Version and results
-      description: Enter the release or commit and describe the features that worked or failed. For an untested request, describe the intended combination.
+      description: For a tested setup, give the exact release or commit and list the scenarios you ran and their results. For an untested request, describe the intended HU and AID combination.
     validations:
       required: true
   - type: textarea

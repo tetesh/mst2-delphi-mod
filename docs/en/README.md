@@ -1,6 +1,8 @@
 # AID and Delphi MST2 head unit
 
-Scope: AID `5NA920790D`, `SW1701 / HW508`; Delphi MST2 STD2Plus HU, `MST2_EU_VW_P0879D / MU0879`. Internal behavior was also investigated on a separate `5E0920790A / SW1703` donor; those findings are identified separately.
+The technical articles use the author’s Delphi MST2 STD2Plus (`MST2_EU_VW_P0879D` / MU `0879`) and AID `5NA920790D` (SW `1701` / HW `508`) as the reference. Results from the separate `5E0920790A` (SW `1703`) research cluster are marked in the relevant articles. For other configurations and tested mod versions, see the [compatibility matrix](PROJECT-compatibility-matrix.md).
+
+**Terms used here.** HU is the head unit, AID is Volkswagen’s digital instrument cluster, and AA is Android Auto. BAP carries properties such as directions and distance through the NavSD service. MOST carries the map video between the HU and the cluster. In the video articles, ACK is an acknowledgement, and its meaning depends on which component sends it.
 
 ## Users and contributors
 
@@ -40,7 +42,7 @@ Scope: AID `5NA920790D`, `SW1701 / HW508`; Delphi MST2 STD2Plus HU, `MST2_EU_VW_
 - [HU profile schema and universal identity](PROJECT-profile-schema.md)
 - [Validation result cards](PROJECT-validation-summary.md)
 
-- [HU/AID and profile compatibility matrix](PROJECT-compatibility-matrix.md). Configurations, results and rules for adding support through MRs.
+- [HU/AID and profile compatibility matrix](PROJECT-compatibility-matrix.md). Profiles, results by release and tested AIDs. [How to record compatibility in a PR](PROJECT-contributing.md#compatibility-evidence)
 
 These articles describe the devices and verified mechanisms. They are not a build history or a promise of compatibility with an arbitrary cluster. Enabling a menu, receiving a control response and seeing a decoded picture are separate observations.
 

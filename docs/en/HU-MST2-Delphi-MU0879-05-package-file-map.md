@@ -58,9 +58,9 @@ These are not additional HU video-runtime components.
 |---|---|
 | `delphi.sh` | SD entry point forwarding to the common installer |
 | `config.ini` | Action, profile and diagnostics settings; data, not shell commands |
-| `release.json` | Package version and release metadata |
-| `MANIFEST.json` | Shipped-file list and SHA256 hashes |
-| `SHA256SUMS` | Text checksum list |
+| `release.json` | Package version used for installation and update |
+| `MANIFEST.json` | Included profile IDs, file paths and SHA-256 hashes |
+| `SHA256SUMS` | Checksums of files inside the package. The separate release attachment contains the checksum of the complete ZIP. |
 | `installer/entry.sh` | Profile selection, installation/update/removal and automatic-diagnostics orchestration |
 | `installer/identity-reader` | C program reading HU facts; no supported-variant allowlist |
 | `installer/package-io` | C helper for profile selection, SD file operations and result/backup publication |

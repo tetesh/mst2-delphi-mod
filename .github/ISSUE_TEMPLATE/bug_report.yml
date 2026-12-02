@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a reproducible installation, build, or runtime problem.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Include only relevant, redacted diagnostic excerpts. Remove VINs, serial
+        numbers, account or phone data, private paths, and keys. Keep full device
+        backups and raw diagnostics off the issue.
+  - type: input
+    id: version
+    attributes:
+      label: Mod version or commit
+      placeholder: "For example: v0.0.3"
+    validations:
+      required: true
+  - type: input
+    id: hu
+    attributes:
+      label: Head unit
+      description: Enter the software train/MU, equipment variant, and factory variant ID. For a build-only issue, describe the host and toolchain instead.
+      placeholder: "MST2_EU_VW_P0879D / MU0879, STD2Plus, 17263"
+    validations:
+      required: true
+  - type: input
+    id: aid
+    attributes:
+      label: Instrument cluster (AID)
+      description: Enter the part number, software and hardware versions if relevant.
+      placeholder: "5NA920790D, SW1701 / HW508"
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected result and actual result
+      description: Include the SD slot and config mode for installer issues, or the exact build command for build issues.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostic excerpt
+      description: Include the relevant entry status, error lines, or build failure. Leave blank if no log is available.
+      render: text

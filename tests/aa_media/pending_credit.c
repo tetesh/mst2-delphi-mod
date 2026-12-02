@@ -1,0 +1,297 @@
+#include "r14_source_core.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { BINDING = 42, SESSION = 77, OWNER = 19, PID = 9 };
+static struct r14_source_core source;
+static struct r14_focus_page page;
+static int session;
+static uint32_t now = 100;
+static unsigned ack_calls, projected, native;
+static int inline_frame, concurrent_stop, ack_error, native_result;
+
+static int focus(int mode)
+{
+    if (mode == R14_PROJECTED) {
+        ++projected;
+        return 1;
+    }
+    assert(mode == R14_NATIVE);
+    ++native;
+    return native_result;
+}
+
+static void request(uint32_t generation, uint32_t command)
+{
+    const struct r14_focus_request req = {PID, generation, generation, ++now, command};
+    r14_focus_write(&page, &req);
+    r14_source_core_controller(&source, &page, OWNER, now);
+}
+
+static void drain(void)
+{
+    struct aa_ring_record record;
+    while (aa_ring_peek(source.ring, &record) == AA_RING_OK)
+        assert(aa_ring_consume(source.ring, &record) == AA_RING_OK);
+}
+
+static void begin(uint32_t generation, int new_session)
+{
+    assert(source.generation == generation);
+    request(generation, R14_FOCUS);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    session = new_session;
+    assert(r14_source_core_event(&source, BINDING, SECONDARY_BEGIN, session, 0, 0, NULL, 0));
+    drain();
+}
+
+static void setup(unsigned slots)
+{
+    const size_t size = aa_ring_size(slots, 64);
+    source.boot = UINT64_C(0x1122334455667788);
+    source.pid = PID;
+    source.ring = aligned_alloc(64, (size + 63) & ~(size_t)63);
+    assert(source.ring && aa_ring_init(source.ring, size, source.boot, PID, slots, 64, now) == AA_RING_OK);
+    r14_focus_init(&page, source.boot, OWNER, 500);
+    r14_source_core_tick(&source, now);
+    assert(source.generation == 0);
+    r14_source_core_setup(&source, BINDING);
+    r14_source_core_tick(&source, ++now);
+    begin(1, SESSION);
+}
+
+static int frame(unsigned id)
+{
+    uint8_t bytes[] = {(uint8_t)id, (uint8_t)(id ^ 0xffu)};
+    int ok = r14_source_core_event(&source, BINDING, SECONDARY_FRAME, session, id, id + 100,
+                                   bytes, sizeof(bytes));
+    memset(bytes, 0, sizeof(bytes));
+    return ok;
+}
+
+static void complete(unsigned id, unsigned status)
+{
+    struct aa_ring_record record;
+    assert(aa_ring_peek(source.ring, &record) == AA_RING_OK);
+    assert(record.size == 42 && record.data[24] == id && record.data[32] == id + 100 &&
+           record.data[40] == id && record.data[41] == (id ^ 0xffu));
+    assert((status ? aa_ring_consume_completed(source.ring, &record, status) :
+                     aa_ring_consume(source.ring, &record)) == AA_RING_OK);
+}
+
+static void stop(uint32_t binding, int stopped_session)
+{
+    r14_source_core_event(&source, binding, SECONDARY_STOP, stopped_session, 0, 0, NULL, 0);
+}
+
+static void *stop_thread(void *arg)
+{
+    (void)arg;
+    for (unsigned i = 0; i < 1000; ++i)
+        stop(BINDING, session);
+    return NULL;
+}
+
+static int ack(uint32_t binding, uint32_t gen, int ack_session)
+{
+    assert(binding == BINDING && ack_session == session &&
+           r14_source_core_ack_owner(&source, binding, gen, ack_session));
+    ++ack_calls;
+    if (inline_frame) {
+        assert(frame((unsigned)inline_frame));
+        inline_frame = 0;
+    }
+    if (concurrent_stop) {
+        pthread_t threads[2];
+        for (unsigned i = 0; i < 2; ++i)
+            assert(!pthread_create(&threads[i], NULL, stop_thread, NULL));
+        for (unsigned i = 0; i < 2; ++i)
+            assert(!pthread_join(threads[i], NULL));
+        assert(!r14_source_core_ack_owner(&source, binding, gen, ack_session));
+        r14_source_core_tick(&source, ++now);
+        assert(!source.generation && source.credit_dispatching);
+        return -5; /* Queue-boundary owner recheck rejects the ACK. */
+    }
+    return ack_error;
+}
+
+static void dispatch_ack(uint32_t binding)
+{
+    r14_source_core_ack(&source, binding, now, ack);
+}
+
+static void burst(unsigned depth)
+{
+    setup(8);
+    for (unsigned i = 1; i <= depth; ++i)
+        assert(frame(i) && "burst frames must be accepted before ACK");
+    dispatch_ack(BINDING);
+    assert(!ack_calls);
+    for (unsigned i = 1; i <= depth; ++i)
+        complete(i, AA_RING_PROCESSED);
+    for (unsigned i = 1; i <= depth; ++i) {
+        if (i == 1 && depth == 4)
+            inline_frame = 5; /* Full FIFO can accept another frame during ACK. */
+        dispatch_ack(BINDING);
+        assert(ack_calls == i);
+    }
+    if (depth == 4) {
+        dispatch_ack(BINDING);
+        assert(ack_calls == 4);
+        complete(5, AA_RING_PROCESSED);
+        dispatch_ack(BINDING);
+        assert(ack_calls == 5);
+    }
+    dispatch_ack(BINDING);
+    assert(ack_calls == (depth == 4 ? 5 : depth) && source.credit_acks == ack_calls);
+}
+
+static void config_gaps(void)
+{
+    setup(8);
+    const uint8_t config[] = {0, 0, 1, 0x67};
+    for (unsigned i = 1; i <= 4; ++i) {
+        assert(frame(i));
+        assert(r14_source_core_event(&source, BINDING, SECONDARY_CONFIG, 0, 0, 0,
+                                     config, sizeof(config)));
+    }
+    for (unsigned i = 1; i <= 4; ++i) {
+        complete(i, AA_RING_PROCESSED);
+        struct aa_ring_record record;
+        assert(aa_ring_peek(source.ring, &record) == AA_RING_OK && record.size == 44 &&
+               !memcmp(record.data + 40, config, sizeof(config)));
+        assert(aa_ring_consume(source.ring, &record) == AA_RING_OK);
+    }
+    for (unsigned i = 1; i <= 4; ++i) {
+        dispatch_ack(BINDING);
+        assert(ack_calls == i);
+    }
+}
+
+static void receipt(int reject)
+{
+    setup(8);
+    assert(frame(1) && frame(2) && frame(3));
+    complete(1, reject ? AA_RING_PROCESSED : 0);
+    complete(2, reject ? AA_RING_REJECTED : AA_RING_PROCESSED);
+    complete(3, AA_RING_PROCESSED);
+    dispatch_ack(BINDING);
+    dispatch_ack(BINDING);
+    dispatch_ack(BINDING);
+    if (reject)
+        assert(ack_calls == 1 && source.credit_rejected == 1 && source.cancelled == 1);
+    else
+        assert(!ack_calls && !source.cancelled); /* Processed newer ticket proves nothing. */
+}
+
+static void overflow(unsigned slots, unsigned capacity)
+{
+    setup(slots);
+    for (unsigned i = 1; i <= capacity; ++i)
+        assert(frame(i));
+    assert(!frame(capacity + 1));
+    assert(source.cancelled == 1 && (capacity == 4 ? source.credit_overrun : source.full));
+    dispatch_ack(BINDING);
+    struct aa_ring_snapshot state;
+    assert(!ack_calls && aa_ring_snapshot(source.ring, &state) == AA_RING_OK &&
+           state.state == AA_RING_REVOKED && state.available == capacity);
+}
+
+static void lifecycle(void)
+{
+    setup(8);
+    assert(frame(1));
+    assert(!r14_source_core_event(&source, BINDING, SECONDARY_FRAME, session + 1, 1, 2,
+                                  (const uint8_t *)"x", 1));
+    complete(1, AA_RING_PROCESSED);
+    dispatch_ack(BINDING + 1);
+    assert(!ack_calls);
+    request(1, R14_FOCUS_STOP);
+    r14_source_core_tick(&source, ++now);
+    assert(!source.generation);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 1 && !source.release_queued);
+    stop(BINDING + 1, session);
+    stop(BINDING, session + 1);
+    r14_source_core_tick(&source, ++now);
+    assert(!source.generation && !source.phone_stop);
+    stop(BINDING, session);
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2 && source.phone_stop == 1 && !source.projection_binding);
+    begin(2, SESSION + 1);
+    stop(BINDING, SESSION);
+    assert(source.phone_stop == 1 && source.cancelled != 2);
+    assert(frame(2));
+    dispatch_ack(BINDING);
+    assert(!ack_calls);
+    complete(2, AA_RING_PROCESSED);
+    dispatch_ack(BINDING);
+    assert(ack_calls == 1 && projected == 2);
+}
+
+static void stop_race(void)
+{
+    setup(8);
+    assert(frame(1) && frame(2));
+    complete(1, AA_RING_PROCESSED);
+    concurrent_stop = 1;
+    dispatch_ack(BINDING);
+    drain();
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2 && source.phone_stop == 1 && !source.credit_acks);
+    begin(2, SESSION + 1);
+    assert(frame(3));
+    complete(3, AA_RING_PROCESSED);
+    concurrent_stop = 0;
+    dispatch_ack(BINDING);
+    assert(source.credit_acks == 1 && ack_calls == 2);
+}
+
+static void failed_ack(void)
+{
+    setup(8);
+    assert(frame(1) && frame(2));
+    complete(1, AA_RING_PROCESSED);
+    complete(2, AA_RING_PROCESSED);
+    ack_error = -5;
+    inline_frame = 3;
+    dispatch_ack(BINDING);
+    dispatch_ack(BINDING);
+    assert(ack_calls == 1 && source.credit_acks == 0 && source.credit_failed == 1 &&
+           (int32_t)source.credit_error == -5 && source.cancelled == 1);
+}
+
+static void ring_abi(void)
+{
+    setup(8);
+    size_t size = aa_ring_size(8, 64);
+    assert(aa_ring_validate(source.ring, size, source.boot, 8, 64) == AA_RING_OK);
+    /* Change the version word of this synthetic mapped header to v1. */
+    const uint32_t previous = 1;
+    memcpy((uint8_t *)source.ring + sizeof(uint32_t), &previous, sizeof(previous));
+    assert(aa_ring_validate(source.ring, size, source.boot, 8, 64) == AA_RING_INVALID);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    if (!strcmp(argv[1], "burst2")) burst(2);
+    else if (!strcmp(argv[1], "burst3")) burst(3);
+    else if (!strcmp(argv[1], "burst4-inline")) burst(4);
+    else if (!strcmp(argv[1], "config-gaps")) config_gaps();
+    else if (!strcmp(argv[1], "rejected")) receipt(1);
+    else if (!strcmp(argv[1], "wrong-ticket")) receipt(0);
+    else if (!strcmp(argv[1], "failed-ack")) failed_ack();
+    else if (!strcmp(argv[1], "credit-overflow")) overflow(8, 4);
+    else if (!strcmp(argv[1], "ring-overflow")) overflow(2, 2);
+    else if (!strcmp(argv[1], "lifecycle")) lifecycle();
+    else if (!strcmp(argv[1], "stop-race")) stop_race();
+    else if (!strcmp(argv[1], "ring-abi")) ring_abi();
+    else assert(!"unknown case");
+    free(source.ring);
+    printf("PENDING_CREDIT_PASS %s\n", argv[1]);
+    return 0;
+}

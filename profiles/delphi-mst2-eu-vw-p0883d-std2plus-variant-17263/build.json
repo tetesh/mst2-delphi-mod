@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "profile_id": "delphi-mst2-eu-vw-p0883d-std2plus-variant-17263",
+  "firmware_adapter": "delphi/mu0883-std2plus",
+  "mu_version": "0883",
+  "video_profile": "aid-5na920790d-sw1701",
+  "components": "../../src/components.json"
+}

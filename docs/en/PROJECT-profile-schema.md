@@ -1,0 +1,42 @@
+# HU profiles: observation is separate from admission
+
+Profiles reside in `profiles/<ID>/`. The directory name equals `id`; the `variant-<number>` suffix identifies the real factory variant. The converted NAR profile also contains `nar2eu` in its ID.
+
+## Identity fields
+
+`target` contains manufacturer, family, firmware_train, mu_version, variant_class, factory_variant_id, factory_region, region and brand, all nonempty strings. Factory variant is never substituted. `factory_region` comes from `Board region`, normalizing `Europe` to `EU`. `region` describes installed software, normalizing the train's `US` to `NAR`. Archive names are not device identity.
+
+`component_types` maps component labels to exact types reported by `APUpdateLight -i`. This release requires IPL, BOOT1, BOOT2, VIP1, VIP2, STDB and STDF. DIAG, EMB and HOME are also observed. All seven types are `STD2Plus_EU_VW` for normal EU profiles. The 17264 NAR → EU profile expects only IPL to be `STD2Plus_NAR_VW`; its other six required components are EU. A missing required component is a mismatch.
+
+The generic reader can report an unsupported variant/version. Observation does not admit installation: the selector requires one complete profile match and the engine repeats the same check. Unknown or ambiguous combinations are refused. `profile=` restricts selection; it does not bypass identity comparison.
+
+## Adding a profile
+
+1. Obtain captured unit facts and the exact factory software image.
+2. Choose a new ID and declare target and component_types.
+3. Prepare verified matching payloads, file modes, monitored CRC32/size guards and cleanup paths. Copying another software version's payload does not establish compatibility.
+4. Test selection, negative controls, install/update/removal/reinstall and vehicle functions. Record AID model/software and limitations in the compatibility matrix.
+
+Routine new variants/regions using the same input format do not require recompiling the reader. A new incompatible input format or different architecture remains separate development. Eight-field legacy profiles remain readable for compatibility; all three profiles shipped here use full declarative conditions.
+
+## Backup and update
+
+Identity policy does not change the journal format. Updating preserves the first actual backup; full removal restores its files and metadata. Profile JSON is data, never a shell program.
+
+## Component placement and removal
+
+- `files` describes shipped files: destination on the HU, payload source, permissions, SHA256 and, where required by SystemManager, size/CRC32. The installer saves each destination's actual original state before replacement.
+- `directories` declares required directories. The specified `mode`, such as `0700` for owner-only access, applies to newly created directories. Existing real directories keep their owners and permissions; the installer does not claim them for removal.
+- `managed_paths` lists files created by the running mod rather than shipped payloads: logs, state and temporary files. Installation records their original presence and saves existing file contents. Full removal restores the original state, restoring a previous file or removing one created after installation. These are component runtime data, not additional installer journals.
+- `deactivate_paths` is a subset of tracked files restored to their original state during the first removal phase. This disables automatic startup before reboot; the next boot removes the remaining components. Listing the factory `rc`, `runHMI.sh` or `AndroidAuto` means restoring its actual backup, not unconditionally deleting the factory program.
+- `runtime_guard_path` names the runtime inhibit used during removal. The installer tracks it for that operation and removes it when cleanup completes.
+
+| Directory | Purpose |
+|---|---|
+| `/extbin/aavideo` | Placeholder video assets and manual diagnostic helper |
+| `/extbin/apps/bin/.aa-companion-media-r1` | Media and artwork components used with ClusterServices |
+| `/extbin/apps/bin/.aa-live-permanent-r1` | Permanent AA runtime files and state |
+| `/extbin/apps/bin/.aa-second-probe-live-r1` | Library loaded into AndroidAuto for interception |
+| `/ffs/sbin/navsd-cold-state` | Early NavSD startup state |
+
+The `r1` suffixes are historical internal directory names, not the current package version. Renaming requires updating all references in the runtime components; changing only the JSON is unsafe.

@@ -1,0 +1,354 @@
+{
+  "schema": 1,
+  "profile_id": "identity-unverified",
+  "bindings": {
+    "boot": {
+      "path": "/dev/shmem/aa-permanent-boot.identity",
+      "format": "hex16_line"
+    }
+  },
+  "ready_any": [
+    {
+      "source": "media",
+      "field": "slate_frames",
+      "at_least": 1
+    },
+    {
+      "source": "media",
+      "field": "aa_frames",
+      "at_least": 1
+    }
+  ],
+  "sources": [
+    {
+      "id": "runtime",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-native-runtime.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "boot",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-boot.identity",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 64,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "early",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-early.proof",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-phase",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-phase.txt",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 65536,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-status",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-status.bin",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 65536,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "controller",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-controller.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "media",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-media.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "source",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-source.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "codec",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-codec.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": true,
+      "fault_trigger": false
+    },
+    {
+      "id": "h264",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-h264.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "recovery",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-recovery.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "first-failure",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-first-failure",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": true
+    },
+    {
+      "id": "media-failure",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-media.first-failure.status",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": true
+    },
+    {
+      "id": "tx-first-stall",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-tx.first-stall.status",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": true
+    },
+    {
+      "id": "cm-first-revoke",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-cm.first-revoke.status",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": true
+    },
+    {
+      "id": "session",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-session.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "session-previous",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-session.prev.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "session-failure",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-session.first-failure.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "native-log",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-log.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "native-log-failure",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-log.first-failure.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "txtrace",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-txtrace.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 131072,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "txtrace-previous",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-txtrace.previous.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 131072,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "txtrace-failure",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-txtrace.first-failure.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 131072,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "cm-revoke-data",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-cm.first-revoke.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 131072,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-ready",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-ready.bin",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-command",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-command.bin",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-select",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-rg-select.bin",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-recovery",
+      "group": "java",
+      "path": "/dev/shmem/aidnav-1425a9ed85ac9366-recovery.bin",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "media-bridge",
+      "group": "media",
+      "path": "/dev/shmem/aa-companion-media-status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "media-consumer",
+      "group": "media",
+      "path": "/dev/shmem/aa-companion-media-consumer.ready",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "guidance-anchor",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-companion-guidance-{boot}.anchor",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 128,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "guidance-data",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-companion-guidance-{boot}.bin",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 65536,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "sd-diagnostic-failure",
+      "group": "diagnostics",
+      "path": "/dev/shmem/mst2-delphi-mod-diagnostics.failure",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 128,
+      "required": false,
+      "fault_trigger": true
+    }
+  ]
+}

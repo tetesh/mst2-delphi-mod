@@ -1,0 +1,57 @@
+#ifndef AA_R14_SOURCE_CORE_H
+#define AA_R14_SOURCE_CORE_H
+
+#include "events.h"
+#include "../../common/bounded_ring.h"
+#include "r14_focus_wire.h"
+
+#define R14_CONFIG_LIMIT 16384u
+
+enum r14_focus_mode { R14_PROJECTED = 1, R14_NATIVE = 2 };
+typedef int (*r14_ack_fn)(uint32_t binding, uint32_t generation, int session);
+
+struct r14_source_core {
+    struct aa_ring *ring;
+    uint64_t boot;
+    uint32_t pid;
+    uint32_t (*clock_ms)(void);
+    /* The supervisor owns mappings. It publishes only a seqlocked value snapshot. */
+    uint32_t controller_sequence, controller_pid, controller_sample, controller_epoch;
+    uint64_t controller_start; /* Supervisor only. */
+    uint32_t focus_coherent;
+    struct r14_focus_request focus_request;
+    uint32_t setup_binding, live_binding, generation, cancelled, cancel_reason, disabled;
+    uint32_t projection_generation, projection_binding, projection_epoch, projection_owner_epoch, focus_sample;
+    uint32_t dispatching, release_attempted, release_queued, phone_stop;
+    uint32_t media_gate, media_generation, session;
+    /* Single callback producer and single ACK consumer. The head publishes
+     * an immutable ticket after the matching payload is copied into the ring. */
+    uint32_t credit_head, credit_tail, credit_dispatching;
+    uint32_t credit_tickets[AA_RING_COMPLETION_DEPTH];
+    uint32_t preconfig_generation, preconfig_size; /* Under media_gate. */
+    uint8_t preconfig[R14_CONFIG_LIMIT];
+    uint32_t last_generation;
+    uint32_t serial, heartbeat; /* Lifecycle thread only. */
+    uint32_t frames, configs, starts, full, contention, focuses, releases, focus_failed;
+    uint32_t credit_acks, credit_rejected, credit_overrun, credit_failed, credit_error;
+};
+
+void r14_source_core_controller(struct r14_source_core *, const struct r14_focus_page *,
+                                uint32_t pid, uint32_t now);
+void r14_source_core_tick(struct r14_source_core *, uint32_t now);
+void r14_source_core_setup(struct r14_source_core *, uint32_t binding);
+void r14_source_core_lost(struct r14_source_core *, uint32_t binding);
+void r14_source_core_disable(struct r14_source_core *);
+void r14_source_core_dispatch(struct r14_source_core *, uint32_t binding, uint32_t now,
+                              int (*set_focus)(int));
+uint32_t r14_source_core_pending(const struct r14_source_core *, uint32_t generation);
+/* A successful delegate returns zero only after observing the native queue. */
+void r14_source_core_ack(struct r14_source_core *, uint32_t binding, uint32_t now,
+                         r14_ack_fn ack);
+int r14_source_core_ack_owner(const struct r14_source_core *, uint32_t binding,
+                              uint32_t generation, int session);
+int r14_source_core_event(struct r14_source_core *, uint32_t binding, enum secondary_event,
+                          int session, uint64_t stamp, uint64_t mono,
+                          const uint8_t *bytes, unsigned size);
+
+#endif

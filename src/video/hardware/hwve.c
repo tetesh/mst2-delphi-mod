@@ -1,0 +1,510 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "hwve.h"
+#include "annexb.h"
+#include "worker_protocol.h"
+#include "core/ve_client.h"
+#include "ve_trace.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern char **environ;
+
+enum { WAIT_REAP_MS = 50 };
+enum hwve_state { HWVE_ACTIVE, HWVE_MEDIA_FAULT, HWVE_CLEANED, HWVE_QUARANTINED };
+
+struct hwve {
+    struct hwve_geometry geometry;
+    struct hwve_shared *shared;
+    unsigned char *packet;
+    char *lease_path;
+    struct stat lease;
+    int command_fd, command_reader, response_fd;
+    pid_t child;
+    uint32_t timeout, sequence, frames, idrs, max_au, last_idr, max_idr_gap;
+    FILE *log;
+    enum hwve_state state;
+};
+
+static int change_flags(int fd, int get, int set, int flag)
+{
+    int flags = fcntl(fd, get);
+    return flags < 0 || fcntl(fd, set, flags | flag) < 0 ? -1 : 0;
+}
+
+static void close_fd(int fd)
+{
+    if (fd >= 0)
+        close(fd);
+}
+
+static int claim_lease(struct hwve *e)
+{
+    int fd = open(e->lease_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return errno == EEXIST ? VE_E_UNSAFE : VE_E_IO;
+    int rc = fstat(fd, &e->lease);
+    close(fd);
+    return rc ? VE_E_IO : VE_OK;
+}
+
+static int release_lease(struct hwve *e)
+{
+    struct stat st;
+    if (lstat(e->lease_path, &st) || !S_ISREG(st.st_mode) ||
+        st.st_dev != e->lease.st_dev || st.st_ino != e->lease.st_ino)
+        return VE_E_UNSAFE;
+    return unlink(e->lease_path) ? VE_E_IO : VE_OK;
+}
+
+static int allocate_shared(struct hwve *e, int *shared_fd)
+{
+#if defined(__QNXNTO__)
+    char path[] = "/dev/shmem/aa-hwve-worker.XXXXXX";
+#else
+    char path[] = "/tmp/aa-hwve-worker.XXXXXX";
+#endif
+    int fd = mkstemp(path);
+    if (fd < 0)
+        return VE_E_IO;
+    if (unlink(path)) {
+        const int unlink_error = errno;
+        close(fd);
+        /* Keep the exclusive lease so a retry cannot leave another file. */
+        ve_trace(e->log, "hwve shared-unlink errno=%d lease_retained=1", unlink_error);
+        return VE_E_UNSAFE;
+    }
+    if (change_flags(fd, F_GETFD, F_SETFD, FD_CLOEXEC) ||
+        ftruncate(fd, (off_t)sizeof(*e->shared))) {
+        close(fd);
+        return VE_E_IO;
+    }
+    void *map = mmap(NULL, sizeof(*e->shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        close(fd);
+        return VE_E_IO;
+    }
+    e->shared = map;
+    *shared_fd = fd;
+    return VE_OK;
+}
+
+static int make_pipe(int pipe_fds[2])
+{
+    if (pipe(pipe_fds))
+        return -1;
+    return change_flags(pipe_fds[0], F_GETFD, F_SETFD, FD_CLOEXEC) ||
+           change_flags(pipe_fds[1], F_GETFD, F_SETFD, FD_CLOEXEC) ? -1 : 0;
+}
+
+static int spawn_worker(struct hwve *e, const struct hwve_config *config)
+{
+    int command[2] = {-1, -1}, response[2] = {-1, -1}, duplicates[3] = {-1, -1, -1};
+    int shared_fd, spawn_error;
+    posix_spawn_file_actions_t actions;
+    static const int targets[] = {HWVE_CONTROL_FD, HWVE_REPLY_FD, HWVE_MEMORY_FD};
+    char *argv[] = {(char *)config->worker_path, (char *)config->library_path, NULL};
+    int rc = allocate_shared(e, &shared_fd);
+    if (rc)
+        return rc;
+    rc = VE_E_IO;
+    if (make_pipe(command) || make_pipe(response) ||
+        change_flags(command[1], F_GETFL, F_SETFL, O_NONBLOCK) ||
+        change_flags(response[0], F_GETFL, F_SETFL, O_NONBLOCK))
+        goto done;
+    int sources[] = {command[0], response[1], shared_fd};
+    for (unsigned i = 0; i < sizeof(sources) / sizeof(*sources); ++i) {
+        /* Duplicate above all destinations to keep file actions order-independent. */
+        duplicates[i] = fcntl(sources[i], F_DUPFD, HWVE_MEMORY_FD + 1);
+        if (duplicates[i] < 0 || change_flags(duplicates[i], F_GETFD, F_SETFD, FD_CLOEXEC))
+            goto done;
+    }
+
+    spawn_error = posix_spawn_file_actions_init(&actions);
+    if (spawn_error)
+        goto done;
+    for (unsigned i = 0; !spawn_error && i < sizeof(sources) / sizeof(*sources); ++i)
+        spawn_error = posix_spawn_file_actions_adddup2(&actions, duplicates[i], targets[i]);
+    if (!spawn_error) {
+        pid_t pid;
+        spawn_error = posix_spawn(&pid, config->worker_path, &actions, NULL, argv, environ);
+        if (!spawn_error)
+            e->child = pid;
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    if (spawn_error) {
+        ve_trace(e->log, "hwve worker-spawn errno=%d", spawn_error);
+        goto done;
+    }
+    e->command_fd = command[1];
+    e->command_reader = command[0];
+    e->response_fd = response[0];
+    command[0] = command[1] = response[0] = -1;
+    rc = VE_OK;
+
+done:
+    close_fd(command[0]);
+    close_fd(command[1]);
+    close_fd(response[0]);
+    close_fd(response[1]);
+    close_fd(shared_fd);
+    for (unsigned i = 0; i < sizeof(duplicates) / sizeof(*duplicates); ++i)
+        close_fd(duplicates[i]);
+    return rc;
+}
+
+static void reap_worker(struct hwve *e, int terminate)
+{
+    unsigned attempts = 0;
+    const struct timespec pause = {0, 2000000L};
+    const unsigned limit = WAIT_REAP_MS / 2;
+    if (e->child <= 0)
+        return;
+
+    do {
+        pid_t pid = waitpid(e->child, NULL, WNOHANG);
+        if (pid == e->child || (pid < 0 && errno == ECHILD)) {
+            e->child = 0;
+            return;
+        }
+        if (!attempts && terminate)
+            kill(e->child, SIGKILL);
+        nanosleep(&pause, NULL);
+    } while (++attempts < limit);
+    ve_trace(e->log, "hwve worker-reap pending pid=%ld", (long)e->child);
+}
+
+static void destroy(struct hwve *e, int terminate, int safe_release)
+{
+    close_fd(e->command_fd);
+    close_fd(e->command_reader);
+    close_fd(e->response_fd);
+    e->command_fd = e->command_reader = e->response_fd = -1;
+    reap_worker(e, terminate);
+
+    if (safe_release) {
+        int release = release_lease(e);
+        if (release)
+            ve_trace(e->log, "hwve lease-release result=%d", release);
+    }
+    if (e->shared)
+        munmap(e->shared, sizeof(*e->shared));
+    free(e->packet);
+    free(e->lease_path);
+    free(e);
+}
+
+static int remaining(uint64_t deadline)
+{
+    uint64_t now;
+    if (ve_now_ms(NULL, &now) || now >= deadline)
+        return 0;
+    return (int)(deadline - now);
+}
+
+static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_completion *rsp)
+{
+    uint64_t now;
+    struct pollfd fd = {e->response_fd, POLLIN, 0};
+    ssize_t n;
+    int rc, wait;
+    if (ve_now_ms(NULL, &now))
+        return VE_E_IO;
+    if (e->sequence == UINT32_MAX)
+        return VE_E_STATE;
+    cmd->sequence = ++e->sequence;
+    cmd->deadline = now + e->timeout;
+    hwve_shared_barrier();
+    do {
+        n = write(e->command_fd, cmd, sizeof(*cmd));
+    } while (n < 0 && errno == EINTR && remaining(cmd->deadline));
+    /* The parent retains the pipe reader only to avoid delivering SIGPIPE to
+     * the codec if the worker already exited. The reply pipe detects that exit. */
+    if (n != (ssize_t)sizeof(*cmd))
+        return VE_E_IO;
+
+    while ((wait = remaining(cmd->deadline)) > 0) {
+        rc = poll(&fd, 1, wait);
+        if (rc < 0 && errno == EINTR)
+            continue;
+        if (rc < 0)
+            return VE_E_IO;
+        if (!rc)
+            continue;
+        if ((fd.revents & POLLIN) == 0)
+            return VE_E_IO;
+        n = read(e->response_fd, rsp, sizeof(*rsp));
+        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            continue;
+        if (n != (ssize_t)sizeof(*rsp) || rsp->op != cmd->op ||
+            rsp->sequence != cmd->sequence || rsp->safe_release > 1 ||
+            rsp->result < VE_OK || rsp->result > VE_E_LEASE) {
+            memset(rsp, 0, sizeof(*rsp));
+            return VE_E_REPLY;
+        }
+        if (!remaining(cmd->deadline)) {
+            memset(rsp, 0, sizeof(*rsp));
+            return VE_E_TIMEOUT;
+        }
+        hwve_shared_barrier();
+        return rsp->result;
+    }
+    return VE_E_TIMEOUT;
+}
+
+static const char *stage_name(uint32_t stage)
+{
+    switch (stage) {
+    case HWVE_BIND: return "bind";
+    case HWVE_CONNECT: return "connect";
+    case HWVE_HANDSHAKE: return "handshake";
+    case HWVE_CAPS: return "caps";
+    case HWVE_MAP: return "map";
+    case HWVE_OPEN: return "open";
+    case HWVE_ENCODE: return "encode";
+    case HWVE_CLOSE: return "close";
+    case HWVE_DEINIT: return "deinit";
+    case HWVE_FINISH: return "finish";
+    case HWVE_GET_PARAMS: return "get-params";
+    case HWVE_SET_INTRA: return "set-intra";
+    case HWVE_FORCE_IDR: return "force-idr";
+    case HWVE_RESET_FORCE: return "reset-force";
+    case HWVE_IDR_OUTPUT: return "idr-output";
+    default: return "supervisor";
+    }
+}
+
+static void log_failure(struct hwve *e, const struct hwve_completion *rsp, int rc)
+{
+    ve_trace(e->log, "hwve fault stage=%s client_rc=%d status=%" PRIu32
+             " accepted_frames=%" PRIu32 " lease_retained=%d fallback_status=%" PRIu32,
+             stage_name(rsp->stage), rc, rsp->stage ? rsp->status : (uint32_t)UINT32_MAX, e->frames,
+             !rsp->safe_release, rsp->params_fallback_status);
+}
+
+int hwve_create(struct hwve **out, const struct hwve_config *config)
+{
+    struct hwve_geometry geometry;
+    struct hwve *e;
+    int rc;
+    if (!out)
+        return -VE_E_ARGUMENT;
+    *out = NULL;
+    if (!config || hwve_geometry_init(&geometry, config->image_width, config->image_height) ||
+        !config->fps_milli || !config->bitrate || config->tuned_intra > 1 ||
+        !config->worker_path || config->worker_path[0] != '/' ||
+        !config->library_path || config->library_path[0] != '/' ||
+        !config->lease_path || config->lease_path[0] != '/' ||
+        !config->call_timeout_ms || config->call_timeout_ms > VE_MAX_WAIT_MS)
+        return -VE_E_ARGUMENT;
+#if defined(__QNXNTO__) && !defined(HWVE_TEST)
+    if (strcmp(config->library_path, HWVE_LIBRARY))
+        return -VE_E_ARGUMENT;
+#endif
+    e = calloc(1, sizeof(*e));
+    if (!e)
+        return -VE_E_IO;
+
+    e->command_fd = e->command_reader = e->response_fd = -1;
+    e->geometry = geometry;
+    e->timeout = config->call_timeout_ms;
+    e->log = config->log;
+    e->lease_path = strdup(config->lease_path);
+    e->packet = malloc(HWVE_OUTPUT_POOL);
+    if (!e->packet || !e->lease_path) {
+        destroy(e, 0, 0);
+        return -VE_E_IO;
+    }
+
+    rc = claim_lease(e);
+    if (rc) {
+        ve_trace(e->log, "hwve lease-claim result=%d errno=%d", rc, errno);
+        destroy(e, 0, 0);
+        return -rc;
+    }
+    rc = spawn_worker(e, config);
+    if (rc) {
+        destroy(e, 0, rc != VE_E_UNSAFE);
+        return -rc;
+    }
+
+    struct hwve_command cmd = {0};
+    struct hwve_completion rsp = {0};
+    cmd.op = HWVE_START;
+    cmd.width = geometry.width;
+    cmd.height = geometry.height;
+    cmd.fps_milli = config->fps_milli;
+    cmd.bitrate = config->bitrate;
+    cmd.tuned_intra = config->tuned_intra;
+    if (cmd.tuned_intra) {
+        const char *periodic = getenv("AA_HWVE_PERIODIC_IDR");
+        cmd.idr_interval = periodic && !strcmp(periodic, "0") ? 0 : HWVE_IDR_INTERVAL;
+    }
+    rc = transact(e, &cmd, &rsp);
+    if (rc) {
+        log_failure(e, &rsp, rc);
+        destroy(e, !rsp.safe_release, rsp.safe_release);
+        return -rc;
+    }
+    const uint32_t expected_intra = cmd.tuned_intra && !rsp.params_fallback_status ?
+        HWVE_INTRA_INTERVAL : HWVE_OPEN_INTRA;
+    const uint32_t expected_idr = rsp.params_fallback_status ? 0 : cmd.idr_interval;
+    if (rsp.intra_interval != expected_intra || rsp.idr_interval != expected_idr ||
+        (rsp.params_fallback_status &&
+         (!cmd.tuned_intra || rsp.params_fallback_status != VE_PARAMS_REJECTED))) {
+        destroy(e, 1, 0);
+        return -VE_E_REPLY;
+    }
+    e->state = HWVE_ACTIVE;
+    ve_trace(e->log, "hwve open status=%" PRIu32 " max=%" PRIu32 "x%" PRIu32
+             " input_bus=0x%08" PRIx32 " input_pool=%" PRIu32
+             " output_bus=0x%08" PRIx32 " output_pool=%" PRIu32
+             " image=%" PRIu32 "x%" PRIu32 " stride=%" PRIu32
+             " input_bytes=%zu fps_milli=%" PRIu32 " bitrate=%" PRIu32
+             " intra_interval=%" PRIu32 " idr_interval=%" PRIu32 " fallback_status=%" PRIu32,
+             rsp.status, rsp.max_width, rsp.max_height, rsp.input_bus, rsp.input_bytes,
+             rsp.output_bus, rsp.output_bytes, geometry.width, geometry.height,
+             geometry.stride, geometry.input_bytes, config->fps_milli, config->bitrate,
+             rsp.intra_interval, rsp.idr_interval, rsp.params_fallback_status);
+    *out = e;
+    return VE_OK;
+}
+
+static int valid_plane(const unsigned char *plane, size_t stride, size_t row, size_t rows)
+{
+    if (!plane || stride < row || stride > PTRDIFF_MAX ||
+        (rows - 1) > (PTRDIFF_MAX - row) / stride)
+        return 0;
+    return (uintptr_t)plane <= UINTPTR_MAX - ((rows - 1) * stride + row - 1);
+}
+
+static void pack_nv12(struct hwve *e,
+                      const unsigned char *y, size_t sy,
+                      const unsigned char *u, size_t su, const unsigned char *v, size_t sv)
+{
+    const struct hwve_geometry *g = &e->geometry;
+    unsigned char *dst = e->shared->input;
+    for (size_t r = 0; r < g->height; ++r) {
+        const unsigned char *src = y + r * sy;
+        memcpy(dst, src, g->width);
+        memset(dst + g->width, src[g->width - 1], g->stride - g->width);
+        dst += g->stride;
+    }
+    const size_t half = g->width / 2;
+    for (size_t r = 0; r < g->height / 2; ++r) {
+        const unsigned char *cb = u + r * su, *cr = v + r * sv;
+        for (size_t c = 0; c < half; ++c) {
+            dst[2 * c] = cb[c];
+            dst[2 * c + 1] = cr[c];
+        }
+        for (size_t c = g->width; c < g->stride; c += 2) {
+            dst[c] = cb[half - 1];
+            dst[c + 1] = cr[half - 1];
+        }
+        dst += g->stride;
+    }
+}
+
+int hwve_encode(struct hwve *e,
+                const unsigned char *y, size_t sy,
+                const unsigned char *u, size_t su, const unsigned char *v, size_t sv,
+                struct hwve_packet *packet)
+{
+    struct hwve_command cmd = {0};
+    struct hwve_completion rsp = {0};
+    int rc, idr;
+    if (!packet)
+        return -VE_E_ARGUMENT;
+    memset(packet, 0, sizeof(*packet));
+    if (!e)
+        return -VE_E_ARGUMENT;
+    if (e->state != HWVE_ACTIVE)
+        return -VE_E_STATE;
+    const struct hwve_geometry *g = &e->geometry;
+    if (!valid_plane(y, sy, g->width, g->height) ||
+        !valid_plane(u, su, g->width / 2, g->height / 2) ||
+        !valid_plane(v, sv, g->width / 2, g->height / 2))
+        return -VE_E_BOUNDS;
+
+    pack_nv12(e, y, sy, u, su, v, sv);
+    cmd.op = HWVE_FRAME;
+    rc = transact(e, &cmd, &rsp);
+    if (rc || rsp.bytes == 0 || rsp.bytes > HWVE_OUTPUT_POOL || rsp.frame != e->frames) {
+        const int cleaned = rc && rsp.safe_release;
+        e->state = cleaned ? HWVE_CLEANED : HWVE_QUARANTINED;
+        rc = rc ? rc : VE_E_REPLY;
+        log_failure(e, &rsp, rc);
+        /* The caller may retain the inert handle until teardown. */
+        reap_worker(e, !cleaned);
+        return -rc;
+    }
+
+    memcpy(e->packet, e->shared->output, rsp.bytes);
+    if (hwve_check_annexb(e->packet, rsp.bytes, g->width, g->height, e->frames == 0, &idr)) {
+        e->state = HWVE_MEDIA_FAULT;
+        ve_trace(e->log, "hwve invalid-annexb frame=%" PRIu32 " bytes=%" PRIu32, rsp.frame, rsp.bytes);
+        return -VE_E_REPLY;
+    }
+    if (rsp.bytes > e->max_au)
+        e->max_au = rsp.bytes;
+    if (idr) {
+        uint32_t gap = e->frames - e->last_idr;
+        if (gap > e->max_idr_gap)
+            e->max_idr_gap = gap;
+        e->last_idr = e->frames;
+        ++e->idrs;
+    }
+    if (e->frames == 0)
+        ve_trace(e->log, "hwve bootstrap frame=0 bytes=%" PRIu32 " sps_pps_idr=1", rsp.bytes);
+    ++e->frames;
+    packet->data = e->packet;
+    packet->bytes = rsp.bytes;
+    packet->frame = rsp.frame;
+    return VE_OK;
+}
+
+int hwve_close(struct hwve *e)
+{
+    struct hwve_command cmd = {0};
+    struct hwve_completion rsp = {0};
+    int rc, released = 0;
+    if (!e)
+        return -VE_E_ARGUMENT;
+    if (e->state == HWVE_QUARANTINED) {
+        destroy(e, 1, 0);
+        return -VE_E_UNSAFE;
+    }
+
+    if (e->state == HWVE_CLEANED) {
+        rsp.safe_release = 1;
+        rc = VE_OK;
+    } else {
+        cmd.op = HWVE_STOP;
+        rc = transact(e, &cmd, &rsp);
+    }
+    if (rc || !rsp.safe_release) {
+        rc = rc ? rc : VE_E_REPLY;
+        log_failure(e, &rsp, rc);
+    } else {
+        rc = release_lease(e);
+        released = rc == VE_OK;
+    }
+    ve_trace(e->log, "hwve close result=%d lease_released=%d frames=%" PRIu32
+             " idrs=%" PRIu32 " max_au=%" PRIu32 " max_idr_gap=%" PRIu32
+             " tail_after_last_idr=%" PRIu32, rc, released, e->frames, e->idrs,
+             e->max_au, e->max_idr_gap, e->frames ? e->frames - 1 - e->last_idr : 0);
+    destroy(e, !rsp.safe_release, 0);
+    return -rc;
+}

@@ -1,0 +1,58 @@
+# How the Delphi head unit and AID start navigation and the map
+
+This article covers the `5NA920790D SW1701 HW508` instrument cluster and the Delphi MST2 `P0879D / MU0879` head unit. Android Auto map display on this cluster was verified in the vehicle. A vehicle head unit log records the MOST control exchange. A bench test running original code verifies the bytes sent to the BAP transmit queue. The investigation of the cluster's internal handlers used a separate donor unit, `5E0920790A SW1703`.
+
+Coding in module 17 controls whether the cluster offers the navigation view. Module 5F settings and the native navigation license belong to the head unit. Map source selection and permission to send video are determined at runtime. [Module 17 coding](AID-5NA920790D-02-coding-carscanner.md)
+
+## The roles of BAP NavSD and MOST
+
+`LSG` identifies a BAP function group, `FID` identifies a function in that group, and `ACK` means acknowledgment. `AP` and `VIP` are the main and peripheral processors in the head unit.
+
+| Layer | Direction | Request or status | Evidence |
+| --- | --- | --- | --- |
+| BAP NavSD, `LSG 0x32`, `FID 0x03` | The head unit announces NavSD capabilities. Its handler also answers `Get FunctionList` | `FunctionList` announces available functions, including `ActiveRgType` and `FSG_Setup` | In a bench test, the original Delphi BAP engine returned the same local list ACK after a successful start, a matching list that skipped the start, and certain start errors. The head unit checks `Get_BapState` separately |
+| BAP NavSD, `LSG 0x32`, `FID 0x27` (`fn39`) | AID → head unit, selection request as seen by the `SetGet` handler | Application value `3` requests the MOST map. If the handler accepts the request, it publishes the current `ActiveRgType` | The Java handler was tested with an injected `SetGet`. It requires NavSD to be running and a source to be available. The target cluster's outbound CAN frame and cold-start retry behavior remain unverified |
+| Inside the head unit, Java on AP → VIP | Internal head unit exchange | The Java call that publishes `ActiveRgType=3` uses `requestType=7`. CarServices converts it to `AP→VIP op=3` | Original code executed the conversion and serialization. VIP accepted the value in the tested bench setup |
+| BAP NavSD over CAN, `LSG 0x32`, `FID 0x27` | The head unit's VIP publishes the status toward the cluster | BAP `op=4`, `ActiveRgType=3`, bytes `4C A7 03` | Original VIP code presented the frame to the transmit queue on channel `109`. The factory transmit descriptor specifies extended CAN ID `0x17333210`. There is no vehicle CAN capture of this frame or evidence that SW1701 processed it |
+| BAP NavSD, `LSG 0x32`, `FID 0x35` (`fn53`) | The head unit reports video navigation support | `FSG_Setup`, `activationDeactivationOfTheVideoNavigationSupported=true`. Verified status payload `00 00 01 00 00 00` | The bench captured the exact publication. The flag describes feature support. When the map is selected, our profile also publishes `FSG_OperationState` (`fn15`) with value `0` and `ActiveRgType=3` |
+| MOST `GfxStreamSink`, `FBlock 0xD6` | The head unit controls the layer, and AID reports its state | `FGLayer` `0x0321`, `Connect` `0x0CCE`, and `DataRate` `0x0402` | The vehicle head unit log records these replies from the target cluster. The MOST control functions and the isochronous video stream travel separately over MOST |
+
+The numbers `7`, `3`, and `4` in the NavSD publication have distinct meanings. `7` is a Java request type, `3` is the internal AP-to-VIP write operation, and `4` is the CAN status publication operation. The property value in this example is also `ActiveRgType=3`. The layer value `FGLayer=3` belongs to a separate MOST function.
+
+On the SW1703 donor, the bench verified how navigation selection relates to the cluster HMI. The original composition function, executed as V850 P-code, wrote the supplied value `3` into the low byte of element `0x129`. Static tables associate that element with the eight-byte ICOM signal `0x165` and HMI property `DPOOL 0x2A0`. In a separate ARM probe, the original condition matched low byte `3`. The bench supplied inputs to these functions explicitly. End-to-end CAN delivery to AID, handler dispatch, and ICOM transfer in one session remain unverified.
+
+## NavSD readiness on Delphi
+
+In the tested profile, the head unit goes through `HMI0`, checks AudioSD readiness (`LCU 49`), then continues with `HMI1`, `FunctionList`, and `Get_BapState` for NavSD (`LCU 50`, or `0x32`). Reply `50/1` lets the head unit initialize the properties and proceed to `HMI2`. The `HMI2` acknowledgment moves our NavSD into `RUNNING`. Publishing the selected source requires that state and current video source information. The local `FunctionList` ACK confirms the list exchange. Reply `50/0` at that step leaves NavSD waiting for readiness and does not identify the cause.
+
+Map selection can originate from `SetGet` or from the application's automatic selection. In a bench test, the exact Java code selected the map after `HMI2` and a fresh indication of source availability, even though it had rejected an early `SetGet`. The test did not measure how factory AID behaves when its early request goes unanswered.
+
+In the extended profile, native guidance uses separate BAP NavSD properties. These include `RG_Status` (`fn17`), distance to the next maneuver (`fn18`), turn information (`fn20`), distance and time to the destination (`fn21`, `fn22`), and the maneuver description (`fn23`). `FunctionList` announces their availability. Guidance was visible on the cluster during vehicle testing. Field availability depends on the navigation app's data. Destination data was visible with Google Maps. The recorded bridge input does not establish whether those fields arrived from Yandex Navigator.
+
+## MOST control exchange in a working session
+
+The table gives MOST operation codes (`op`) in hexadecimal. `CM` is the factory MOST connection manager. `CD` is the source FBlock. The video endpoint on AID is `D6/1`.
+
+| Step | Request | Matching reply | Evidence |
+| --- | --- | --- | --- |
+| Check that D6 responds | Head unit → AID, `D6/0x0400 RequestSync Get`, `op 0x01` | `op 0x0C Status`, with `00` in the log. `op 0x0F` is a valid error reply | The vehicle head unit log records `00` before allocation. The reply shows that D6 was available for that query |
+| Allocate the local video resource | Head unit client → local MOST stack, `F0/0x0F0A`, `op 0x02` | `op 0x0C`, result code `0`, handle, resource label, and width. This profile uses width `32` | The vehicle head unit log and client code confirm allocation of the source on the head unit |
+| Build the connection | Head unit client → `CM 03/1`, `0x0200 BuildConnection`, `op 0x06`. The pair is `CD/1:20 → D6/1:20`, with endpoint number `20` in decimal | Final `op 0x0D` with the same `SenderHandle` and pair. `0x0A` is intermediate. `0x09` is an error | The vehicle head unit log records the intermediate and final replies. An original-code CM bench test showed that the final reply can describe a pair already in the connection cache |
+| Bind the source and sink during Build | CM → `CD/1`, `0x0100 SourceInfo` (`op 0x01`) and `0x0101 Allocate` (`op 0x06`). CM → `D6/1`, `0x0111` (`op 0x06`) | The source replies with `0x0100/op 0x0C` and `0x0101/op 0x0D`. It acknowledges Allocate after allocating a resource or confirming that one is already live. The bench supplied `op 0x0D` for `D6/0x0111` | The vehicle head unit log records the CD requests. The bench confirmed that original CM code issues `D6/0x0111`, using a simulated D6 reply |
+| Select the map layer | Head unit → AID, `D6/0x0321 FGLayer`, `op 0x02`, single byte `03` (`MAP`) | AID → head unit, `op 0x0C Status` with single byte `03`. `op 0x0F` is an error | The vehicle head unit log records `03` after the MAP request |
+| Connect the layer | Head unit → AID, `D6/0x0CCE Connect`, `op 0x06` | AID → head unit, final `op 0x0D` echoing `SenderHandle`. `0x0A` is intermediate. `0x09` is an error | The vehicle head unit log records the matching `0x0D` after MAP. This is a separate method after CM builds the pair |
+| Check the stream rate | Head unit → AID, `D6/0x0402 DataRate Get`, `op 0x01` | AID → head unit, `op 0x0C Status`, single byte `00`, `01`, or `02`. `op 0x0F` is an error | The vehicle head unit log records `02` after Connect, then `01` and a return to `02` in the same session. A separate vehicle head unit log records `00` replies |
+
+In our profile, the head unit first allocates the source and receives the final `BuildConnection` reply. It then receives `MAP=03`, the `Connect` acknowledgment, and a fresh `DataRate=2` from the D6 peer bound to the current session. It can start sending H.264 in MPEG-TS over the isochronous MOST channel while NavSD is ready, the map remains selected, and the resource is live. BAP publication and Java map selection can happen before the `D6/0x0321` reply. This sequence describes video admission in the tested profile. The relative order of every BAP event and MOST reply remains unverified. [Video and Android Auto layout](AID-5NA920790D-04-video-and-aa-layout.md)
+
+`DataRate` values are `0` for `OFF`, `1` for `REDUCEDBANDWIDTH`, and `2` for `FULL`. `FULL` allows our sender to proceed when the other conditions hold. Showing the map also requires frame delivery and decoding. `OFF` reports the sink's rate state and does not identify a cause. `GfxState` and `RequestSync` are separate flags. A `GfxState` value of `1` means graphics are available, and a `RequestSync` value of `1` requests synchronization. The required ordering of these flags relative to map selection on SW1701 is unknown. Requiring `Rate2` before transmission is our client's policy. Static analysis of SW1703 shows a reduced-rate path before the first picture and different paths into full rate. These findings do not establish that `Rate2` always follows a first decoded picture.
+
+## Pausing the view and starting a new session after an AID power cycle
+
+When `DataRate` briefly drops to `0` or `1`, the head unit client pauses new submissions. If the resource, CM connection, and readiness remain valid, fresh `DataRate=2` replies can allow transmission to resume in the same session. A vehicle head unit log shows `01`, two `02` replies, and a command to resume with the slate. The same allocation, Build, and Connect remained in effect during that window. The link between this brief pause and any AID power-off is unverified.
+
+When the connection is revoked, the client closes the application layer (`D6/0x0CCF Disconnect`, `op 0x06`, final `op 0x0D`) and removes its pair (`CM 03/0x0201 RemoveConnection`, `op 0x06`). In the bench test, original CM code issued `D6/0x0112`, then `CD/0x0102 Deallocate`, both with `op 0x06`. After a successful local `F0/0x0F0B` (`op 0x02` → `0x0C`, result `0`), the source acknowledges CD with `op 0x0D`, then CM confirms the pair with final `0x0201/op 0x0D`. The client can build the pair in a new session once the removal completes. Confirmation requires the matching terminal response for the pending removal.
+
+A vehicle head unit log confirms Remove, CD Deallocate, the F0B reply, the final CM reply, and a new Build with a separate CD Allocate and `DataRate=2`. The slate was visible in the vehicle. During a separate startup, switching AID off and back on displayed the slate followed by the map. No head unit log was captured for that observation.
+
+[Cluster identification and observations](AID-5NA920790D-01-identification-and-evidence.md) · [Troubleshooting](AID-5NA920790D-05-troubleshooting.md)

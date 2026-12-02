@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "built": {
+    "/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so": [
+      "aa-media",
+      "libaa-companion-cs.so"
+    ],
+    "/extbin/apps/lib/aavideo.so": [
+      "video",
+      "aavideo.so"
+    ],
+    "/extbin/apps/bin/gfxclient": [
+      "video",
+      "gfxclient"
+    ],
+    "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so": [
+      "aa-media",
+      "probe.so"
+    ],
+    "/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util": [
+      "helpers",
+      "aa0879-util"
+    ],
+    "/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec": [
+      "video",
+      "aa-live-codec"
+    ],
+    "/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin": [
+      "video",
+      "ts-tables.bin"
+    ],
+    "/extbin/apps/bin/.aa-live-permanent-r1/gfxclient": [
+      "video",
+      "gfxclient"
+    ],
+    "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker": [
+      "video",
+      "aa-hwve-worker"
+    ],
+    "/extbin/apps/hmi/HMI/jar/aidnav-clock.so": [
+      "helpers",
+      "aidnav-clock.so"
+    ],
+    "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar": [
+      "java",
+      "mst2-delphi-mod.jar"
+    ],
+    "/extbin/apps/hmi/HMI/jar/aidnav-util": [
+      "helpers",
+      "aa0879-util"
+    ],
+    "/extbin/aavideo/test.meta": [
+      "video",
+      "test.meta"
+    ],
+    "/extbin/aavideo/test.ts": [
+      "video",
+      "test.ts"
+    ],
+    "/extbin/aavideo/ready-observer": [
+      "video",
+      "ready-observer"
+    ],
+    "/ffs/sbin/navsd-cold-early": [
+      "helpers",
+      "navsd-cold-early"
+    ],
+    "/extbin/apps/bin/Most": [
+      "aa-media",
+      "Most"
+    ],
+    "/extbin/apps/bin/ClusterServices": [
+      "aa-media",
+      "ClusterServices"
+    ],
+    "/extbin/apps/bin/AndroidAuto": [
+      "aa-media",
+      "AndroidAuto"
+    ]
+  },
+  "oem": {
+    "/extbin/apps/bin/AndroidAuto.aa0879.orig": "AndroidAuto",
+    "/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original": "ClusterServices",
+    "/extbin/apps/lib/libautoreceiver.so.1": "libautoreceiver.so.1"
+  },
+  "other_files": "verbatim source text under src/platform/<firmware_adapter>/runtime/",
+  "installer": {
+    "installer-engine": "242a665597aa8d3a167e757400e7a4a39ad1f92e8d0c7d93b5757877e6e98c63",
+    "identity-reader": "19d5927852124cc5a98787038301bf99b4e4ef9c30b8300b5f6f432879e93616",
+    "package-io": "0793ee993f04e457c40bbaa915fdbfa46159e5969fc101bb095d6f982819d5b7",
+    "diag-collector": "a5f1faee496d1cb0184a1893e2dab69b533ec1bba1c765a3dfef7054ba734fa3"
+  }
+}

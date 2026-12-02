@@ -1,0 +1,342 @@
+{
+  "id": "delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264",
+  "target": {
+    "manufacturer": "Delphi",
+    "family": "MST2",
+    "firmware_train": "MST2_EU_VW_P0883D",
+    "mu_version": "0883",
+    "variant_class": "STD2Plus",
+    "factory_variant_id": "17264",
+    "region": "EU",
+    "brand": "VW",
+    "factory_region": "NAR"
+  },
+  "dependencies": [
+    "Condo activation with the SD script entry available"
+  ],
+  "runtime_guard_path": "/extbin/apps/bin/.aa-live-permanent-r1/disabled",
+  "files": [
+    {
+      "path": "/extbin/apps/bin/AndroidAuto.aa0879.orig",
+      "payload": "payload/extbin/apps/bin/AndroidAuto.aa0879.orig",
+      "mode": "0755",
+      "sha256": "eab8265364f294709e608cf6043b46e5bf53017e676dbb863dc898c872640342",
+      "description": "Pinned OEM Android Auto runtime executable"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original",
+      "payload": "payload/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original",
+      "mode": "0755",
+      "sha256": "2b85d9f3ba641479cb47dea7f48bd078d1ea58135966507f82c07482048e0445",
+      "description": "Pinned OEM ClusterServices runtime executable"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so",
+      "payload": "payload/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so",
+      "mode": "0644",
+      "sha256": "03277f53b7deb40723cfd67b69341dbed852c3c8b4b83f56435f32b4e9403a16",
+      "description": "ClusterServices media and artwork preload"
+    },
+    {
+      "path": "/extbin/apps/lib/libautoreceiver.so.1",
+      "payload": "payload/extbin/apps/lib/libautoreceiver.so.1",
+      "mode": "0777",
+      "sha256": "55af83697d2eaefb076c3c4091b7c3a2f4ea0b2af0c9c12cef01f32969fb4333",
+      "description": "OEM GAL used by Android Auto and its overlay"
+    },
+    {
+      "path": "/extbin/apps/lib/aavideo.so",
+      "payload": "payload/extbin/apps/lib/aavideo.so",
+      "mode": "0755",
+      "sha256": "2760b18f57a45fe2e36a07e48f7679742ee4c8d43b75238fc5584730cd6a64c8",
+      "description": "MOST video and permanent session preload"
+    },
+    {
+      "path": "/extbin/apps/bin/gfxclient",
+      "payload": "payload/extbin/apps/bin/gfxclient",
+      "mode": "0755",
+      "sha256": "28e63957d98bce1229caa435967c029f7e459c3f0aaf57209aec910140ffed5c",
+      "description": "Video resource control client"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+      "payload": "payload/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+      "mode": "0700",
+      "sha256": "fbe0976a6b46e1a0170b003c33e00550dc447e2e01d651d48113786f54f61256",
+      "description": "Android Auto probe and secondary stream consumer"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/owner.txt",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/owner.txt",
+      "mode": "0644",
+      "sha256": "47eae8fe64353ed5030d6edc3f8a3d3aa3475648fa9e47390979ddff9d592b3d",
+      "description": "Pinned runtime identity required by AA and MOST"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/rc.early",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/rc.early",
+      "mode": "0777",
+      "sha256": "0b6e7be886d348f82c5e306410404aceebc7d10f9a5412d3e578f985ccf0d0f8",
+      "description": "Pinned copy used to rearm the next boot"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/rc.parent",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/rc.parent",
+      "mode": "0777",
+      "sha256": "a24142ed58dbb207970d5a0ab15a68336d5f797de4c8cc263d58bb76974259b8",
+      "description": "Pinned parent copy used to rearm the next boot"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/runtime.sh",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/runtime.sh",
+      "mode": "0755",
+      "sha256": "f6a9a565e37b6c3c913b73ec457ee070de28a8b8ce64e6ffad2ccb93fe6e02fe",
+      "description": "Late boot helper and RAM arming"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh",
+      "mode": "0644",
+      "sha256": "f93ddfddf6d6a8cd749c15454e6000345ec0b544def1b0e1f64fec1125a9f581",
+      "description": "Pinned runtime identity checked by launchers"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util",
+      "mode": "0755",
+      "sha256": "bdee74cbf42b81f9fdafee58055394ca656f6cc2b228f693f961ec4cd3119761",
+      "description": "Late boot filesystem helper"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec",
+      "mode": "0755",
+      "sha256": "71e0179a23234a72a19aac76f1701d16f177ae3352d4258a5765097923fe6dcb",
+      "description": "Video codec subprocess"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin",
+      "mode": "0644",
+      "sha256": "8ee0a323a753c847b31297bc75305d59aaaa60c12aae1756d017162154eaa611",
+      "description": "MPEG-TS table data read by video probe"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/gfxclient",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/gfxclient",
+      "mode": "0755",
+      "sha256": "28e63957d98bce1229caa435967c029f7e459c3f0aaf57209aec910140ffed5c",
+      "description": "Pinned runtime asset, compatibility copy"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker",
+      "mode": "0755",
+      "sha256": "ec0fa20ff59e5b0de860e4d28d432737887823a8f69f174cebc8b08d047af06a",
+      "description": "Pinned runtime asset, compatibility copy"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/protocol.mode",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/protocol.mode",
+      "mode": "0600",
+      "sha256": "d6ddce88531f2c8ee05a4f8b38dc3d70aba68580772bae67c99c1a18ea3b5257",
+      "description": "Permanent Android Auto 1.7 protocol selection"
+    },
+    {
+      "path": "/extbin/apps/hmi/HMI/jar/aidnav-clock.so",
+      "payload": "payload/extbin/apps/hmi/HMI/jar/aidnav-clock.so",
+      "mode": "0755",
+      "sha256": "89f263f7140496434dc56caa395182eadbe856973e91ade1a7a705228aab3aeb",
+      "description": "NavSD Java monotonic clock JNI"
+    },
+    {
+      "path": "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
+      "payload": "payload/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
+      "mode": "0755",
+      "sha256": "159d89c08910b4e58979a8ff1da2618550bb6d05a6cbdca138972028b5539b98",
+      "description": "NavSD Java map, navigation, media and artwork classes"
+    },
+    {
+      "path": "/extbin/apps/hmi/HMI/jar/aidnav-util",
+      "payload": "payload/extbin/apps/hmi/HMI/jar/aidnav-util",
+      "mode": "0755",
+      "sha256": "bdee74cbf42b81f9fdafee58055394ca656f6cc2b228f693f961ec4cd3119761",
+      "description": "NavSD file helper"
+    },
+    {
+      "path": "/extbin/aavideo/test.meta",
+      "payload": "payload/extbin/aavideo/test.meta",
+      "mode": "0755",
+      "sha256": "83b2de0e28f2817dcfe5dde5bfa00b1b693060a3f09ca80f60dfb8a11c3caef8",
+      "description": "Video preload fallback test pattern metadata"
+    },
+    {
+      "path": "/extbin/aavideo/test.ts",
+      "payload": "payload/extbin/aavideo/test.ts",
+      "mode": "0755",
+      "sha256": "d24206b22a417e68e4e7aa14848cb051ce2b9d3c9dbcf62caf9a1dc4fc500e60",
+      "description": "Video preload fallback test pattern data"
+    },
+    {
+      "path": "/extbin/aavideo/ready-observer",
+      "payload": "payload/extbin/aavideo/ready-observer",
+      "mode": "0755",
+      "sha256": "0f7c6302742c4cde7171d7ec9f928e5352e69ca32a16fc7614f92868d4d456c6",
+      "description": "Optional manual diagnostic helper"
+    },
+    {
+      "path": "/ffs/sbin/navsd-cold-early",
+      "payload": "payload/ffs/sbin/navsd-cold-early",
+      "mode": "0755",
+      "sha256": "e7c88bd3dda6a06e2aa291cb2c4631fceb1a7dc88b6892b6bbe8e6bc3b6e1809",
+      "description": "Proven pre-service runtime helper"
+    },
+    {
+      "path": "/ffs/sbin/navsd-cold-state/.owner",
+      "payload": "payload/ffs/sbin/navsd-cold-state/.owner",
+      "mode": "0600",
+      "sha256": "98d011cab0d6c5a72151b1e46f6f67ebf2594fb8767ba351d9ff664086893966",
+      "description": "Pinned early state identity checked by late and early helpers"
+    },
+    {
+      "path": "/ffs/sbin/navsd-cold-state/rc.parent",
+      "payload": "payload/ffs/sbin/navsd-cold-state/rc.parent",
+      "mode": "0600",
+      "sha256": "a24142ed58dbb207970d5a0ab15a68336d5f797de4c8cc263d58bb76974259b8",
+      "description": "Pinned parent used by early state and runtime rearm checks"
+    },
+    {
+      "path": "/ffs/etc/navsd-cold-parent.ready",
+      "payload": "payload/ffs/etc/navsd-cold-parent.ready",
+      "mode": "0777",
+      "sha256": "a24142ed58dbb207970d5a0ab15a68336d5f797de4c8cc263d58bb76974259b8",
+      "description": "Parent consumed at boot and recreated by runtime",
+      "mutable": true
+    },
+    {
+      "path": "/ffs/etc/procman_core.cfg",
+      "payload": "payload/ffs/etc/procman_core.cfg",
+      "mode": "0444",
+      "sha256": "d254d62ce23913420b3521cedc36c9812c04974429e1056365d59ba0b31a124c",
+      "description": "Pinned hardware video configuration",
+      "systemmanager": {
+        "size": 5315,
+        "accepted_crc32": [
+          "D21F174E"
+        ],
+        "installed_crc32": "D21F174E"
+      }
+    },
+    {
+      "path": "/extbin/apps/hmi/HMI/runHMI.sh",
+      "payload": "payload/extbin/apps/hmi/HMI/runHMI.sh",
+      "mode": "0755",
+      "sha256": "1f9b53586e4763413fd1ab7a7e5033e55ae361c6d5326bd9a63c0f72f7c752be",
+      "description": "Profile HMI launcher referencing mst2-delphi-mod.jar",
+      "systemmanager": {
+        "size": 12127,
+        "accepted_crc32": [
+          "6C2D04B3"
+        ],
+        "installed_crc32": "6C2D04B3"
+      }
+    },
+    {
+      "path": "/extbin/apps/bin/Most",
+      "payload": "payload/extbin/apps/bin/Most",
+      "mode": "0755",
+      "sha256": "f75b318e6e3a76d7532145c2dd954900feed7d2d9a176e8e9a76530416de2497",
+      "description": "MOST runtime launcher"
+    },
+    {
+      "path": "/extbin/apps/bin/ClusterServices",
+      "payload": "payload/extbin/apps/bin/ClusterServices",
+      "mode": "0755",
+      "sha256": "d53cc8e56b5ca8b05aa426650ef6c95d319f06a4311ed9cb020434215f61e35b",
+      "description": "ClusterServices runtime launcher"
+    },
+    {
+      "path": "/extbin/apps/bin/AndroidAuto",
+      "payload": "payload/extbin/apps/bin/AndroidAuto",
+      "mode": "0755",
+      "sha256": "4bb5f18877e9900eba1ce69ed45d4ee087bc01887ef08d5b4979087b4fc0796b",
+      "description": "Profile Android Auto launcher"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1/enabled",
+      "payload": "payload/extbin/apps/bin/.aa-live-permanent-r1/enabled",
+      "mode": "0600",
+      "sha256": "47eae8fe64353ed5030d6edc3f8a3d3aa3475648fa9e47390979ddff9d592b3d",
+      "description": "Persistent runtime arm marker consumed by launchers"
+    },
+    {
+      "path": "/ffs/etc/rc",
+      "payload": "payload/ffs/etc/rc",
+      "mode": "0777",
+      "sha256": "0b6e7be886d348f82c5e306410404aceebc7d10f9a5412d3e578f985ccf0d0f8",
+      "description": "Pinned early boot hook, cycles with parent during normal runtime",
+      "mutable": true,
+      "systemmanager": {
+        "size": 2901,
+        "accepted_crc32": [
+          "DF24D21B"
+        ],
+        "installed_crc32": "DF24D21B"
+      }
+    }
+  ],
+  "directories": [
+    {
+      "path": "/extbin/aavideo",
+      "mode": "0700"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-companion-media-r1",
+      "mode": "0700"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-live-permanent-r1",
+      "mode": "0700"
+    },
+    {
+      "path": "/extbin/apps/bin/.aa-second-probe-live-r1",
+      "mode": "0700"
+    },
+    {
+      "path": "/ffs/sbin/navsd-cold-state",
+      "mode": "0700"
+    }
+  ],
+  "managed_paths": [
+    "/ffs/sbin/navsd-cold-state/attempt.log",
+    "/ffs/sbin/navsd-cold-state/prepared",
+    "/ffs/sbin/navsd-cold-state/safe",
+    "/ffs/etc/rc.aa-permanent.rearm.tmp",
+    "/ffs/etc/rc.aa-permanent.rearm.tmp.owner",
+    "/ffs/etc/navsd-cold-parent.ready.aa-permanent.rearm.tmp",
+    "/ffs/etc/navsd-cold-parent.ready.aa-permanent.rearm.tmp.owner",
+    "/ffs/sbin/navsd-cold-state/attempt.log.prev",
+    "/ffs/sbin/navsd-cold-state/prepared.prev",
+    "/ffs/sbin/navsd-cold-state/safe.prev"
+  ],
+  "deactivate_paths": [
+    "/extbin/apps/bin/.aa-live-permanent-r1/enabled",
+    "/ffs/etc/rc",
+    "/ffs/etc/navsd-cold-parent.ready",
+    "/extbin/apps/hmi/HMI/runHMI.sh",
+    "/ffs/etc/procman_core.cfg",
+    "/extbin/apps/bin/AndroidAuto",
+    "/extbin/apps/bin/Most",
+    "/extbin/apps/bin/ClusterServices"
+  ],
+  "component_types": {
+    "IPL": "STD2Plus_NAR_VW",
+    "BOOT1": "STD2Plus_EU_VW",
+    "BOOT2": "STD2Plus_EU_VW",
+    "VIP1": "STD2Plus_EU_VW",
+    "VIP2": "STD2Plus_EU_VW",
+    "STDB": "STD2Plus_EU_VW",
+    "STDF": "STD2Plus_EU_VW"
+  },
+  "description": "NAR factory unit converted to EU MU0883; physical compatibility untested"
+}

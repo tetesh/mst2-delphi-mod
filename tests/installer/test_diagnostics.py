@@ -1,0 +1,452 @@
+"""Integration tests for the profile-driven diagnostic collector."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+PROJECT = Path(__file__).resolve().parents[2]
+MIB = 1024 * 1024
+FAULT_IO = r'''
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static int scaled(void)
+{
+    return getenv("DIAGNOSTIC_TEST_ACCELERATE") != NULL;
+}
+
+int diagnostic_test_clock(clockid_t clock, struct timespec *time)
+{
+    int rc = clock_gettime(clock, time);
+    if (!rc && clock == CLOCK_MONOTONIC && scaled()) {
+        time->tv_sec = time->tv_sec * 5 + time->tv_nsec * 5LL / 1000000000;
+        time->tv_nsec = time->tv_nsec * 5LL % 1000000000;
+    }
+    return rc;
+}
+
+int diagnostic_test_sleep(const struct timespec *interval, struct timespec *remaining)
+{
+    struct timespec faster = *interval;
+    if (scaled())
+        faster.tv_nsec /= 5;
+    return nanosleep(&faster, remaining);
+}
+
+static int same_target(const char *path, const struct stat *current)
+{
+    struct stat target;
+    return path && !stat(path, &target) && target.st_dev == current->st_dev &&
+           target.st_ino == current->st_ino;
+}
+
+static int marker_directory(const char *root, const struct stat *current)
+{
+    DIR *listing = opendir(root);
+    struct dirent *entry;
+    char path[1024], marker[1024];
+    int match = 0;
+    if (!listing)
+        return 0;
+    while ((entry = readdir(listing)) != NULL) {
+        int length = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
+        int named = snprintf(marker, sizeof(marker), "%s/complete.json", path);
+        if (length > 0 && length < (int)sizeof(path) && named > 0 &&
+            named < (int)sizeof(marker) && same_target(path, current) &&
+            access(marker, F_OK) == 0) {
+            match = 1;
+            break;
+        }
+    }
+    closedir(listing);
+    return match;
+}
+
+int diagnostic_test_sync(int fd)
+{
+    const char *path = getenv("DIAGNOSTIC_TEST_FAIL_FSYNC");
+    const char *runs = getenv("DIAGNOSTIC_TEST_FAIL_RUN_FSYNC");
+    struct stat current;
+    if ((path || runs) && !fstat(fd, &current) &&
+        (same_target(path, &current) ||
+         (runs && S_ISDIR(current.st_mode) && marker_directory(runs, &current)))) {
+        errno = EIO;
+        return -1;
+    }
+    return fsync(fd);
+}
+
+ssize_t diagnostic_test_read(int fd, void *buffer, size_t count)
+{
+    static int injected;
+    const char *path = getenv("DIAGNOSTIC_TEST_SOURCE");
+    const char *mode = getenv("DIAGNOSTIC_TEST_READ");
+    struct stat target, current;
+    if (!injected && path && mode && !stat(path, &target) && !fstat(fd, &current) &&
+        target.st_dev == current.st_dev && target.st_ino == current.st_ino) {
+        injected = 1;
+        if (*mode == 'e') {
+            errno = EIO;
+            return -1;
+        }
+        if (truncate(path, 1) != 0)
+            abort();
+    }
+    return read(fd, buffer, count);
+}
+'''
+
+
+def source(id_, name=None, **options):
+    return {"id": id_, "group": "core", "path": "/dev/shmem/" + (name or id_),
+            "level": "basic", "batch": "status", "max_bytes": 8192,
+            "required": True, "fault_trigger": False, **options}
+
+
+class DiagnosticsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.compiler_workspace = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.compiler_workspace.cleanup)
+        cls.binary = Path(cls.compiler_workspace.name) / "collector"
+        io = cls.binary.parent / "fault_io.c"
+        io.write_text(FAULT_IO)
+        flags = shlex.split(os.environ.get("DIAGNOSTIC_TEST_CFLAGS", ""))
+        compiler = shlex.split(os.environ.get("CC", "cc"))
+        stub = io.with_suffix(".o")
+        subprocess.run(compiler + ["-std=c99", "-D_POSIX_C_SOURCE=200809L", *flags,
+                                   "-c", str(io), "-o", str(stub)], check=True)
+        subprocess.run(compiler + ["-std=c99", "-Wall", "-Wextra", "-Werror", *flags,
+                                   "-Dread=diagnostic_test_read", "-Dclock_gettime=diagnostic_test_clock",
+                                   "-Dnanosleep=diagnostic_test_sleep", "-Dfsync=diagnostic_test_sync",
+                                   str(PROJECT / "installer/diagnostics.c"),
+                                   str(PROJECT / "installer/sha256.c"), str(stub), "-o",
+                                   str(cls.binary)], check=True)
+
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.root = Path(fixture.name)
+        self.shm = self.root / "fixture-shm"
+        self.shm.mkdir()
+        self.output = self.root / "captures"
+        self.manifest = self.root / "manifest.json"
+        self.result = self.root / "result.json"
+
+    def profile(self, sources, ready="media", profile="example", **extra):
+        data = {"schema": 1, "profile_id": profile, "sources": sources,
+                "ready_any": ([{"source": ready, "field": "frames", "at_least": 1}]
+                              if ready else []), **extra}
+        self.manifest.write_text(json.dumps(data))
+
+    def command(self, mode="basic", wait=1, duration=1):
+        return [str(self.binary), "--manifest", str(self.manifest), "--root",
+                str(self.root), "--shm", str(self.shm), "--output", str(self.output),
+                "--mode", mode, "--wait-sec", str(wait), "--duration-sec",
+                str(duration), "--result", str(self.result)]
+
+    def run_collector(self, code, **kwargs):
+        env = kwargs.pop("env", None)
+        preexec_fn = kwargs.pop("preexec_fn", None)
+        process = subprocess.run(self.command(**kwargs), timeout=12, env=env,
+                                 preexec_fn=preexec_fn, capture_output=True, text=True)
+        self.assertEqual(process.returncode, code, process.stderr)
+        result = json.loads(self.result.read_text())
+        self.assertEqual(result["status"], {0: "COLLECT_OK", 1: "COLLECT_FAILED",
+                                           2: "COLLECT_PARTIAL"}[code])
+        return result
+
+    def bundle(self, result):
+        run = self.output / result["run"]
+        index = json.loads((run / "index.json").read_text())
+        self.assertEqual(json.loads((run / "complete.json").read_text())["status"],
+                         result["status"])
+        data = (run / "bundle.bin").read_bytes()
+        last = 0
+        for record in index["records"]:
+            self.assertEqual(record["offset"], last)
+            last += record["bytes"]
+            self.assertLessEqual(record["read_start_ms"], record["read_end_ms"])
+            payload = data[record["offset"]:last]
+            if record["sha256"] is not None:
+                self.assertEqual(hashlib.sha256(payload).hexdigest(), record["sha256"])
+        self.assertEqual(last, len(data))
+        return run, index, data
+
+    def test_two_profiles_and_early_ready(self):
+        for profile, media, boot_file in [("example", "media", "session"),
+                                           ("other", "camera.counter", "epoch")]:
+            with self.subTest(profile=profile):
+                boot = "0123456789abCDEF"
+                (self.shm / boot_file).write_text(boot + "\n")
+                (self.shm / (media + "-" + boot)).write_bytes(b"state=PLAYING frames=2\n")
+                self.profile([source("media", media + "-{boot}")], profile=profile,
+                             bindings={"boot": {"path": "/dev/shmem/" + boot_file,
+                                                "format": "hex16_line"}})
+                start = time.monotonic()
+                result = self.run_collector(0, wait=5)
+                self.assertLess(time.monotonic() - start, 3)
+                _, index, _ = self.bundle(result)
+                self.assertEqual(index["profile_id"], profile)
+                self.assertEqual(index["boot"], boot)
+                self.assertEqual(index["reason"], "ready")
+                self.assertEqual([r["phase"] for r in index["records"]], ["snapshot"])
+                self.result.unlink()
+
+    def test_wait_limit_keeps_snapshot_partial(self):
+        (self.shm / "media").write_text("frames=2oops other_frames=123\n")
+        self.profile([source("media")])
+        start = time.monotonic()
+        result = self.run_collector(2)
+        self.assertGreaterEqual(time.monotonic() - start, 0.9)
+        _, index, data = self.bundle(result)
+        self.assertEqual(index["reason"], "wait_limit")
+        self.assertIn(b"other_frames=123", data)
+
+    def test_independent_source_errors_and_optional_binding(self):
+        (self.shm / "media").write_text("frames=1\n")
+        (self.shm / "too-big").write_bytes(b"X" * 100)
+        (self.shm / "changed").write_bytes(b"X" * 100)
+        (self.shm / "outside").symlink_to(self.manifest)
+        os.mkfifo(self.shm / "fifo")
+        self.profile([source("missing"), source("too-big", max_bytes=8),
+                      source("changed"), source("dependent", "boot-{boot}",
+                                                required=False),
+                      source("outside"), source("fifo"),
+                      source("media", group="independent")],
+                     bindings={"boot": {"path": "/dev/shmem/no-boot",
+                                        "format": "hex16_line"}})
+        env = dict(os.environ, DIAGNOSTIC_TEST_SOURCE=str(self.shm / "changed"),
+                   DIAGNOSTIC_TEST_READ="truncate")
+        result = self.run_collector(2, env=env)
+        _, index, data = self.bundle(result)
+        self.assertEqual({r["id"]: r["status"] for r in index["records"]},
+                         {"missing": "missing", "too-big": "oversize", "changed": "unstable",
+                          "dependent": "binding_unavailable", "outside": "read_error",
+                          "fifo": "read_error", "media": "ok"})
+        self.assertEqual(data, b"frames=1\n")
+
+    def test_read_error_and_event_tail(self):
+        (self.shm / "media").write_text("frames=1\n")
+        (self.shm / "bad").write_bytes(b"bad")
+        (self.shm / "log").write_bytes(b"prefix:tail")
+        self.profile([source("bad"), source("media"),
+                      source("log", batch="event", max_bytes=4, required=False)])
+        env = dict(os.environ, DIAGNOSTIC_TEST_SOURCE=str(self.shm / "bad"),
+                   DIAGNOSTIC_TEST_READ="error")
+        _, index, data = self.bundle(self.run_collector(2, env=env))
+        self.assertEqual(index["records"][0]["status"], "read_error")
+        tail = index["records"][2]
+        self.assertEqual((tail["status"], tail["source_offset"], tail["source_bytes"]),
+                         ("oversize", 7, 11))
+        self.assertTrue(tail["truncated"])
+        self.assertTrue(data.endswith(b"tail"))
+
+    def test_fault_before_readiness_in_basic(self):
+        (self.shm / "media").write_text("frames=0\n")
+        (self.shm / "fault").write_bytes(b"cold fault")
+        self.profile([source("media"), source("fault", batch="event", fault_trigger=True)])
+        start = time.monotonic()
+        _, index, data = self.bundle(self.run_collector(2, wait=5))
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(index["reason"], "first_fault")
+        self.assertEqual(index["fault_source"], "fault")
+        self.assertIn(b"cold fault", data)
+
+    def test_debug_initial_first_fault_and_final(self):
+        (self.shm / "media").write_text("frames=1\n")
+        (self.shm / "log").write_bytes(b"initial")
+        self.profile([source("media"), source("log", batch="event", level="debug"),
+                      source("fault", batch="event", fault_trigger=True, required=False)])
+        start = time.monotonic()
+        running = subprocess.Popen(self.command(mode="debug", duration=2))
+        try:
+            while not list(self.output.glob("run-*/bundle.bin")) and time.monotonic() - start < 1:
+                time.sleep(.02)
+            (self.shm / "fault").write_bytes(b"first")
+            payload, = self.output.glob("run-*/bundle.bin")
+            while b"first" not in payload.read_bytes() and time.monotonic() - start < 1.4:
+                time.sleep(.02)
+            self.assertIn(b"first", payload.read_bytes())
+            (self.shm / "fault").write_bytes(b"later")
+            (self.shm / "log").write_bytes(b"final")
+            self.assertEqual(running.wait(timeout=5), 2)
+        finally:
+            if running.poll() is None:
+                running.kill()
+                running.wait()
+        self.assertGreaterEqual(time.monotonic() - start, 1.9)
+        _, index, data = self.bundle(json.loads(self.result.read_text()))
+        fault = next(r for r in index["records"] if r["phase"] == "fault" and r["id"] == "fault")
+        self.assertEqual(data[fault["offset"]:fault["offset"] + fault["bytes"]], b"first")
+        self.assertEqual([r["phase"] for r in index["records"] if r["id"] == "media"], ["initial"])
+        self.assertEqual(index["reason"], "duration")
+
+    def test_debug_periodic_only_captures_changed_status(self):
+        # Accelerate only the fixture clock and sleeps. A virtual seven-second
+        # run crosses one real collector 5 s periodic boundary.
+        for name, value in [("media", "frames=1"), ("other", "same"), ("event", "start")]:
+            (self.shm / name).write_text(value)
+        self.profile([source("media"), source("other"), source("event", batch="event")])
+        env = dict(os.environ, DIAGNOSTIC_TEST_ACCELERATE="1")
+        start = time.monotonic()
+        running = subprocess.Popen(self.command(mode="debug", duration=7), env=env)
+        try:
+            while time.monotonic() - start < .8:
+                payloads = list(self.output.glob("run-*/bundle.bin"))
+                if payloads and b"start" in payloads[0].read_bytes():
+                    break
+                time.sleep(.02)
+            else:
+                self.fail("initial debug bundle did not appear")
+            replacement = self.shm / "replacement"
+            replacement.write_text("frames=2")
+            replacement.replace(self.shm / "media")
+            self.assertEqual(running.wait(timeout=5), 0)
+        finally:
+            if running.poll() is None:
+                running.kill()
+                running.wait()
+        _, index, _ = self.bundle(json.loads(self.result.read_text()))
+        self.assertEqual([(r["phase"], r["id"]) for r in index["records"]],
+                         [("initial", "media"), ("initial", "other"), ("initial", "event"),
+                          ("periodic", "media"), ("final", "event")])
+        self.assertGreaterEqual(index["records"][3]["read_start_ms"], 5000)
+
+    def test_group_capacity_and_run_limit(self):
+        logs = []
+        for i in range(17):
+            name = f"big-{i}"
+            (self.shm / name).write_bytes(b"x" * MIB)
+            logs.append(source(name, batch="event", max_bytes=MIB))
+        (self.shm / "media").write_text("frames=1\n")
+        self.profile([*logs, source("media", group="independent")])
+        run, index, data = self.bundle(self.run_collector(2))
+        self.assertLessEqual(sum(p.stat().st_size for p in run.iterdir()), 16 * MIB)
+        self.assertEqual(index["records"][-1]["status"], "ok")
+        self.assertTrue(data.endswith(b"frames=1\n"))
+        self.assertTrue(any(r["status"] == "run_limit" for r in index["records"]))
+
+    def test_owned_rotation_preserves_foreign_files(self):
+        self.check_rotation_preserves_foreign_file("foreign")
+
+    def test_owned_rotation_preserves_real_three_dot_file(self):
+        self.check_rotation_preserves_foreign_file("...")
+
+    def check_rotation_preserves_foreign_file(self, name):
+        (self.shm / "media").write_text("frames=1\n")
+        self.profile([source("media")])
+        old = []
+        for _ in range(8):
+            run, _, _ = self.bundle(self.run_collector(0))
+            with (run / "bundle.bin").open("r+b") as payload:
+                payload.truncate(15 * MIB)
+            old.append(run)
+            self.result.unlink()
+        (old[0] / name).write_text("keep")
+        foreign = self.output / "run-000000000000ffff-ffffffff-001"
+        foreign.mkdir()
+        (foreign / "bundle.bin").write_text("foreign")
+        self.bundle(self.run_collector(0))
+        self.assertEqual((old[0] / name).read_text(), "keep")
+        self.assertEqual({p.name for p in old[0].iterdir()},
+                         {name, ".owner", "bundle.bin", "index.json", "complete.json"})
+        self.assertFalse(old[1].exists())
+        self.assertEqual((foreign / "bundle.bin").read_text(), "foreign")
+
+    def test_storage_write_failure_never_commits(self):
+        def limit_file_writes():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+        (self.shm / "media").write_text("frames=1 " + "x" * 6000)
+        self.profile([source("media")])
+        result = self.run_collector(1, preexec_fn=limit_file_writes)
+        self.assertEqual(result["reason"], "storage_error")
+        self.assertFalse(list(self.output.glob("run-*/complete.json")))
+
+    def test_existing_result_or_symlink_is_preserved(self):
+        (self.shm / "media").write_text("frames=1")
+        self.profile([source("media")])
+        self.result.write_text("foreign")
+        failed = subprocess.run(self.command(), capture_output=True, timeout=5)
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(self.result.read_text(), "foreign")
+        self.assertFalse(self.output.exists())
+        self.result.unlink()
+        self.result.symlink_to(self.manifest)
+        failed = subprocess.run(self.command(), capture_output=True, timeout=5)
+        self.assertEqual(failed.returncode, 1)
+        self.assertTrue(self.result.is_symlink())
+        self.assertFalse(self.output.exists())
+
+    def test_result_file_and_directory_fsync_are_required(self):
+        (self.shm / "media").write_text("frames=1")
+        self.profile([source("media")])
+        receipt = self.root / "receipt"
+        receipt.mkdir()
+        for kind in ("file", "parent"):
+            with self.subTest(kind=kind):
+                self.result = receipt / (kind + ".json")
+                target = self.result if kind == "file" else receipt
+                env = dict(os.environ, DIAGNOSTIC_TEST_FAIL_FSYNC=str(target))
+                failed = subprocess.run(self.command(), capture_output=True, timeout=5, env=env)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn(b"COLLECT_FAILED", failed.stderr)
+                self.assertFalse(self.result.exists())
+                self.bundle(self.run_collector(0))
+
+    def test_complete_marker_with_failed_directory_sync_is_removed(self):
+        (self.shm / "media").write_text("frames=1")
+        self.profile([source("media")])
+        env = dict(os.environ, DIAGNOSTIC_TEST_FAIL_RUN_FSYNC=str(self.output))
+        result = self.run_collector(1, env=env)
+        incomplete = self.output / result["run"]
+        self.assertTrue((incomplete / "index.json").exists())
+        self.assertFalse((incomplete / "complete.json").exists())
+        self.result.unlink()
+        self.bundle(self.run_collector(0))
+        self.assertFalse((incomplete / "complete.json").exists())
+
+    def test_manifest_guard_and_unowned_output(self):
+        self.profile([source("media", "../outside")])
+        self.assertEqual(self.run_collector(1)["reason"], "manifest_invalid")
+        self.assertFalse(self.output.exists())
+        self.result.unlink()
+        self.profile([source("media")])
+        self.output.mkdir()
+        foreign = self.output / "foreign"
+        foreign.write_text("keep")
+        self.assertEqual(self.run_collector(1)["reason"], "storage_error")
+        self.assertEqual(foreign.read_text(), "keep")
+
+    def test_unpack_verifies_integrity_and_names(self):
+        (self.shm / "media").write_text("frames=13\n")
+        self.profile([source("media")])
+        run, _, _ = self.bundle(self.run_collector(0))
+        destination = self.root / "unpacked"
+        tool = [sys.executable, str(PROJECT / "tools/unpack_diagnostics.py"), str(run)]
+        subprocess.run([*tool, str(destination)], check=True)
+        self.assertEqual((destination / "0000-snapshot" / "media").read_text(), "frames=13\n")
+        (run / "bundle.bin").write_bytes(b"frames=12\n")
+        corrupt = self.root / "corrupt"
+        failed = subprocess.run([*tool, str(corrupt)], capture_output=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(corrupt.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

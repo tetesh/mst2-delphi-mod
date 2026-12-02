@@ -1,0 +1,199 @@
+package aidnav.guidance;
+
+import de.vw.mib.bap.datatypes.BAPEntity;
+import de.vw.mib.bap.mqbab2.generated.navsd.NavSDMarshaller;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.DistanceToNextManeuver_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.DistanceToDestination_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.TimeToDestination_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.FunctionList_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.ManeuverDescriptor_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.RG_Status_Status;
+import de.vw.mib.bap.mqbab2.generated.navsd.serializer.TurnToInfo_Status;
+
+/** Add the AA guidance properties to the one existing NavSD owner and its marshaller. */
+public final class GuidanceOutput {
+    private static final int RG_STATUS = 17;
+    private static final int DISTANCE = 18;
+    private static final int ROAD = 20;
+    private static final int DESTINATION_DISTANCE = 21;
+    private static final int DESTINATION_TIME = 22;
+    private static final int MANEUVER = 23;
+    private static final int[] ACTIVE_ORDER = { DISTANCE, ROAD, MANEUVER, DESTINATION_DISTANCE, DESTINATION_TIME, RG_STATUS };
+    private static final int[] INACTIVE_ORDER = { RG_STATUS, DISTANCE, ROAD, MANEUVER, DESTINATION_DISTANCE, DESTINATION_TIME };
+
+    public static final class Profile {
+        public static final Profile BASELINE = new Profile();
+        public static final Profile NATIVE_GUIDANCE = new Profile();
+
+        private Profile() { }
+
+        /** Apply to the existing owner-generated list before its statusEntity(3, list). */
+        public void extend(FunctionList_Status list) {
+            if (this == NATIVE_GUIDANCE) {
+                list.fctRg_StatusAvailable = true;
+                list.fctDistanceToNextManeuverAvailable = true;
+                list.fctTurnToInfoAvailable = true;
+                list.fctManeuverDescriptorAvailable = true;
+                list.fctDistanceToDestinationAvailable = true;
+                list.fctTimeToDestinationAvailable = true;
+            }
+        }
+    }
+
+    public interface Authority {
+        /** Positive stable owner epoch only while the owner is RUNNING and owns this AA generation. */
+        long runningEpoch(long aaGeneration);
+    }
+
+    private final Thread owner = Thread.currentThread();
+    private final Profile profile;
+    private final NavSDMarshaller marshaller;
+    private final Authority authority;
+    private AaGuidance.Snapshot delivered;
+    private long deliveredEpoch;
+    private long latestRevision;
+    private boolean uncertain;
+    private boolean publishing;
+
+    public GuidanceOutput(Profile profile, NavSDMarshaller marshaller, Authority authority) {
+        if (profile == null || marshaller == null || authority == null)
+            throw new IllegalArgumentException("profile, marshaller and authority are required");
+        this.profile = profile;
+        this.marshaller = marshaller;
+        this.authority = authority;
+    }
+
+    /** Publish changed properties. Replay the full profile after an uncertain batch or a new owner epoch. */
+    public boolean flush(AaGuidance.Snapshot snapshot) {
+        long epoch = admit(snapshot);
+        if (epoch <= 0) return false;
+        boolean all = uncertain || delivered == null || deliveredEpoch != epoch ||
+                delivered.generation != snapshot.generation || delivered.routeEpoch != snapshot.routeEpoch;
+        int[] order = snapshot.active ? ACTIVE_ORDER : INACTIVE_ORDER;
+        publishing = true;
+        boolean complete = true;
+        try {
+            for (int index = 0; index < order.length; index++) {
+                int fid = order[index];
+                if (!all && !changed(fid, delivered, snapshot)) continue;
+                if (authority.runningEpoch(snapshot.generation) != epoch) {
+                    uncertain = true;
+                    return false;
+                }
+                try {
+                    marshaller.statusEntity(fid, entity(fid, snapshot));
+                } catch (RuntimeException failure) {
+                    // An optional field may fail independently of route status and the video owner.
+                    complete = false;
+                }
+            }
+            if (!complete) {
+                uncertain = true;
+                return false;
+            }
+            delivered = snapshot;
+            deliveredEpoch = epoch;
+            uncertain = false;
+            return true;
+        } catch (RuntimeException failure) {
+            uncertain = true;
+            return false;
+        } finally {
+            publishing = false;
+        }
+    }
+
+    /** Same payload for solicited Get. False leaves error handling to the existing owner. */
+    public boolean get(int fid, AaGuidance.Snapshot snapshot) {
+        if (fid != RG_STATUS && fid != DISTANCE && fid != ROAD && fid != MANEUVER &&
+                fid != DESTINATION_DISTANCE && fid != DESTINATION_TIME) return false;
+        long epoch = admit(snapshot);
+        if (epoch <= 0) return false;
+        publishing = true;
+        try {
+            marshaller.statusEntity(fid, entity(fid, snapshot));
+            // A solicited value may now be visible ahead of the last complete batch.
+            if (delivered == null || deliveredEpoch != epoch || changed(fid, delivered, snapshot))
+                uncertain = true;
+            return true;
+        } catch (RuntimeException failure) {
+            uncertain = true;
+            return false;
+        } finally {
+            publishing = false;
+        }
+    }
+
+    private long admit(AaGuidance.Snapshot snapshot) {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("wrong NavSD owner");
+        if (profile != Profile.NATIVE_GUIDANCE || publishing ||
+                snapshot == null || snapshot.revision < latestRevision)
+            return 0;
+        latestRevision = snapshot.revision;
+        return authority.runningEpoch(snapshot.generation);
+    }
+
+    private static boolean changed(int fid, AaGuidance.Snapshot old, AaGuidance.Snapshot snapshot) {
+        switch (fid) {
+            case RG_STATUS: return old.active != snapshot.active;
+            case DISTANCE: return !nextDistance(old).sameAs(nextDistance(snapshot));
+            case ROAD: return false;
+            case DESTINATION_DISTANCE: return old.destination.distance != snapshot.destination.distance;
+            case DESTINATION_TIME: return old.destination.wholeMinutes != snapshot.destination.wholeMinutes;
+            case MANEUVER: return !old.maneuver.sameAs(snapshot.maneuver);
+            default: throw new AssertionError(fid);
+        }
+    }
+
+    private static NextDistance nextDistance(AaGuidance.Snapshot snapshot) {
+        // No read-only unit source has been verified in the attached owner. Use the OEM default.
+        return NextDistance.encode(snapshot.distanceMeters, NextDistance.METRIC);
+    }
+
+    private static BAPEntity entity(int fid, AaGuidance.Snapshot snapshot) {
+        switch (fid) {
+            case RG_STATUS:
+                RG_Status_Status route = new RG_Status_Status();
+                route.rg_Status = snapshot.active ? RG_Status_Status.RG_STATUS_RG_ACTIVE :
+                        RG_Status_Status.RG_STATUS_RG_NOT_ACTIVE;
+                return route;
+            case DISTANCE:
+                DistanceToNextManeuver_Status distance = new DistanceToNextManeuver_Status();
+                NextDistance encoded = nextDistance(snapshot);
+                distance.distanceToNextManeuver.distance = encoded.value;
+                distance.distanceToNextManeuver.unit = encoded.unit;
+                distance.validityInformation.distanceToNextManeuverValid = encoded.valid;
+                return distance;
+            case DESTINATION_DISTANCE:
+                DistanceToDestination_Status remainingDistance = new DistanceToDestination_Status();
+                remainingDistance.distanceToDestination.distance = snapshot.destination.distance;
+                remainingDistance.distanceToDestination.unit = snapshot.destination.distance >= 0 ? 1 : 255;
+                remainingDistance.validityInformation.distanceToDestinationValid =
+                        snapshot.destination.distance >= 0;
+                return remainingDistance;
+            case DESTINATION_TIME:
+                TimeToDestination_Status time = new TimeToDestination_Status();
+                if (snapshot.destination.wholeMinutes >= 0) {
+                    time.timeInfo.timeInfoType = TimeToDestination_Status.TimeInfo.TIME_INFO_TYPE_TIME_TO_DESTINATION;
+                    time.timeInfo.hour = snapshot.destination.wholeMinutes / 60;
+                    time.timeInfo.minute = snapshot.destination.wholeMinutes % 60;
+                    time.validityInformation.timeInfo_HourIsValid = true;
+                    time.validityInformation.timeInfo_MinuteIsValid = true;
+                }
+                return time;
+            case ROAD:
+                TurnToInfo_Status road = new TurnToInfo_Status();
+                // AA renders its own road labels. Clear both native overlay strings on every replay.
+                road.turnToInfo.setContent("");
+                road.signPost.setContent("");
+                return road;
+            case MANEUVER:
+                ManeuverDescriptor_Status maneuver = new ManeuverDescriptor_Status();
+                maneuver.maneuver_1.mainElement = snapshot.maneuver.mainElement;
+                maneuver.maneuver_1.direction = snapshot.maneuver.direction;
+                return maneuver;
+            default:
+                throw new AssertionError(fid);
+        }
+    }
+}

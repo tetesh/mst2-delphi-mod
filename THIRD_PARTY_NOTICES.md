@@ -1,0 +1,39 @@
+# Third-party provenance and distribution boundaries
+
+Project licensor for tetesh's original contributions: **tetesh**, <https://github.com/tetesh>. See [LICENSE.md](LICENSE.md) for the grants and [LICENSING.json](LICENSING.json) for exceptions. This inventory does not grant permission to redistribute material owned by someone else.
+
+## FFmpeg
+
+- Dependency: **FFmpeg 6.1.5**, with project changes to QNX/ARM handling and allocation. The source archive is pinned by the build recipe.
+- The reference libraries were configured with `CONFIG_GPL=1`. The codec links selected objects from `libavcodec.a` and `libavutil.a`. Its custom registry excludes libx264; the reference configure flag alone does not establish that x264 is included in the output.
+- The patch under `src/video/ffmpeg/` contains upstream context. The generated allocator incorporates upstream `libavutil/mem.c`. These retain the applicable FFmpeg terms, not an NC restriction.
+- The offline [dependency recipe](tools/video_build_ffmpeg.py) builds the pinned x264 snapshot from source for FFmpeg configuration. Its source notices specify GPL version 2 or later; the original source archive retains those notices and `COPYING`. The current codec's custom registry does not link the x264 encoder objects.
+- Modified FFmpeg files and the generated allocator/registry data retain upstream notices and include dated project modification notices. The [build documentation](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md#ffmpeg-dependency-configuration) describes source inputs, configuration and the distinction between neutral metadata and exact historical hashes.
+- [Official licensing guidance](https://ffmpeg.org/legal.html), [upstream license texts](LICENSES/README.md), and [source/build details](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md).
+
+Before a codec binary is publicly distributed, its precise corresponding sources, modifications, build scripts/configuration and applicable notices must be made available as required by its licenses. The public verification build alone is not a declaration that all these release materials have been assembled.
+
+## OEM and external inputs
+
+| Material | Provenance boundary |
+|---|---|
+| Factory AndroidAuto, GAL and ClusterServices | Required external factory inputs. Existing local SD packages contain OEM programs; no project grant covers their redistribution. |
+| Adapted startup scripts, rc and procman configuration | Full texts combine project changes with factory material. The listed factory-derived files remain excluded from project-wide grants; project-owned runtime files are classified separately in LICENSING.json. |
+| Expected-byte headers under firmware adapters | Contain original-program bytes as well as generated project data. No blanket project license is assigned to those headers. |
+| Generated OEM Java classes | The source generators are separate from their transformed OEM outputs. The complete JAR's provenance/redistribution conditions require their own review. |
+| `bootstrap_data.h` and generated TS resources | The portable build generates the test clip from the project slate. It retains the deployed PAT/PMT data from this header. That data and the header's unused black-frame array remain subject to provenance review. |
+| QNX SDK, system libraries and OEM API/J9 archives | External inputs with their own terms; they are not included as project-owned source. |
+
+Do not treat original-program hashes as copyright permission. Do not publish personal device backups or substitute a universal factory image for the user's original backup. The [file map](docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md) distinguishes source-built files, generated data and external inputs.
+
+## Research acknowledgements
+
+See the [README acknowledgements](README.md#acknowledgements) for consultations and projects that helped explain Android Auto, BAP, MOST and instrument-cluster operation. Inspection of a project is not itself code incorporation. Reference-only projects are not listed here as licensed dependencies.
+
+## Photos
+
+The demonstration photos were supplied by tetesh for the README. The project grant covers only rights tetesh holds in those photos. Map rendering, application names, music artwork and the factory interface remain the respective owners' material.
+
+## Contribution checks
+
+Describe code/resource origins when contributing and update this inventory or the scope map as appropriate. Do not include keys, private firmware/SDK archives or personal data. Public distribution of the complete tree and SD payload remains subject to resolving the excluded material and completing the release-source/package correspondence.

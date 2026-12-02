@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="384" viewBox="0 0 1024 384">
+<rect width="1024" height="384" fill="#000"/>
+<!-- The visible 1010×376 area starts at (0, 0); center the artwork at x=505. -->
+<g transform="translate(505 188) scale(0.8) translate(-505 -188)">
+<rect x="475" y="111" width="60" height="95" rx="11" fill="none" stroke="#f0f3f7" stroke-width="4"/>
+<path d="M495 123h20 M493 195h24" stroke="#f0f3f7" stroke-width="3" stroke-linecap="round"/>
+<text x="505" y="250" fill="#f0f3f7" font-family="Arial,sans-serif" font-size="26" text-anchor="middle">Connect your phone</text>
+</g>
+</svg>

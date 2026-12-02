@@ -1,0 +1,18 @@
+{
+  "ffmpeg": {
+    "filename": "ffmpeg-6.1.5.tar.gz",
+    "url": "https://ffmpeg.org/releases/ffmpeg-6.1.5.tar.gz",
+    "sha256": "b8c8e926b948c14df1264cd0beac1c773df9170ac9cac97bdf1275cd3d385902"
+  },
+  "x264": {
+    "filename": "x264-snapshot-20191217-2245-stable.tar.bz2",
+    "url": "https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20191217-2245-stable.tar.bz2",
+    "sha256": "b2495c8f2930167d470994b1ce02b0f4bfb24b3317ba36ba7f112e9809264160",
+    "historical_qnx_static_archive_sha256": "98225b77cd2ea88ba33f94f9012dfc7b00c7e9eb6aa5689010315abd89c4799d"
+  },
+  "historical_toolchain": {
+    "gcc": "16.2.0",
+    "binutils": "2.47",
+    "qnx_sysroot": "6.5 ARMv7"
+  }
+}

@@ -1,0 +1,148 @@
+#!/bin/sh
+
+echo "Startup bootimage /etc/rc ..."
+
+if [ -f /home/root/tracelogger_yes ]
+then
+   on -p 60 tracelogger -s 15 -w -f /tmp/startup_MIB.kev&
+   sleep 1
+fi
+
+
+# eMMC driver
+emmcstart
+
+TimeStampDriver&
+
+SysInfo -c
+
+SlogPrinter &
+
+on -p 10 EasyLinkMgr &
+
+devc-pty
+
+usbstart
+
+waitfor /dev/mmc0t177
+mount -t qnx6 /dev/mmc0t177 /extbin
+waitfor /dev/mmc0t180
+mount -t qnx6 /dev/mmc0t180 /persistence
+
+
+waitfor /extbin/apps
+
+
+if [ -d /extbin/swdl/clamp_30_protection ]
+then
+	export SYSTEM_RUNMODE="swdl"
+fi
+
+if [ -d /extbin/apps.bak/extbin/apps.tmp ]
+then
+   if [ -d /extbin/swdl/mmc_update_marker ]
+   then
+      echo "Found MMC update marker. Skip update and wait for MMC recovery"
+   elif [ -d /extbin/swdl/mmc_wait_sync_marker ]
+   then
+      echo "Found MMC wait sync marker. Skip update and wait for FLASH recovery"
+   else
+   echo "found New MMC content !!! Do not power off board!!!"
+   mv /extbin/apps /extbin/apps.old
+   mv /extbin/apps.bak/extbin/apps.tmp /extbin/apps
+   rm -R /extbin/apps.bak/extbin
+   rm -R /extbin/apps.old
+   MountPathSync /extbin
+   fi
+fi
+
+
+echo "starting Screen based graphics"
+on -p 11 screen-cda -a /persistence/splash/splash.xml -A /extbin/apps/splash/splash_default.xml -z &
+
+#sleep 0.1
+
+waitfor /dev/mmc0t178
+mount -t qnx6 /dev/mmc0t178 /lng
+waitfor /dev/mmc0t179
+mount -t qnx6 /dev/mmc0t179 /media
+
+
+on -p 15 ConnectDSP -b /extbin/apps/bin/dsp.bin &
+
+pps
+
+dumper -m -d /tmp
+
+i2c_start
+
+start_ramdisk &
+
+waitfor /dev/name/local/screen-cda
+
+on -p12 MountIFS -f /extbin/apps/bin/vwjxe.ifs -T -m /ifs1 &
+
+BOOTMODE=`MemTool -a 0x8500000C | grep 1`
+
+MountIFS -f /extbin/apps/bin/delphibin.ifs -T -m /ifs2
+
+#io-pkt-v4 -i1 –ptcpip
+io-pkt-v6-hc -i1 –ptcpip
+io-pkt-v6-hc -i2 -ptcpip stacksize=294912,prefix=/dev/d_ugzzf
+io-pkt-v6-hc -i5 -ptcpip stacksize=16384,prefix=/dev/d_carplay
+
+cd /extbin/apps/bin
+
+if [ "_$BOOTMODE" == "_Value is: 1" ]
+then
+   echo "MFG Boot mode detected; starting mfg procman"
+   on -p 12 procman -f /etc/procman_mfg.cfg &
+else
+   on -Xaps=sysapps -p 12 procman -f /etc/procman_core.cfg &
+fi
+
+
+cd /
+
+
+waitfor /ramdisk
+mkdir /ramdisk/var
+mkdir /ramdisk/var/run
+mkdir /ramdisk/var/run/mdnsd
+
+# create named pipe for GEM script execution
+fifo=/etc/script.fifo
+if [[ ! -p $fifo ]]; then
+    mkfifo $fifo
+fi
+
+echo " "
+sleep 12
+on -p 10 splash &
+on -p 10 HKPLogger -t &
+on -p 10 DSPLogger -t &
+on -p 10 UnitInfo &
+
+waitfor /sdc1 10
+
+if [ -f /tmp/developer ]
+then
+	if [ -f /sdc1/delphi.sh ]
+	then
+	   echo "found and execute script from sdc1"
+	   /extbin/apps/bin/iv -bg=blue -z=200 -file=/extbin/apps/bmp/update.png &
+	   /sdc1/delphi.sh /sdc1/
+	   result=$?
+	   if [[ $result -eq 0 ]]
+	   then
+	      /extbin/apps/bin/iv -bg=green -z=255 -file=/extbin/apps/bmp/completed_successfully.png &
+	   else
+	      /extbin/apps/bin/iv -bg=red -z=255 -file=/extbin/apps/bmp/aborted.png &
+	   fi
+	fi
+fi
+
+if [ -f /home/root/qconn_yes ]
+then
+   qconnstart
+fi

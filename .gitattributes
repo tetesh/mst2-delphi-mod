@@ -1,0 +1,4 @@
+# Preserve exact runtime bytes, including CRC padding and non-UTF-8 tails.
+src/platform/delphi/*/runtime/** -text
+*.png -text
+*.jpg -text

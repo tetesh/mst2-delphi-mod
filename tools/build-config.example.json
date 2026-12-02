@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "toolchain_bin": "/path/to/arm-toolchain/bin",
+  "qnx_sysroot": "/path/to/extracted/qnx65-sdk",
+  "target_libc": "/path/to/verified/target/libc.so.3",
+  "oem_dirs": {
+    "0879": "/path/to/pinned/oem0879",
+    "0883": "/path/to/pinned/oem0883"
+  },
+  "video": {
+    "ffmpeg_archive": "/path/to/ffmpeg-6.1.5.tar.gz",
+    "x264_archive": "/path/to/x264-snapshot-20191217-2245-stable.tar.bz2"
+  },
+  "java": {
+    "oem_api": "/path/to/mibhmi-0879.jar",
+    "jdsi": "/path/to/jdsi.jar",
+    "dsi_api": "/path/to/dsiifc.jar",
+    "j9_foundation": "/path/to/j9/classes.zip",
+    "asm": "/path/to/asm-9.7.jar",
+    "jdk_home": "/path/to/pinned/jdk8"
+  }
+}

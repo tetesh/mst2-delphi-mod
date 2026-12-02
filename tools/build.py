@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Build and compare a profile's source components; never create an SD ZIP."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = '/extbin/apps/bin/.aa-live-permanent-r1'
+PORTABLE_OUTPUTS = {
+    RUNTIME + '/aa-live-codec', RUNTIME + '/runtime.pins.sh',
+    '/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most',
+    '/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta',
+}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def source_path(relative):
+    result = (ROOT / relative).resolve()
+    if not result.is_relative_to(ROOT):
+        raise ValueError('source path escapes project: ' + relative)
+    return result
+
+
+def load_profile(profile_id):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', profile_id):
+        raise ValueError('invalid profile ID')
+    profile_dir = source_path('profiles/' + profile_id)
+    profile = json.loads((profile_dir / 'profile.json').read_text())
+    binding = json.loads((profile_dir / 'build.json').read_text())
+    if binding['schema'] != 1 or binding['profile_id'] != profile['id'] or profile['id'] != profile_id:
+        raise ValueError('profile build identity mismatch')
+    mu = profile['target']['mu_version']
+    if binding['mu_version'] != mu or binding['firmware_adapter'] != 'delphi/mu' + mu + '-std2plus':
+        raise ValueError('profile build adapter mismatch')
+    adapter = source_path('src/platform/' + binding['firmware_adapter'])
+    return profile_dir, profile, binding, adapter
+
+
+def check_startup(profile, runtime, reference_profile=None, *, stock=False):
+    checked = []
+    for item in profile['files']:
+        if 'systemmanager' not in item:
+            continue
+        destination = item['path']
+        path = runtime / destination.lstrip('/')
+        data = path.read_bytes()
+        contract = item['systemmanager']
+        size = len(data)
+        crc32 = f'{zlib.crc32(data):08X}'
+        digest = hashlib.sha256(data).hexdigest()
+        expected = contract['accepted_crc32'] if stock else [contract['installed_crc32']]
+        if size != contract['size'] or crc32 not in expected:
+            expected_crc32 = ', '.join(expected)
+            raise ValueError(f'{path}: expected {contract["size"]} bytes and '
+                             f'CRC32 {expected_crc32}, got {size} bytes and CRC32 {crc32}')
+        if not stock and digest != item['sha256']:
+            raise ValueError(f'{path}: SHA-256 mismatch (got {digest}, expected {item["sha256"]})')
+        if reference_profile is not None:
+            reference = reference_profile / item['payload']
+            if reference.read_bytes() != data:
+                raise ValueError(f'{destination}: bytes differ from the extracted reference')
+            if (reference.stat().st_mode & 0o7777) != int(item['mode'], 8):
+                raise ValueError(f'{destination}: mode differs from the profile in the extracted reference')
+        checked.append((destination, size, crc32, digest))
+    return checked
+
+
+def with_portable_hashes(profile, hashes):
+    if (set(hashes) != PORTABLE_OUTPUTS or
+            any(not re.fullmatch(r'[0-9a-f]{64}', value) for value in hashes.values())):
+        raise ValueError('portable build must declare exactly the regenerated file hashes')
+    if not PORTABLE_OUTPUTS.issubset(item['path'] for item in profile['files']):
+        raise ValueError('profile is missing a portable runtime file')
+    files = [{**item, 'sha256': hashes[item['path']]} if item['path'] in hashes else item
+             for item in profile['files']]
+    return {**profile, 'files': files}
+
+
+def refresh_codec_pin(path, codec):
+    checksum, size, *_ = subprocess.check_output(['cksum', codec], text=True).split()
+    text, count = re.subn(r'^aa-live-codec 755 [0-9]+ [0-9]+$',
+                          f'aa-live-codec 755 {checksum} {size}', path.read_text(), flags=re.MULTILINE)
+    if count != 1:
+        raise ValueError('expected one aa-live-codec entry in runtime.pins.sh')
+    path.write_text(text)
+
+
+def build(args):
+    profile_dir, profile, binding, adapter = load_profile(args.profile)
+    mu = profile['target']['mu_version']
+    startup_dir = args.startup_dir or (adapter / 'runtime')
+    component_path = (profile_dir / binding['components']).resolve()
+    if not component_path.is_relative_to(ROOT):
+        raise ValueError('component map escapes source project')
+    components = json.loads(component_path.read_text())
+    video_id = binding['video_profile']
+    if video_id != 'aid-5na920790d-sw1701':
+        raise ValueError('unsupported source-pinned video profile')
+    geometry = json.loads(source_path('video-profiles/' + video_id + '.json').read_text())
+    expected_geometry = {'input_pixels': [1280, 720], 'coded_pixels': [1024, 384],
+                         'visible_pixels': [1010, 376], 'fps_target': 25,
+                         'encoder_bit_rate': 5000000,
+                         'viewport': {'x': 136, 'y': 209, 'width': 1008, 'height': 302},
+                         'map_destination': {'x': 2, 'y': 34},
+                         'black_rows': {'top': 34, 'bottom': 40}}
+    if geometry.get('id') != video_id or any(geometry.get(k) != v for k, v in expected_geometry.items()):
+        raise ValueError('video binding differs from the source-pinned implementation')
+    check_startup(profile, startup_dir)
+    if args.stock_startup_dir is not None:
+        check_startup(profile, args.stock_startup_dir, stock=True)
+    config = json.loads(args.config.read_text())
+    if config['schema'] != 1:
+        raise ValueError('unsupported local build configuration')
+    output = args.output.resolve()
+    if output.exists() or output.is_relative_to(ROOT):
+        raise ValueError('output must be a new directory outside the source project')
+    toolchain = Path(config['toolchain_bin']).resolve()
+    sdk = Path(config['qnx_sysroot']).resolve()
+    oem = Path(config['oem_dirs'][mu]).resolve()
+    output.mkdir(parents=True)
+    commands = []
+
+    def run(name, script, options):
+        command = [sys.executable, '-B', str(ROOT / 'tools' / script), *map(str, options)]
+        commands.append(command)
+        (output / 'COMMANDS.json').write_text(json.dumps(commands, indent=2) + '\n')
+        with (output / (name + '.log')).open('w') as log:
+            subprocess.run(command, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'},
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+
+    run('installer', 'build_installer.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
+                                          '--output', output / 'installer'])
+    run('helpers', 'build_helpers.py', ['--mu', mu, '--toolchain-bin', toolchain,
+                                      '--target-libc', config['target_libc'], '--output', output / 'helpers'])
+    video = config['video']
+    video_options = ['--out', output / 'video', '--sdk', sdk,
+        '--cc', toolchain / 'arm-none-eabi-gcc', '--binutils-prefix', str(toolchain / 'arm-none-eabi-'),
+        '--oem-libc', config['target_libc'], '--ffmpeg', video['ffmpeg']]
+    if args.portable:
+        video_options.append('--portable')
+    else:
+        video_options += ['--allocator-source-label', video['allocator_source_label'], '--test-ts', video['test_ts']]
+    run('video', 'build_video.py', video_options)
+    java = config['java']
+    options = ['--output-dir', output / 'java']
+    for key in ('oem_api', 'jdsi', 'dsi_api', 'j9_foundation', 'asm', 'jdk_home'):
+        options += ['--' + key.replace('_', '-'), java[key]]
+    run('java', 'build_java.py', options)
+
+    flat = output / 'runtime-inputs'
+    flat.mkdir()
+    permanent = adapter / 'runtime/extbin/apps/bin/.aa-live-permanent-r1'
+    for name in ('owner.txt', 'runtime.sh', 'runtime.pins.sh'):
+        shutil.copyfile(permanent / name, flat / name)
+    for name in ('aa-live-codec', 'ts-tables.bin', 'aavideo.so'):
+        shutil.copyfile(output / 'video' / name, flat / name)
+    options = ['--mu', mu, '--toolchain-bin', toolchain, '--qnx-sysroot', sdk,
+               '--oem-dir', oem, '--runtime-dir', flat, '--output', output / 'aa-media']
+    if args.portable:
+        runtime_pins = flat / 'runtime.pins.sh'
+        original_pins = next(item['sha256'] for item in profile['files']
+                             if item['path'] == RUNTIME + '/runtime.pins.sh')
+        if sha(runtime_pins) != original_pins:
+            raise ValueError('runtime.pins.sh template SHA-256 does not match the profile')
+        refresh_codec_pin(runtime_pins, flat / 'aa-live-codec')
+        options += ['--rebuilt-codec-sha256', sha(flat / 'aa-live-codec'),
+                    '--rebuilt-runtime-pins-sha256', sha(runtime_pins)]
+    if mu == '0883':
+        options += ['--reference-android-auto', Path(config['oem_dirs']['0879']) / 'AndroidAuto']
+    run('aa-media', 'build_aa_media.py', options)
+
+    tree = output / 'runtime-tree'
+    rows = []
+    for item in profile['files']:
+        destination = item['path']
+        if 'systemmanager' in item:
+            source = startup_dir / destination.lstrip('/')
+            kind = 'external-prepared-startup' if args.startup_dir else 'source-text'
+        elif destination in components['built']:
+            group, name = components['built'][destination]
+            source = output / group / name
+            kind = ('external-data' if name == 'test.ts' else 'generated-data'
+                    if name.endswith(('.meta', '.bin')) else 'source-built')
+        elif destination in components['oem']:
+            source = oem / components['oem'][destination]
+            kind = 'external-oem'
+        else:
+            source = adapter / 'runtime' / destination.lstrip('/')
+            kind = 'source-text'
+        if args.portable and destination == RUNTIME + '/runtime.pins.sh':
+            source = flat / 'runtime.pins.sh'
+            kind = 'generated-data'
+        if args.portable and destination == '/extbin/aavideo/test.ts':
+            kind = 'generated-data'
+        target = tree / destination.lstrip('/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        target.chmod(int(item['mode'], 8))
+        row = {'path': destination, 'kind': kind, 'source': str(source), 'sha256': sha(target),
+               'expected_sha256': item['sha256'], 'equal': sha(target) == item['sha256'], 'mode': item['mode']}
+        if args.reference_profile:
+            reference = args.reference_profile / item['payload']
+            row['whole_file_equal'] = target.read_bytes() == reference.read_bytes()
+            row['reference_mode_equal'] = (target.stat().st_mode & 0o7777) == (reference.stat().st_mode & 0o7777)
+        rows.append(row)
+    installer = {}
+    for path in sorted((output / 'installer').iterdir()):
+        if path.name in ('installer-engine', 'identity-reader', 'package-io', 'diag-collector'):
+            installer[path.name] = sha(path)
+    installer_equal = installer == components['installer']
+    portable_hashes = {row['path']: row['sha256'] for row in rows
+                       if args.portable and row['path'] in PORTABLE_OUTPUTS}
+    if args.portable:
+        with_portable_hashes(profile, portable_hashes)
+    passed = installer_equal and all((row['equal'] or row['path'] in portable_hashes)
+                 and (row.get('whole_file_equal', True) or row['path'] in portable_hashes)
+                 and row.get('reference_mode_equal', True)
+                 for row in rows)
+    report = {'schema': 1, 'profile_id': args.profile, 'mu': mu, 'pass': passed,
+              'runtime_files': rows, 'installer': installer, 'installer_equal': installer_equal,
+              'expected_installer': components['installer'], 'video_profile': video_id,
+              'video_configuration': 'validated source constants; no runtime reconfiguration',
+              'package_created': False,
+              'physical_execution': False, 'git_actions': False}
+    if args.portable:
+        report['portable_hashes'] = portable_hashes
+    (output / 'BUILD_COMPARISON.json').write_text(json.dumps(report, indent=2) + '\n')
+    if not passed:
+        raise ValueError('rebuild mismatch: see BUILD_COMPARISON.json')
+    matched = sum(row['equal'] for row in rows)
+    print(f'{args.profile}: {matched}/{len(rows)} exact runtime files; installer cross-built; no SD package created')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', required=True)
+    parser.add_argument('--config', type=Path, help='local external-input configuration, required for a full build')
+    parser.add_argument('--output', type=Path, help='new output directory, required for a full build')
+    parser.add_argument('--reference-profile', type=Path, help='optional profile directory from an extracted baseline')
+    parser.add_argument('--check-startup', action='store_true', help='verify prepared startup files without compiling')
+    parser.add_argument('--startup-dir', type=Path, help='root of the prepared SystemManager files (defaults to the adapter runtime tree)')
+    parser.add_argument('--stock-startup-dir', type=Path, help='optional root of original startup files to check against accepted sizes and CRC32 values')
+    parser.add_argument('--portable', action='store_true', help='use portable FFmpeg and generate the test clip')
+    args = parser.parse_args()
+    if args.check_startup:
+        if args.config is not None or args.output is not None or args.portable:
+            parser.error('--check-startup does not use --config, --output or --portable')
+    elif args.config is None or args.output is None:
+        parser.error('a full build requires --config and --output')
+    try:
+        if args.check_startup:
+            _, profile, _, adapter = load_profile(args.profile)
+            checked = check_startup(profile, args.startup_dir or (adapter / 'runtime'), args.reference_profile)
+            if not checked:
+                raise ValueError('profile declares no startup contracts')
+            if args.stock_startup_dir is not None:
+                originals = check_startup(profile, args.stock_startup_dir, stock=True)
+                for path, size, crc32, digest in originals:
+                    print(f'Stock {path}: {size} bytes, CRC32 {crc32}, SHA-256 {digest}')
+            for path, size, crc32, digest in checked:
+                print(f'Prepared {path}: {size} bytes, CRC32 {crc32}, SHA-256 {digest}')
+        else:
+            build(args)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f'Build failed: {error}\n')
+
+
+if __name__ == '__main__':
+    main()

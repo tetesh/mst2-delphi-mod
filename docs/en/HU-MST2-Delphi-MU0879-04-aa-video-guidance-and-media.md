@@ -1,0 +1,49 @@
+# Delphi MU0879: AA video, guidance and media
+
+## Three separate paths
+
+The map is a video stream. A factory turn arrow/distance widget uses structured navigation data. Track names/artwork use media data. Sharing a phone and Java process does not make these one stream.
+
+| Path | Content source | Main HU components | AID output |
+|---|---|---|---|
+| Map | Separate Android Auto video | AndroidAuto/GAL + probe, codec, MCP, MOST sender | Received video layer |
+| Guidance | Application navigation messages through AA | probe, Java bridge, factory NavSD/VIP | Factory arrows, distances and supported route fields |
+| Media | AA playback metadata and artwork | probe, Java bridge, project ClusterServices preload | Factory media widgets and artwork |
+
+A map can work without factory guidance; an arrow can work without video. Playing music does not establish artwork reception or delivery.
+
+## Video and processing load
+
+The phone supplies a separate `1280×720` H.264 stream. A CPU decoder on the HU reconstructs frames. The processor copies the useful region, adds black borders and encodes the result through MCP/IVA-HD hardware. H.264 is then packaged into MPEG-TS and submitted to MOST.
+
+The working profile uses a coded `1024×384` raster, visible `1010×376` area, target `25 fps` and encoder setting `5,000,000 bit/s`. These are sender settings, not measured AID maximum frame rate/bitrate. Queue and RAM-ring limits describe our software, not the receiver specification.
+
+`procman_core.cfg` starts ConnectMCP with `-dw 1024 -ew 1024`; both heights remain `480`. These settings provision video buffers; they neither set the HU display resolution nor equal every outgoing frame's SPS dimensions.
+
+The [video article](AID-5NA920790D-04-video-and-aa-layout.md) provides viewport, content/stable insets, DPI, black-border, NAL and TS/PID details. Insets request an application UI area; the HU processor adds black pixels. Calling both operations cropping obscures their different roles.
+
+Passing the source stream with SPS cropping alone is not yet a physically validated replacement. Hardware encoding does not mean CPU decoding has been removed from this path.
+
+## Guidance
+
+The runtime uses AA 1.7. This is a negotiated protocol version, not a second Android Auto instance. The phone's navigation application decides which structured data to send; a turn card visible inside video does not automatically supply those fields to the bridge.
+
+Java maps incoming data to factory BAP NavSD functions: `RG_Status` (fn17), maneuver distance (fn18), turn information (fn20), destination distance/time (fn21/fn22) and maneuver description (fn23). FunctionList announces availability. The cluster HMI chooses its display according to available data and viewing mode.
+
+Data completeness depends on the navigator. Google Maps guidance and route information were visible in the vehicle on the tested combination. This does not establish equivalent fields from Yandex or Waze. Image parsing/OCR is not used as a substitute for structured input. The profile does not publish a separate factory street-name line, avoiding overlap with the map video's guidance.
+
+Additional route-summary integration for Yandex Maps is deliberately omitted because Yandex already draws the remaining time and distance on the map. This avoids adding duplicate information in factory widgets. It does not remove maneuver arrows or distance to the next turn, and does not imply that equivalent structured route-summary fields have been verified from Yandex.
+
+## Project media bridge
+
+AA events provide current metadata and artwork information to the project bridge. Java integrates with the factory media representation; the ClusterServices wrapper loads `libaa-companion-cs.so` for the artwork path.
+
+It does not replace every vehicle service. Factory AndroidAuto, GAL, ClusterServices, Most, HMI and VIP remain in use. `libautoreceiver.so.1` is the factory GAL library used by the bridge components.
+
+## Pause, power and diagnostics
+
+An inactive cluster tab, stopped phone video projection, disconnected phone and complete AID shutdown are separate events. The cluster can stop requesting video while resources/queues still need servicing independently of Java widgets. Leaving a tab alone does not establish zero decoder CPU usage without measurements.
+
+Normal operation after installation does not require SD. SD diagnostics introduce separate load; assess smoothness in a boot without the card. A locally processed-frame counter establishes sender progress, not physical reception or decoding by AID.
+
+[File map](HU-MST2-Delphi-MU0879-05-package-file-map.md) · [Compatibility](PROJECT-compatibility-matrix.md)

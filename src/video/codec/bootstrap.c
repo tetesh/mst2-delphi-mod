@@ -1,0 +1,249 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "bootstrap_data.h"
+#include "h264_annexb_r22.h"
+#include "r16_engine.h"
+#include "r16_slate.h"
+#include "ring_posix.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef R14_BOOTSTRAP_INPUT
+#define R14_BOOTSTRAP_INPUT AA_RING_INPUT_PATH
+#endif
+#ifndef R14_BOOTSTRAP_OUTPUT
+#define R14_BOOTSTRAP_OUTPUT AA_RING_OUTPUT_PATH
+#endif
+#ifndef R14_BOOTSTRAP_STATUS
+#define R14_BOOTSTRAP_STATUS "/dev/shmem/aa-permanent-native-codec.status"
+#endif
+#ifndef R22_H264_STATUS
+#define R22_H264_STATUS "/dev/shmem/aa-permanent-native-h264.status"
+#endif
+
+#define NS_PER_MS UINT64_C(1000000)
+#define REPORT_NS (500 * NS_PER_MS)
+#define PARENT_CHECK_NS (500 * NS_PER_MS)
+
+static struct r16_engine engine;
+
+static int valid_tables(const char *path)
+{
+    uint8_t bytes[R16_TS_TABLE_BYTES + 1];
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0)
+        return 0;
+    size_t used = 0;
+    while (used < sizeof(bytes)) {
+        ssize_t count = read(fd, bytes + used, sizeof(bytes) - used);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0) {
+            int closed = close(fd) == 0;
+            return count == 0 && closed && used == R16_TS_TABLE_BYTES &&
+                   !memcmp(bytes, r14_tables, R16_TS_TABLE_BYTES);
+        }
+        used += (size_t)count;
+    }
+    close(fd);
+    return 0;
+}
+
+static int disabled(const char *path)
+{
+    return access(path, F_OK) == 0 || errno != ENOENT;
+}
+
+static uint64_t now_ns(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) || (uint64_t)ts.tv_nsec >= UINT64_C(1000000000))
+        return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+static void status(const char *state, const char *boot, uint32_t generation, uint32_t reason,
+                   const struct aa_h264_snapshot *snapshot)
+{
+    int fd = open(R14_BOOTSTRAP_STATUS, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK, 0600);
+    if (fd < 0)
+        return;
+    char line[384];
+    const char *failure = engine.first_fail_stage;
+    if (!failure)
+        failure = reason == AA_RING_REASON_CORRUPT ? "engine" : "none";
+    int length = snprintf(line, sizeof(line),
+                          "state=%s generation=%u phone=%u reason=%u boot=%s mode=r18-1024 "
+                          "slate=%u aa=%u dropped=%u overflow=%u resync=%u "
+                          "fail_stage=%s fail_gen=%u max_output_au_bytes=%" PRIu32
+                          " last_oversize_attempt_bytes=%" PRIu32 " complete=1\n",
+                          state, generation, engine.phone_generation, reason, boot,
+                          engine.published_slate, engine.published_phone, engine.dropped,
+                          engine.overflow, engine.resync, failure, engine.first_fail_generation,
+                          snapshot->max_output_au_bytes, snapshot->last_oversize_attempt_bytes);
+    if (length > 0 && (size_t)length < sizeof(line))
+        (void)write(fd, line, (size_t)length);
+    close(fd);
+}
+
+static int h264_status(const char *boot, const struct aa_h264_snapshot *snapshot)
+{
+    static const char hex_digits[] = "0123456789abcdef";
+    char buffer[8192];
+    int length = snprintf(buffer, sizeof(buffer),
+                          "schema=r22-h264 boot=%s pid=%u rejects=%" PRIu64
+                          " compatible_updates=%" PRIu64 " records=%u\n",
+                          boot, (unsigned)getpid(), snapshot->rejects,
+                          snapshot->compatible_updates, snapshot->records);
+    if (length < 0 || (size_t)length >= sizeof(buffer))
+        return -1;
+    size_t used = (size_t)length;
+    for (unsigned i = 0; i < snapshot->records; ++i) {
+        const struct aa_h264_rejection *row = &snapshot->rejection[i];
+        const struct aa_h264_detail *d = &row->detail;
+        char prefix[2 * sizeof(d->prefix) + 1];
+        for (unsigned j = 0; j < d->prefix_bytes; ++j) {
+            prefix[2 * j] = hex_digits[d->prefix[j] >> 4];
+            prefix[2 * j + 1] = hex_digits[d->prefix[j] & 15];
+        }
+        prefix[2 * d->prefix_bytes] = '\0';
+        length = snprintf(buffer + used, sizeof(buffer) - used,
+                          "seq=%" PRIu64 " ns=%" PRIu64 " phone=%" PRIu32
+                          " input_epoch=%" PRIu64 " output_epoch=%" PRIu64
+                          " frame=%" PRIu32 " reject=%u nal=%u packet_bytes=%" PRIu32
+                          " nal_offset=%zu nal_bytes=%zu au_bytes=%" PRIu32 " insertion_bytes=%zu"
+                          " active_id=%" PRIu32 " active_bytes=%" PRIu32 " active_hash=%08" PRIx32
+                          " seen_id=%" PRIu32 " seen_bytes=%" PRIu32 " seen_hash=%08" PRIx32
+                          " first_mb=%" PRIu32 " slice_type=%" PRIu32 " slice_pps=%" PRIu32
+                          " previous_first_mb=%" PRIu32 " prefix=%s\n",
+                          row->sequence, row->monotonic_ns, row->phone_generation,
+                          row->input_epoch, row->output_epoch, row->frame, (unsigned)row->reject,
+                          row->nal, row->packet_bytes, d->nal_offset, d->nal_bytes, row->au_bytes,
+                          d->insertion_bytes, d->active_id, d->active_bytes, d->active_hash,
+                          d->seen_id, d->seen_bytes, d->seen_hash,
+                          d->first_mb, d->slice_type, d->slice_pps_id, d->previous_first_mb,
+                          d->prefix_bytes ? prefix : "-");
+        if (length < 0 || (size_t)length >= sizeof(buffer) - used)
+            return -1;
+        used += (size_t)length;
+    }
+    length = snprintf(buffer + used, sizeof(buffer) - used,
+                      "rejects=%" PRIu64 " compatible_updates=%" PRIu64 " complete=1\n",
+                      snapshot->rejects, snapshot->compatible_updates);
+    if (length < 0 || (size_t)length >= sizeof(buffer) - used)
+        return -1;
+    used += (size_t)length;
+
+    /* QNX shmem has no rename. Truncate first so a concurrent reader cannot
+     * find an old completion marker after a partial publication. */
+    int fd = open(R22_H264_STATUS, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK, 0600);
+    if (fd < 0)
+        return -1;
+    ssize_t written;
+    do {
+        written = write(fd, buffer, used);
+    } while (written < 0 && errno == EINTR);
+    int closed = close(fd);
+    return closed == 0 && written == (ssize_t)used ? 0 : -1;
+}
+
+static uint32_t run(const char *boot, const char *disable_path, uint32_t parent)
+{
+    const struct timespec idle = {0, 10000000};
+    uint64_t next_report = 0, next_parent_check = 0;
+    uint64_t last_rejects = UINT64_MAX, last_updates = UINT64_MAX;
+    int last_live = -1;
+    for (;;) {
+        uint64_t now = now_ns();
+        if (!now)
+            return AA_RING_REASON_CORRUPT;
+        if (disabled(disable_path))
+            return AA_RING_REASON_SHUTDOWN;
+        if ((uint32_t)getppid() != parent)
+            return AA_RING_REASON_WRITER_LOST;
+        if (now >= next_parent_check) {
+            if (aa_ring_producer_alive(parent) != 1)
+                return AA_RING_REASON_WRITER_LOST;
+            next_parent_check = now + PARENT_CHECK_NS;
+        }
+        for (unsigned i = 0; i < R16_OUTPUT_MAX_AUS; ++i) {
+            int progress = r16_engine_step(&engine, now);
+            if (progress < 0)
+                return AA_RING_REASON_CORRUPT;
+            if (!progress)
+                break;
+            now = now_ns();
+            if (!now)
+                return AA_RING_REASON_CORRUPT;
+        }
+        if (now >= next_report || engine.live != last_live) {
+            struct aa_h264_snapshot snapshot;
+            r18_transcode_h264_snapshot(engine.transcoder, &snapshot);
+            status(engine.live ? "aa" : "slate", boot, R16_ENGINE_GENERATION, 0, &snapshot);
+            if ((snapshot.rejects != last_rejects || snapshot.compatible_updates != last_updates) &&
+                h264_status(boot, &snapshot) == 0) {
+                last_rejects = snapshot.rejects;
+                last_updates = snapshot.compatible_updates;
+            }
+            next_report = now + REPORT_NS;
+            last_live = engine.live;
+        }
+        if (nanosleep(&idle, NULL) && errno != EINTR)
+            return AA_RING_REASON_CORRUPT;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    uint64_t boot;
+    uint32_t parent = (uint32_t)getppid();
+    const char *disable_path = getenv("AA_PERMANENT_DISABLE");
+    if (argc != 5 || strcmp(argv[1], "--permanent") || strcmp(argv[2], R14_BOOTSTRAP_INPUT) ||
+        aa_ring_parse_boot_hex(argv[4], &boot) != AA_RING_OK || parent <= 1 ||
+        !disable_path || !*disable_path || !valid_tables(argv[3]))
+        return 2;
+    if (disabled(disable_path))
+        return 0;
+    const struct aa_h264_snapshot empty_h264 = {0};
+    (void)h264_status(argv[4], &empty_h264);
+
+    struct aa_ring_mapping input = AA_RING_MAPPING_INIT, output = AA_RING_MAPPING_INIT;
+    if (aa_ring_attach(&input, argv[2], boot, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD) ||
+        aa_ring_create(&output, R14_BOOTSTRAP_OUTPUT, boot,
+                       AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD) ||
+        r16_engine_init(&engine, input.ring, output.ring, boot, parent, r14_tables,
+                        r16_slate_au, sizeof(r16_slate_au), now_ns())) {
+        aa_ring_detach(&output);
+        aa_ring_detach(&input);
+        status("quarantined", argv[4], 0, AA_RING_REASON_CORRUPT, &empty_h264);
+        return 3;
+    }
+    struct r18_transcode *transcoder = NULL;
+    if (r18_transcode_create(&transcoder,
+            "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker")) {
+        (void)r16_engine_stop(&engine, AA_RING_REASON_CORRUPT, now_ns());
+        aa_ring_detach(&output);
+        aa_ring_detach(&input);
+        status("quarantined", argv[4], R16_ENGINE_GENERATION, AA_RING_REASON_CORRUPT, &empty_h264);
+        return 4;
+    }
+    engine.transcoder = transcoder;
+    uint32_t reason = run(argv[4], disable_path, parent);
+    int stopped = r16_engine_stop(&engine, reason, now_ns());
+    struct aa_h264_snapshot snapshot;
+    r18_transcode_close_h264_snapshot(transcoder, &snapshot);
+    (void)h264_status(argv[4], &snapshot);
+    engine.transcoder = NULL;
+    aa_ring_detach(&output);
+    aa_ring_detach(&input);
+    int clean = !stopped && (reason == AA_RING_REASON_SHUTDOWN || reason == AA_RING_REASON_WRITER_LOST);
+    status(clean ? "terminated" : "quarantined", argv[4], R16_ENGINE_GENERATION, reason, &snapshot);
+    return clean ? 0 : 4;
+}

@@ -1,0 +1,22 @@
+#ifndef AA_R14_DIRECT_H
+#define AA_R14_DIRECT_H
+
+#include "events.h"
+
+int r14_direct_enabled(void);
+int r14_direct_start(const char *bootstrap, const char *tables, const char *status,
+                     void (*dispatch_ack)(void));
+int r14_direct_accepting(void);
+/* Stable after successful initialization. Same validated epoch as the ring. */
+const char *r14_direct_boot_hex(void);
+void r14_direct_setup(uint32_t binding);
+void r14_direct_lost(uint32_t binding);
+void r14_direct_dispatch(uint32_t binding, int (*set_focus)(int));
+void r14_direct_ack(uint32_t binding, int (*ack)(uint32_t, uint32_t, int));
+int r14_direct_ack_thread(void);
+int r14_direct_ack_owner(uint32_t binding, uint32_t generation, int session);
+void r14_direct_wait_ack(void);
+void r14_direct_event(uint32_t binding, enum secondary_event, int session, uint64_t stamp,
+                       const uint8_t *bytes, unsigned size);
+
+#endif

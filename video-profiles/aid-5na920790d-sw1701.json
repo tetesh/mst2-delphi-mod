@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "aid-5na920790d-sw1701",
+  "aid_part_number": "5NA920790D",
+  "aid_software": "1701",
+  "input_pixels": [
+    1280,
+    720
+  ],
+  "viewport": {
+    "x": 136,
+    "y": 209,
+    "width": 1008,
+    "height": 302
+  },
+  "coded_pixels": [
+    1024,
+    384
+  ],
+  "visible_pixels": [
+    1010,
+    376
+  ],
+  "map_destination": {
+    "x": 2,
+    "y": 34
+  },
+  "black_rows": {
+    "top": 34,
+    "bottom": 40
+  },
+  "fps_target": 25,
+  "encoder_bit_rate": 5000000,
+  "role": "Describes the pinned source implementation. These values are verified build bindings, not a generic runtime reconfiguration API."
+}

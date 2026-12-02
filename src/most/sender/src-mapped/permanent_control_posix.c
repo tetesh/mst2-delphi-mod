@@ -1,0 +1,225 @@
+#ifndef __QNXNTO__
+#define _XOPEN_SOURCE 700
+#endif
+#include "permanent_control.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+#include <unistd.h>
+
+_Static_assert(sizeof(struct aa_perm_page) == 592u, "APC4 layout");
+_Static_assert(__atomic_always_lock_free(4, 0), "APC1 requires lock-free aligned words");
+
+static int is_qnx_shm(const char *path)
+{
+#ifdef __QNXNTO__
+    const char prefix[] = "/dev/shmem/";
+    for (unsigned i = 0; i < sizeof(prefix) - 1u; ++i)
+        if (path[i] != prefix[i]) return 0;
+    return 1;
+#else
+    (void)path;
+    return 0;
+#endif
+}
+
+static int same_file(const struct stat *entry, const struct stat *open_file, int qnx_shm)
+{
+    return S_ISREG(entry->st_mode) && S_ISREG(open_file->st_mode) &&
+           entry->st_ino == open_file->st_ino && entry->st_dev == open_file->st_dev &&
+           entry->st_uid == geteuid() && (entry->st_mode & 07777) == 0600 &&
+           /* QNX reports active SHM references here, not hardlink count. */
+           (qnx_shm || entry->st_nlink == 1) &&
+           open_file->st_size == sizeof(struct aa_perm_page);
+}
+
+static int map_file(struct aa_perm_mapping *handle, const char *path, uint64_t boot,
+                    uint32_t parent_pid, int owner)
+{
+    if (!boot || !parent_pid || !path || handle->page) return 0;
+    struct stat before, opened, after;
+    if (!owner && (lstat(path, &before) != 0 || !S_ISREG(before.st_mode))) return 0;
+    int flags = O_RDWR | (owner ? O_CREAT | O_EXCL : 0);
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    int fd = open(path, flags, 0600);
+    if (fd < 0) return 0;
+    int identified = fstat(fd, &opened) == 0;
+    int sized = identified && (!owner || (ftruncate(fd, sizeof(struct aa_perm_page)) == 0 &&
+                                           fstat(fd, &opened) == 0));
+    int named = lstat(path, &after) == 0;
+    int qnx_shm = is_qnx_shm(path);
+    int match = sized && named && same_file(&after, &opened, qnx_shm) &&
+                (owner || same_file(&before, &opened, qnx_shm));
+    void *address = MAP_FAILED;
+    if (match)
+        address = mmap(0, sizeof(struct aa_perm_page), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int closed = close(fd) == 0;
+    if (address == MAP_FAILED || !closed) {
+        if (address != MAP_FAILED) munmap(address, sizeof(struct aa_perm_page));
+        if (owner && identified && named && after.st_dev == opened.st_dev &&
+            after.st_ino == opened.st_ino)
+            unlink(path);
+        return 0;
+    }
+
+    struct aa_perm_page *page = address;
+    if (owner) {
+        aa_perm_put(&page->bytes, sizeof(*page));
+        aa_perm_put(&page->version, AA_PERM_VERSION);
+        aa_perm_put(&page->boot_lo, (uint32_t)boot);
+        aa_perm_put(&page->boot_hi, (uint32_t)(boot >> 32));
+        aa_perm_put(&page->parent_pid, parent_pid);
+        aa_perm_put(&page->magic, AA_PERM_MAGIC);
+    } else if (!aa_perm_matches(page, boot, parent_pid)) {
+        munmap(page, sizeof(*page));
+        return 0;
+    }
+    *handle = (struct aa_perm_mapping){page, (uint64_t)opened.st_dev, (uint64_t)opened.st_ino, owner};
+    return 1;
+}
+
+int aa_perm_create(struct aa_perm_mapping *handle, const char *path, uint64_t boot, uint32_t pid)
+{
+    return map_file(handle, path, boot, pid, 1);
+}
+
+int aa_perm_join(struct aa_perm_mapping *handle, const char *path, uint64_t boot, uint32_t pid)
+{
+    return map_file(handle, path, boot, pid, 0);
+}
+
+int aa_perm_release_name(struct aa_perm_mapping *handle, const char *path)
+{
+    struct stat info;
+    if (!handle->owner || !path || lstat(path, &info) != 0 || !S_ISREG(info.st_mode) ||
+        (uint64_t)info.st_dev != handle->device || (uint64_t)info.st_ino != handle->inode ||
+        unlink(path) != 0) return 0;
+    handle->owner = 0;
+    return 1;
+}
+
+void aa_perm_close(struct aa_perm_mapping *handle, const char *path)
+{
+    if (!handle->page) return;
+    if (path) (void)aa_perm_release_name(handle, path);
+    munmap(handle->page, sizeof(struct aa_perm_page));
+    *handle = (struct aa_perm_mapping){0};
+}
+
+/* /dev/shmem on this QNX has a flat namespace and no rename. The backup
+ * is diagnostic only and always bounded, including interrupted copies.
+ * Callers create a fresh current file after retirement, regardless of
+ * diagnostic backup success. No file participates in TX authorization. */
+int aa_perm_preserve_snapshot(const char *current, const char *backup, size_t ceiling)
+{
+    struct stat info;
+    int source = open(current, O_RDONLY | O_NONBLOCK);
+    if (source < 0) return errno == ENOENT;
+    int target = -1, ok = 0;
+    if (fstat(source, &info) == 0 && S_ISREG(info.st_mode) && info.st_size >= 0 &&
+        (uint64_t)info.st_size <= ceiling)
+        target = open(backup, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK, 0600);
+    if (target >= 0) {
+        unsigned char buffer[4096];
+        size_t left = (size_t)info.st_size;
+        while (left) {
+            size_t take = left < sizeof(buffer) ? left : sizeof(buffer);
+            ssize_t got = read(source, buffer, take);
+            if (got <= 0 || write(target, buffer, (size_t)got) != got) break;
+            left -= (size_t)got;
+        }
+        ok = close(target) == 0 && !left;
+    }
+    return close(source) == 0 && ok;
+}
+
+int aa_perm_append_line(const char *path, const void *bytes, size_t length, size_t ceiling)
+{
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK, 0600);
+    if (fd < 0) return 0;
+    struct stat info;
+    int ok = length <= ceiling && fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+             info.st_size >= 0 && (uint64_t)info.st_size <= ceiling - length;
+    if (ok) ok = write(fd, bytes, length) == (ssize_t)length;
+    return close(fd) == 0 && ok;
+}
+
+int aa_perm_retire_snapshot(const char *current, const char *backup, size_t ceiling)
+{
+    if (rename(current, backup) == 0) return 1;
+    int copied = aa_perm_preserve_snapshot(current, backup, ceiling);
+    int removed = unlink(current) == 0 || errno == ENOENT;
+    if (!removed) {
+        int fd = open(current, O_WRONLY | O_TRUNC | O_NONBLOCK);
+        if (fd >= 0) removed = close(fd) == 0;
+    }
+    return copied && removed;
+}
+
+#ifndef AA_PERM_CLIENT_ONLY
+int aa_perm_arm_ready(const char *path)
+{
+    struct stat info;
+    if (lstat(path, &info) != 0) return errno == ENOENT ? 0 : -1;
+    return S_ISREG(info.st_mode) && (info.st_mode & 07777) == 0600 &&
+           info.st_uid == geteuid() && !info.st_size ? 1 : -1;
+}
+
+int aa_perm_publish_started(const char *path, const void *bytes, size_t length)
+{
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0) return 0;
+    int ok = write(fd, bytes, length) == (ssize_t)length;
+    if (close(fd) != 0 || !ok) return 0;
+    /* The receipt is positive authority only with exact live readback. */
+    unsigned char actual[128];
+    if (length > sizeof(actual)) return 0;
+    fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return 0;
+    ssize_t count = read(fd, actual, sizeof(actual));
+    if (close(fd) != 0 || count != (ssize_t)length) return 0;
+    const unsigned char *expected = bytes;
+    for (size_t i = 0; i < length; ++i) if (expected[i] != actual[i]) return 0;
+    return 1;
+}
+
+int aa_perm_disable_requested(const char *path)
+{
+    struct stat info;
+    if (!path || lstat(path, &info) == 0 || errno != ENOENT) return 1;
+    /* ENOENT on an absent ancestor is different from a valid installation
+     * directory with no disable file. Check the direct parent as well. */
+    char parent[256];
+    size_t length = 0;
+    while (length < sizeof(parent) && path[length]) {
+        parent[length] = path[length];
+        ++length;
+    }
+    if (!length || length == sizeof(parent)) return 1;
+    while (length && parent[length - 1] != '/') --length;
+    if (length < 2u) return 1;
+    parent[length - 1u] = 0;
+    return lstat(parent, &info) != 0 || !S_ISDIR(info.st_mode);
+}
+
+int aa_perm_reap_child(int pid)
+{
+    return pid > 0 && waitpid(pid, 0, WNOHANG) == pid;
+}
+
+int aa_perm_reap_retired(int pid)
+{
+    int status;
+    if (pid <= 0) return 0;
+    if (waitpid(pid, &status, WNOHANG) != pid) return 0;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 1 : -1;
+}
+
+#endif /* !AA_PERM_CLIENT_ONLY */

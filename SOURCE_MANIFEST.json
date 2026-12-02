@@ -63,7 +63,7 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "ee6fcd25c2040f21b07ac3dc645760b80f8007bc19f9284e911822aae297848e",
+      "sha256": "7661212b4902cb22888de2836b53b87a8760a2df1028e704b7ce7695b5848b62",
       "bytes": 176855
     },
     "README.md": {
@@ -75,8 +75,8 @@
       "bytes": 17625
     },
     "THIRD_PARTY_NOTICES.md": {
-      "sha256": "30a2cf57d55646ac824e9881a939db47bd4275c0da8f638c25b76c5996b72b51",
-      "bytes": 4704
+      "sha256": "f68286a81c05579b8e71ca49ac0d31f5c897ff766052201245cf78103aea54a4",
+      "bytes": 5333
     },
     "docs/README.md": {
       "sha256": "c34e1be158431111c29e3fec5e6bea1d800df3e9cacc6ee36d53e123e3aeed55",

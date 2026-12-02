@@ -11,13 +11,17 @@ Project licensor for tetesh's original contributions: **tetesh**, <https://githu
 - Modified FFmpeg files and the generated allocator/registry data retain upstream notices and include dated project modification notices. The [build documentation](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md#ffmpeg-dependency-configuration) describes source inputs, configuration and the distinction between neutral metadata and exact historical hashes.
 - [Official licensing guidance](https://ffmpeg.org/legal.html), [upstream license texts](LICENSES/README.md), and [source/build details](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md).
 
-Before a codec binary is publicly distributed, its precise corresponding sources, modifications, build scripts/configuration and applicable notices must be made available as required by its licenses. The public verification build alone is not a declaration that all these release materials have been assembled.
+### Corresponding source for a release
+
+For `v0.0.3`, the [release attachments](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3) include `mst2-delphi-mod-0.0.3-ffmpeg-upstream-sources.tar.gz` and `SHA256SUMS`. The archive contains the pinned original FFmpeg and x264 source archives with their upstream notices. The matching [`v0.0.3` source tag](https://github.com/tetesh/mst2-delphi-mod/tree/v0.0.3) contains the codec sources, FFmpeg patch, preparation and build scripts, build configuration, and applicable license notices. Use the archive and tag together with the [build-input checklist](docs/en/PROJECT-build-inputs.md).
+
+For subsequent binary releases, use the matching source tag and attach the corresponding upstream sources and checksums to that release. Keep the modifications, build scripts and applicable notices available with the binary under the relevant licenses.
 
 ## OEM and external inputs
 
 | Material | Provenance boundary |
 |---|---|
-| Factory AndroidAuto, GAL and ClusterServices | Required external factory inputs. Existing local SD packages contain OEM programs; no project grant covers their redistribution. |
+| Factory AndroidAuto, GAL and ClusterServices | Required external inputs obtained from the matching factory firmware. The assembled SD package includes copies of these OEM programs. Their terms of redistribution are outside the project license. |
 | Adapted startup scripts, rc and procman configuration | Full texts combine project changes with factory material. The listed factory-derived files remain excluded from project-wide grants; project-owned runtime files are classified separately in LICENSING.json. |
 | Expected-byte headers under firmware adapters | Contain original-program bytes as well as generated project data. No blanket project license is assigned to those headers. |
 | Generated OEM Java classes | The source generators are separate from their transformed OEM outputs. The complete JAR's provenance/redistribution conditions require their own review. |
@@ -36,4 +40,4 @@ The demonstration photos were supplied by tetesh for the README. The project gra
 
 ## Contribution checks
 
-Describe code/resource origins when contributing and update this inventory or the scope map as appropriate. Do not include keys, private firmware/SDK archives or personal data. Public distribution of the complete tree and SD payload remains subject to resolving the excluded material and completing the release-source/package correspondence.
+Describe code and resource origins when contributing and update this inventory or the scope map as appropriate. Do not include keys, private firmware or SDK archives, or personal data in contributions. Check the provenance and distribution terms of any new third-party materials in the source tree or release payload.

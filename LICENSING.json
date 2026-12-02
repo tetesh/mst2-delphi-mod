@@ -2818,7 +2818,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3801ead6c92d14118bdb6244e32b4312ac83e2ccb70e5e10aa68b388f6f0a889"
+      "sha256_at_inventory": "52311f2e12b1a75d87f5452c6b602b31133544db63a40f9f597616eb296b321f"
     },
     {
       "path": "tests/installer/test_identity.py",
@@ -2839,14 +2839,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c0ced20a9a47927891171f78d628584b4a78d32f24da07d73df3db3ecce56d12"
+      "sha256_at_inventory": "4764c5040698d89524f8c3fe33a30887f889ca6e69b73df6c79a304e90a8e9c9"
     },
     {
       "path": "tests/installer/test_package_io.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "21a450f56f997e9e0c85106c6f6b8b3c543f024510ef747be0daef17170774ec"
+      "sha256_at_inventory": "99adc20bce1e3ef0df6c1cccfd2a9355ab8d127071a587173e1b9923ac79898e"
     },
     {
       "path": "tests/navigation/test_java_rebuild.py",

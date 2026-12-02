@@ -295,7 +295,7 @@ class TransactionTests(unittest.TestCase):
             cls.binary = Path(os.environ["INSTALLER_ENGINE"]).resolve()
         else:
             subprocess.run(
-                cc + ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic"]
+                cc + ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic"]
                 + compiler_flags + [
                     str(PROJECT / "installer/install_engine.c"),
                     str(PROJECT / "installer/sha256.c"), "-o", str(cls.binary)

@@ -63,7 +63,7 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "5c4323463b41660d55cb82b515e7fba39f7feb0482d83563cf7d25ecf79c915c",
+      "sha256": "4117cdbcefdd8f7e9fcc84fdc6dc92c48bee5a9bc0293346df8def1a99071141",
       "bytes": 176855
     },
     "README.md": {
@@ -1595,8 +1595,8 @@
       "bytes": 20784
     },
     "tests/installer/test_engine.py": {
-      "sha256": "3801ead6c92d14118bdb6244e32b4312ac83e2ccb70e5e10aa68b388f6f0a889",
-      "bytes": 57350
+      "sha256": "52311f2e12b1a75d87f5452c6b602b31133544db63a40f9f597616eb296b321f",
+      "bytes": 57373
     },
     "tests/installer/test_identity.py": {
       "sha256": "6507999deefa04ce0c2bca6242b43420bed58dbdcc0db1e5c87a3eb4f86f26ea",
@@ -1607,12 +1607,12 @@
       "bytes": 6154
     },
     "tests/installer/test_identity_policy.py": {
-      "sha256": "c0ced20a9a47927891171f78d628584b4a78d32f24da07d73df3db3ecce56d12",
-      "bytes": 12379
+      "sha256": "4764c5040698d89524f8c3fe33a30887f889ca6e69b73df6c79a304e90a8e9c9",
+      "bytes": 12402
     },
     "tests/installer/test_package_io.py": {
-      "sha256": "21a450f56f997e9e0c85106c6f6b8b3c543f024510ef747be0daef17170774ec",
-      "bytes": 21436
+      "sha256": "99adc20bce1e3ef0df6c1cccfd2a9355ab8d127071a587173e1b9923ac79898e",
+      "bytes": 21459
     },
     "tests/navigation/test_java_rebuild.py": {
       "sha256": "8b0f0b4cd0616d16a82b1451f32559f0fb329a8ee61abb48a47b45092f1974c5",

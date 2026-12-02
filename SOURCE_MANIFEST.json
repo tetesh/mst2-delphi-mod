@@ -63,16 +63,16 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "d640f063002868445a9a2f5c84a8787b426b365f750f1690b6678f799a86802b",
+      "sha256": "c00a5dfc0fdd5c9d6f1823020bc8a4ce0ccd0b92e29d8183c4781f3c3c1c717e",
       "bytes": 176855
     },
     "README.md": {
-      "sha256": "64d8150439f3948055e0c58cc05864cb416e74210512256bfcc591e24ac794d4",
-      "bytes": 11022
+      "sha256": "4f67c2661e03ad1b8f1d053b6aa6726c1fb8e5715f01b19ccca5536983bd4c27",
+      "bytes": 11096
     },
     "README.ru.md": {
-      "sha256": "7c8560cdcdb44c1eaed2c22e6f1bec7dbafba4ee6a8fdd49d26d815fdc948fc0",
-      "bytes": 17829
+      "sha256": "b95d94237597279b04f5e3537bf1798442d8a55a58675d436aa1ef2156635aa1",
+      "bytes": 17938
     },
     "THIRD_PARTY_NOTICES.md": {
       "sha256": "f68286a81c05579b8e71ca49ac0d31f5c897ff766052201245cf78103aea54a4",

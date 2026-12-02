@@ -126,14 +126,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "64d8150439f3948055e0c58cc05864cb416e74210512256bfcc591e24ac794d4"
+      "sha256_at_inventory": "4f67c2661e03ad1b8f1d053b6aa6726c1fb8e5715f01b19ccca5536983bd4c27"
     },
     {
       "path": "README.ru.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "7c8560cdcdb44c1eaed2c22e6f1bec7dbafba4ee6a8fdd49d26d815fdc948fc0"
+      "sha256_at_inventory": "b95d94237597279b04f5e3537bf1798442d8a55a58675d436aa1ef2156635aa1"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",

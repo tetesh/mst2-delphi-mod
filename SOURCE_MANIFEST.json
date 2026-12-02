@@ -11,8 +11,8 @@
       "bytes": 2259
     },
     ".github/ISSUE_TEMPLATE/feature_request.yml": {
-      "sha256": "8a6ec849619842da267ea3c7e5bbcd0956688bd622551e349184c57c573ab387",
-      "bytes": 971
+      "sha256": "17759213b2229bf9c93c1376d3224111fefd0de81fb9bda570feb8b7edc5a663",
+      "bytes": 884
     },
     ".github/ISSUE_TEMPLATE/profile_request.yml": {
       "sha256": "16835f5f940c56fe5f046027fdbf2dba8a49d8ce4c6adb4d93a2d51703912cf1",
@@ -63,7 +63,7 @@
       "bytes": 1658
     },
     "LICENSING.json": {
-      "sha256": "57449171c34637566d29e0762051a9239683b3cf234e364b60316ad63b065c80",
+      "sha256": "ee6fcd25c2040f21b07ac3dc645760b80f8007bc19f9284e911822aae297848e",
       "bytes": 176855
     },
     "README.md": {
@@ -139,8 +139,8 @@
       "bytes": 10677
     },
     "docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "972992885850bef8899f3b8dde29365ad9270cffde597b2d0199b13876d394be",
-      "bytes": 9608
+      "sha256": "cfa5495db214de75c0a622d6b6b2b1644d5c87f31a19b51517ae59e29e63853d",
+      "bytes": 10230
     },
     "docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
       "sha256": "5eee34d17aef6b728598211f33c2e97dffc7609763259bb23887eaa25b9e8ebb",
@@ -151,8 +151,8 @@
       "bytes": 5576
     },
     "docs/en/PROJECT-build-inputs.md": {
-      "sha256": "74718363ca6d14a5ba3095733f6b296eec97813354683e4c39896b0b059bf74c",
-      "bytes": 13750
+      "sha256": "84f7e25f403fc81a4762bdf69552c45696f74f99ef9fcfbf8c8d177d64a3223e",
+      "bytes": 15204
     },
     "docs/en/PROJECT-compatibility-matrix.md": {
       "sha256": "12077b7b288a2acd0a960b1cbeabd56e4b50fe6a02a2d4b96e8fbf2c316b38a0",
@@ -167,8 +167,8 @@
       "bytes": 4448
     },
     "docs/en/PROJECT-user-guide.md": {
-      "sha256": "17e06e896d757a938410781283a1cafd45c48eb9f505553d95922e1f89872675",
-      "bytes": 8259
+      "sha256": "338e1c77da51ad47c3c7145696e2db953344f095be3f907c038661a1fed06e48",
+      "bytes": 8781
     },
     "docs/en/PROJECT-validation-summary.md": {
       "sha256": "a9f970e4822bddd12be699ff385e22ce829561e01626e5af3e3c69517268064d",
@@ -263,8 +263,8 @@
       "bytes": 16873
     },
     "docs/ru/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "ca5aafa653dbdc36888d73c74bac109ff6605be30fcf4f5c19d204270dd26b43",
-      "bytes": 15426
+      "sha256": "3bed92b0421600af48598c8b2463ca7c019aedbe0c21ef807722e459fb230585",
+      "bytes": 16284
     },
     "docs/ru/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
       "sha256": "b22d4eb34d8c7754ec787e4d7ab0a1384bf6b5681b9e69b38bd1704a6f3383a5",
@@ -275,8 +275,8 @@
       "bytes": 9946
     },
     "docs/ru/PROJECT-build-inputs.md": {
-      "sha256": "eb45d1ced6f7014fb198ae1f9aee6a2d5fc2c88975c4e8642460acf1976ad741",
-      "bytes": 21939
+      "sha256": "c0075cc26eea4a687b724d8468779b80aefd386b9dd0a5bbc8c349123f2f48a9",
+      "bytes": 24040
     },
     "docs/ru/PROJECT-compatibility-matrix.md": {
       "sha256": "769e485fea3b400c41e36d79db2cab83f84a0f0905376b90be95287b1481a78e",
@@ -291,8 +291,8 @@
       "bytes": 7998
     },
     "docs/ru/PROJECT-user-guide.md": {
-      "sha256": "e4f6584303a63bdd51f3ffc60aa6b4a257ec0176580e0056a8afd2a779a8bcf3",
-      "bytes": 13785
+      "sha256": "b44422b97ae333fce45eb5e1c3f8d0388670f6c5e920919f58bba5e2d89a7183",
+      "bytes": 14500
     },
     "docs/ru/PROJECT-validation-summary.md": {
       "sha256": "a35f039c5358d435385ba3b372fbe526eaa48272268585174bc919141be387c6",
@@ -1023,8 +1023,8 @@
       "bytes": 1052
     },
     "src/navigation/README.md": {
-      "sha256": "25984bb7f094a9e185cdb95dee2724600b632149b827cb4e5a4a43a972abccaf",
-      "bytes": 4351
+      "sha256": "53611d3bfeb224fba15892cf5e534e78e22b8b56b03de2a712c6f0c2ddb79c4d",
+      "bytes": 4785
     },
     "src/navigation/bytecode/BootstrapPatcher.java": {
       "sha256": "bc76898c6451c0f4d19ef124e8add437bdd24b6fff5d8843d61dbf31d40d4d44",

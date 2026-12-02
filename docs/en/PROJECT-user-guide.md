@@ -18,7 +18,9 @@ Video uses the existing MOST connection between the HU and cluster. The mod does
 
 ## Prepare the SD card
 
-Use working writable media and **SD1**, the slot tested for installation. Extract the contents of the distribution folder into the card root:
+Before extraction, calculate the download's SHA-256 and compare it with the entry for that ZIP in the release's `SHA256SUMS` attachment. Run `shasum -a 256 /path/to/downloaded.zip` on macOS, `sha256sum /path/to/downloaded.zip` on Linux, or `Get-FileHash -Algorithm SHA256 <path-to-zip>` in PowerShell, replacing the placeholder with your download path.
+
+Use a writable **FAT32** card and **SD1**, the slot tested for installation. Extract the contents of the distribution folder into the card root:
 
 ```text
 delphi.sh
@@ -50,7 +52,7 @@ diagnostics_duration_sec=180
 | Setting | What to choose |
 |---|---|
 | `action` | `install` installs or updates; `uninstall` removes the mod completely; `rollback` restores the previously installed mod version; `status` saves a state-check result to SD; `collect` gathers diagnostics without changing the installation. |
-| `profile` | Keep `auto` to select the matching profile. An explicit ID is for a prepared test of a particular profile and does not bypass compatibility checks. |
+| `profile` | `auto` selects a profile by HU identity. It can select an experimental profile, including either MU0883 profile when present in the release. Check the [compatibility matrix](PROJECT-compatibility-matrix.md) for vehicle test results. An explicit ID is useful for targeted testing and still requires a matching HU. |
 | `diagnostics` | `basic` is the recommended single snapshot on the diagnostic boot; `debug` observes the system for a configured time to investigate a problem; `off` disables automatic collection. |
 | `diagnostics_wait_sec` | Maximum readiness wait for `basic`, in seconds. Default `180`, allowed `1`–`3600`. Collection starts earlier if the system becomes ready earlier. |
 | `diagnostics_duration_sec` | Observation time for `debug`, in seconds. Default `180`, allowed `1`–`3600`. |

@@ -35,7 +35,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "8a6ec849619842da267ea3c7e5bbcd0956688bd622551e349184c57c573ab387"
+      "sha256_at_inventory": "17759213b2229bf9c93c1376d3224111fefd0de81fb9bda570feb8b7edc5a663"
     },
     {
       "path": ".github/ISSUE_TEMPLATE/profile_request.yml",
@@ -252,7 +252,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "972992885850bef8899f3b8dde29365ad9270cffde597b2d0199b13876d394be"
+      "sha256_at_inventory": "cfa5495db214de75c0a622d6b6b2b1644d5c87f31a19b51517ae59e29e63853d"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md",
@@ -273,7 +273,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "74718363ca6d14a5ba3095733f6b296eec97813354683e4c39896b0b059bf74c"
+      "sha256_at_inventory": "84f7e25f403fc81a4762bdf69552c45696f74f99ef9fcfbf8c8d177d64a3223e"
     },
     {
       "path": "docs/en/PROJECT-compatibility-matrix.md",
@@ -301,7 +301,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "17e06e896d757a938410781283a1cafd45c48eb9f505553d95922e1f89872675"
+      "sha256_at_inventory": "338e1c77da51ad47c3c7145696e2db953344f095be3f907c038661a1fed06e48"
     },
     {
       "path": "docs/en/PROJECT-validation-summary.md",
@@ -469,7 +469,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "ca5aafa653dbdc36888d73c74bac109ff6605be30fcf4f5c19d204270dd26b43"
+      "sha256_at_inventory": "3bed92b0421600af48598c8b2463ca7c019aedbe0c21ef807722e459fb230585"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md",
@@ -490,7 +490,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "eb45d1ced6f7014fb198ae1f9aee6a2d5fc2c88975c4e8642460acf1976ad741"
+      "sha256_at_inventory": "c0075cc26eea4a687b724d8468779b80aefd386b9dd0a5bbc8c349123f2f48a9"
     },
     {
       "path": "docs/ru/PROJECT-compatibility-matrix.md",
@@ -518,7 +518,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "e4f6584303a63bdd51f3ffc60aa6b4a257ec0176580e0056a8afd2a779a8bcf3"
+      "sha256_at_inventory": "b44422b97ae333fce45eb5e1c3f8d0388670f6c5e920919f58bba5e2d89a7183"
     },
     {
       "path": "docs/ru/PROJECT-validation-summary.md",
@@ -1799,7 +1799,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "25984bb7f094a9e185cdb95dee2724600b632149b827cb4e5a4a43a972abccaf"
+      "sha256_at_inventory": "53611d3bfeb224fba15892cf5e534e78e22b8b56b03de2a712c6f0c2ddb79c4d"
     },
     {
       "path": "src/navigation/bytecode/BootstrapPatcher.java",

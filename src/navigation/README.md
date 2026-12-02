@@ -50,10 +50,23 @@ source build. A comparison mismatch returns exit code 1 and saves the receipt.
 The verified build used Python 3.15.0 and zlib 1.2.12. ZIP compression differences
 can change the archive hash with equal class bytes.
 
-Run [test_java_rebuild.py](../../tests/navigation/test_java_rebuild.py) with
-`--scratch /output`, followed by `--` and the input options from the command
-above. This builds twice in fresh directories and checks version, member count,
-byte equality and the release SHA-256.
+Run the [Java rebuild test](../../tests/navigation/test_java_rebuild.py) with an
+existing writable scratch directory outside the source tree. The test creates
+both build directories itself and supplies `--output-dir` to each build.
+
+```sh
+mkdir -p /output/java-test
+python3 -B tests/navigation/test_java_rebuild.py --scratch /output/java-test -- \
+  --oem-api /inputs/mibhmi-0879.jar \
+  --jdsi /inputs/jdsi.jar \
+  --dsi-api /inputs/dsiifc.jar \
+  --j9-foundation /inputs/j9-foundation/classes.zip \
+  --asm /inputs/asm-9.7.jar \
+  --jdk-home /toolchains/zulu-8.jdk/Contents/Home
+```
+
+The test checks the J9 class version, JAR member count, byte equality of the two
+builds, and the pinned release SHA-256.
 
 ## How the artifact is assembled
 

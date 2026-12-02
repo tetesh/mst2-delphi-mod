@@ -34,6 +34,14 @@ The paths below are writable local examples. The current builders require a new 
 | Java API and tools | Supply `jdsi.jar`, `dsiifc.jar`, J9 Foundation 1.1 `classes.zip` from the matching local inputs, and `asm-9.7.jar`. Set `java.jdk_home` to the pinned host JDK. The checked build used Azul Zulu 8.78.0.19, JDK 1.8.0_412-b08 for macOS arm64. | `tools/build_java.py` checks the archives and JDK files before compilation. Follow the [standalone Java command](../../src/navigation/README.md#build-and-verify) to verify `mst2-delphi-mod.jar` separately. |
 | QNX SDK and ARM toolchain | Set `qnx_sysroot` to the authorized local QNX 6.5 ARMv7 sysroot. Keep the headers, CRT objects, system libraries and `armle-v7/usr/lib/libz.a` in their SDK directories. Set `toolchain_bin` to the directory containing `arm-none-eabi-*`. | The verified build used GCC/G++ 16.2.0 and GNU Binutils 2.47. Check the version and the pins for SDK libraries. The installer helper receipts also record their toolchain and output hashes. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installer helper builder](../../tools/build_installer.py) |
 
+### Locate the OEM and SDK files
+
+1. Extract the application filesystem from a factory update matching the required train. The paths in the table are relative to the extracted filesystem or to the corresponding mount point on the HU. Use the extracted MU0879 `MIBHMI.jxe` (`/ifs1/MIBHMI.jxe` on the HU) and the conversion command below.
+2. Locate `jdsi.jar` in the MU0879 inputs. Look for `dsiifc.jar` under the application `jar/` directory and for J9 `classes.zip` under `J9/lib/jclFoundation11/`. Copies of the latter two from P0891D were verified against the build pins. This only establishes equality of those input archives. Use all three [Java archive hashes](../../src/navigation/README.md#external-inputs) to select the files.
+3. Use a QNX 6.5 ARMv7 sysroot whose libraries match the builder pins. The verified build used a sysroot extracted from a Harman QNX 6.5 ARMv7 image with SHA-256 `20d7d2bb16d6718d204afc7714b0e73227651935a9981a8bd2e2087cef48dd0d`. The image was a local input. A complete extraction recipe from an independently obtained copy is still needed. Compare the SDK libraries and `libz.a` with the [build pins](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#external-inputs).
+
+The three `libc.so.3` roles in the table are separate config inputs. Only reuse a file across roles when both hashes match. In particular, keep the target libc selected by `target_libc` separate from the SDK's `armle-v7/lib/libc.so.3`.
+
 For a native input check before the full build, run this from the project root. For MU0883, use `src/platform/delphi/mu0883-std2plus/aa/inputs.json` and `/inputs/oem0883`, then also check the MU0879 reference input.
 
 ```sh

@@ -7,14 +7,9 @@ body:
     id: use_case
     attributes:
       label: Use case and expected behavior
-      description: Describe what you are trying to do and how the feature should behave.
+      description: Describe what you are trying to do and how the feature should behave. Mention any relevant device or app if the feature depends on it.
     validations:
       required: true
-  - type: input
-    id: scope
-    attributes:
-      label: Affected HU/AID or phone integration
-      description: Give the models or profile if known.
   - type: textarea
     id: verification
     attributes:

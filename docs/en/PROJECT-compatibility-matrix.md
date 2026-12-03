@@ -26,7 +26,7 @@ Current portable builds record the video ID selected for each HU profile in `MAN
 
 ### 1010 × 376 · Android Auto
 
-Video profile [`aid-5na920790d-sw1701`](../../video-profiles/aid-5na920790d-sw1701.json) specifies a **1024 × 384** coded frame with a **1010 × 376** visible area.
+Video profile [`aid-10`](../../video-profiles/aid-10.json) specifies a **1024 × 384** coded frame with a **1010 × 376** visible area.
 
 | AID model | Software / HW | Tested configuration |
 |---|---|---|

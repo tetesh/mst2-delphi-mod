@@ -71,7 +71,7 @@ FFmpeg assertions embed allocator `__FILE__` in read-only data. The public defau
 
 `profile.json` defines installation admission; `build.json` binds sources. Current `video_profile` validates the one supported set of source constants. It is not a dynamic resolution API: editing only JSON is rejected. Another raster needs coordinated code/buffer/AA-announcement/receiver adaptation before a validated video profile can be added.
 
-`src/components.json` maps HU files to build products. The other 13 files are verbatim startup and runtime text from the adapter. The installer uses the file modes declared in the installation profile.
+`src/components.json` maps HU files to build products. The other 13 files are copied from the adapter. They include `rc`, `runHMI.sh`, and `procman_core.cfg`. Use the prepared copies in the adapter's `runtime/` directory. Before compiling, the build checks their size, CRC32, and SHA-256 against `profile.json`. The profile's `mode` field sets their permissions. [File roles and verification](PROJECT-build-inputs.md#prepared-startup-files)
 
 <a id="package-a-release"></a>
 

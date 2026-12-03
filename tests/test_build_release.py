@@ -137,7 +137,7 @@ class ReleaseInputTests(unittest.TestCase):
                     build.load_profile(profile_id)
 
     def test_video_selection_is_explicit_and_never_uses_an_unverified_geometry(self):
-        default = 'aid-5na920790d-sw1701'
+        default = 'aid-10'
         alternate = 'test-alternate-aid'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

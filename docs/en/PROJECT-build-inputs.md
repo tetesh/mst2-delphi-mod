@@ -103,7 +103,9 @@ The script checks the SHA-256 of the JXE and the converter files, runs the conve
 
 ### FFmpeg and x264
 
-Use the two [pinned upstream source archives](../../src/video/ffmpeg/dependency-build/upstream.json). The offline builder checks the archives, applies the FFmpeg patch and compiles the configure-time x264 dependency. Use Python 3.12 or later and paths without whitespace. The accepted codec's final link excludes x264. [Video internals](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md)
+Download the FFmpeg and x264 archives from the URLs in [`upstream.json`](../../src/video/ffmpeg/dependency-build/upstream.json) and place both files in `inputs/video/`. If an upstream URL is unavailable, obtain the same files from the corresponding release's `ffmpeg-upstream-sources.tar.gz` attachment. The builder rejects any archive whose SHA-256 differs from the pinned value, so either source supplies identical build inputs. [Corresponding release source](../../THIRD_PARTY_NOTICES.md#corresponding-source-for-a-release)
+
+The offline builder applies the FFmpeg patch and compiles the configure-time x264 dependency. Use Python 3.12 or later and paths without whitespace. The accepted codec's final link excludes x264. For a byte-for-byte rebuild, use the release source tag, the same toolchain and QNX SDK, and compare the resulting hashes. Matching source archive hashes establish input identity only. [Video internals](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md)
 
 ```sh
 python3 -B tools/video_build_ffmpeg.py \
@@ -119,8 +121,84 @@ The one-command release build reads these archives from `video.ffmpeg_archive` a
 ## 3. Identify inputs still read from the project tree
 
 - **Original VIP bytes for the early helper.** Each adapter currently supplies `early/live_generated.h`. `build_overlay.py` rebuilds the project code, reads the original byte array from that header and verifies the result against the checked-in overlay. `build_helpers.py` compiles against the same adapter. A local generator that takes the exact factory VIP image and produces the verified header has yet to be provided. Use the existing overlay check when reproducing a current adapter. For a future generator, verify the input range, generated header and helper output against that adapter's known bytes. [Overlay check](../../tools/build_overlay.py) · [Helper build](../../tools/build_helpers.py)
-- **`rc`, `runHMI.sh`, `procman_core.cfg` and related startup files.** Stage the factory files and exact adapter derivatives separately when preparing inputs. By default `build.py` uses the selected adapter’s `runtime/` directory. The three profile-checked files can also come from a local prepared directory, as shown below. Recreating the complete startup set from a factory image remains a separate step. Preserve their bytes, including any non-UTF-8 padding, and check the final SHA-256 and mode from `profile.json`. The profile's size/CRC conditions for live files are a separate installation check. [Build file selection](../../tools/build.py) · [Profile schema](PROJECT-profile-schema.md)
+- **Startup files.** The prepared `rc`, `runHMI.sh`, and `procman_core.cfg` come from the selected adapter’s `runtime/` directory by default. See the table below for each file’s role, location, and checks.
 - **Test video.** The portable build generates `test.ts` from the existing slate with the project MPEG-TS packetizer. It checks that the output PAT/PMT match the deployed tables in `src/video/codec/bootstrap_data.h`.
+
+<a id="prepared-startup-files"></a>
+
+### Prepared startup files
+
+| HU destination | Factory role | Change in the verified MU0879 copy |
+|---|---|---|
+| `/ffs/etc/rc` | Initializes HU services early in boot. | Adds a call to the separate native helper `navsd-cold-early`. The helper prepares the NavSD state. |
+| `/extbin/apps/hmi/HMI/runHMI.sh` | Starts the factory HMI and its Java components. | Adds checks for `mst2-delphi-mod.jar` and `aidnav-clock.so`. The JAR is prepended to the JVM boot classpath. The library provides a monotonic clock for Java session timers. |
+| `/ffs/etc/procman_core.cfg` | Starts services, including ConnectMCP with `800×480` video buffers. | Changes the ConnectMCP decoder (`-dw`) and encoder (`-ew`) buffer widths from `800` to `1024`. The corresponding heights (`-dh`, `-eh`) are `480`. |
+
+For these three files, `profile.json` declares `systemmanager.size`, `systemmanager.installed_crc32`, and `sha256`. **Each prepared file must match all three values.** The build copies it byte for byte and sets the permissions from `mode`. For factory copies, the checker uses the same `size` and the list of allowed `accepted_crc32` values. Use the profile for the exact firmware revision. [File map](HU-MST2-Delphi-MU0879-05-package-file-map.md) · [SystemManager file checks](HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md)
+
+#### What exactly changes in these files
+
+Below are the functional additions in the verified MU0879 copy. The factory comments, blank lines and redundant indentation are removed to make room (see the next section). Take the exact bytes from the adapter's prepared file; this shows the substance of each edit.
+
+**`runHMI.sh`** — after the factory `-Xbootclasspath:$BOOTCLASSPATH` line, a block is added that checks the JAR and JNI checksums and, only when they match the pinned values, prepends the mod JAR to the boot classpath and sets the `-Daidnav.*` properties:
+
+```sh
+_ANJ="$MIBJAR/mst2-delphi-mod.jar"
+_ANS=$("$MIBJAR/aidnav-util" cksum "$_ANJ" 2>/dev/null)
+_ANC=$("$MIBJAR/aidnav-util" cksum "$MIBJAR/aidnav-clock.so" 2>/dev/null)
+# _ANS/_ANC are compared against the pinned checksums of the current JAR and JNI
+case "$_ANS" in
+"<jar pin>"*)
+    PARAMETERS="$PARAMETERS -Xbootclasspath/p:$_ANJ"
+    VMOPTIONS="$VMOPTIONS -Daidnav.bootstrap=stand -Daidnav.permanent=true …"
+    ;;
+esac
+unset _ANJ _ANS _ANC
+```
+
+`<jar pin>` is the `cksum` constant of the built `mst2-delphi-mod.jar`; it changes after a JAR rebuild and is taken from the prepared file.
+
+**`rc`** — the early boot section gains a guarded call to the separate native helper `navsd-cold-early`, which prepares the NavSD state in VIP memory:
+
+```sh
+_N=/ffs/sbin/navsd-cold-early
+if [ -w /ffs/etc/rc ] && /proc/boot/mv /ffs/etc/navsd-cold-parent.ready /ffs/etc/rc </dev/null && /ffs/sbin/sync
+then
+if [ -x "$_N" ]
+then
+"$_N" --early-once || "$_N" --recover-stock || exit 125
+fi
+fi
+```
+
+**`procman_core.cfg`** — in the `ConnectMCP` startup line, the decoder (`-dw`) and encoder (`-ew`) buffer widths change from `800` to `1024`; the heights (`-dh`, `-eh`) stay `480`:
+
+```text
+factory:  … -a"-dw" -a"800"  -a"-dh" -a"480" -a"-ew" -a"800"  -a"-eh" -a"480"
+prepared: … -a"-dw" -a"1024" -a"-dh" -a"480" -a"-ew" -a"1024" -a"-eh" -a"480"
+```
+
+This changes the video buffers, not the HU display's physical resolution.
+
+#### How to preserve size and CRC32 after editing
+
+SystemManager checks these files in fixed lists: `rc` and `procman_core.cfg` in SWDL, and `runHMI.sh` last in Apps. Therefore a prepared copy must preserve the **exact factory size and CRC32**. In `profile.json`, for all three files `installed_crc32` equals `accepted_crc32` and equals the factory value. The prepared copy is **not** byte-identical to the factory file: its SHA-256 differs. Equal size and CRC32 are achieved by compensating bytes.
+
+| File | Size | CRC32 | Where to get the factory original |
+|---|---:|---|---|
+| `runHMI.sh` | 12127 | `82D38C49` | `extbin/apps.tmp/hmi/HMI/runHMI.sh` inside `EXTBIN_APPS.bin` |
+| `rc` | 2901 | `DF24D21B` | `/ffs/etc/rc` on the HU; pinned in the project as `rc.parent` |
+| `procman_core.cfg` | 5315 | `D21F174E` | `/ffs/etc/procman_core.cfg` on the HU |
+
+There is no separate padding generator — the bytes are chosen by hand. The procedure:
+
+1. Take the factory file (source in the table). `/ffs` is not part of the factory update archive, so `rc` and `procman_core.cfg` come from the device or an activator backup; only `runHMI.sh` is available from the archive.
+2. Make room: delete the factory comments, blank lines and non-essential indentation. The script's behavior does not change.
+3. Insert the functional edits from the previous section.
+4. Pad the tail: append a trailing comment and choose its bytes so the final length equals the factory size and the file's `zlib.crc32` equals the factory CRC32. This is achievable: CRC32 is linear, so 4 free bytes at a fixed length set any checksum. Pad the comment to the factory length, leave a 4-byte window in it, and solve which 4 bytes give the factory CRC32. The padding may contain non-UTF-8 bytes and may omit the trailing newline. The actual tails of the verified copy are such a window: `runHMI.sh` — `…$\xc3\xa4e` (no `\n`), `rc` — `# cold2 0 … Ic#\x98` (no `\n`), `procman_core.cfg` — `#138   y_l}` (with `\n`).
+5. Because of this padding, these files are copied **byte for byte**. Re-encoding, changing line endings, or reformatting the whole file breaks the size and CRC32.
+
+Before building, verify each prepared copy: its size and CRC32 must equal the profile's `size` and `installed_crc32`. The verification snippet is in the [CRC32 and integrity doc](HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md); `tools/build.py --check-startup` performs this check automatically. The values above are the contract of the investigated MU0879 baseline and do not carry over to another firmware. For a new profile, measure the size and CRC32 of its factory `rc`, `runHMI.sh`, and `procman_core.cfg`, record them in the new `profile.json` (`size`, `accepted_crc32`, `installed_crc32`), and pad the edited copy to those new values. For example, MU0883 has its own `runHMI.sh` — 12127 bytes, `6C2D04B3`.
 
 ## 4. Verify the supported profile on the computer
 
@@ -134,7 +212,7 @@ python3 -B tools/build.py \
   --startup-dir /inputs/prepared-runtime
 ```
 
-The prepared startup files are required for each profile that declares SystemManager checks. For an existing profile, reuse its verified copies from the adapter. When porting, keep the target firmware originals and the prepared files in separate local directories, record which firmware they come from, and use the firmware’s supported preparation process. See the [startup-file requirements](HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md#preserved-checksum-values) and the [porting walkthrough](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) for what to verify on a new profile.
+For an existing profile, reuse its verified copies from the adapter. When comparing firmware revisions, keep factory copies and prepared files in separate local directories and record which firmware each set belongs to. [Porting walkthrough](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md)
 
 Place `extbin/apps/hmi/HMI/runHMI.sh`, `ffs/etc/rc` and `ffs/etc/procman_core.cfg` at those relative paths in each input directory. With `--stock-startup-dir`, the checker also prints the original sizes and hashes and compares their size and CRC32 against the profile's `accepted_crc32` list. Verify factory provenance separately. Without `--startup-dir`, the prepared copies come from the adapter’s `runtime/` directory.
 

@@ -15,6 +15,8 @@ Project licensor for tetesh's original contributions: **tetesh**, <https://githu
 
 For `v0.0.3`, the [release attachments](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3) include `mst2-delphi-mod-0.0.3-ffmpeg-upstream-sources.tar.gz` and `SHA256SUMS`. The archive contains the pinned original FFmpeg and x264 source archives with their upstream notices. The matching [`v0.0.3` source tag](https://github.com/tetesh/mst2-delphi-mod/tree/v0.0.3) contains the codec sources, FFmpeg patch, preparation and build scripts, build configuration, and applicable license notices. Use the archive and tag together with the [build-input checklist](docs/en/PROJECT-build-inputs.md).
 
+For a local rebuild, the builder accepts the two original archives individually. Their names, upstream URLs, and SHA-256 values are recorded in [`upstream.json`](src/video/ffmpeg/dependency-build/upstream.json). The release attachment provides a copy of those same input files. See the [build-input checklist](docs/en/PROJECT-build-inputs.md#ffmpeg-and-x264) for either way to obtain them.
+
 For subsequent binary releases, use the matching source tag and attach the corresponding upstream sources and checksums to that release. Keep the modifications, build scripts and applicable notices available with the binary under the relevant licenses.
 
 ## OEM and external inputs

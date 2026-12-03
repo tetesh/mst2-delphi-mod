@@ -19,6 +19,10 @@ The generic reader can report an unsupported variant/version. Observation does n
 
 Routine new variants/regions using the same input format do not require recompiling the reader. For new profiles, use the full conditions. The selector and installer also accept legacy eight-field profiles, which omit both `target.factory_region` and `component_types`.
 
+## Video binding
+
+`build.json` selects the firmware adapter and default video profile. In a source build, an explicit `--video-profile` must be allowed by the HU binding. Current portable builds record the selected video in `MANIFEST.json`. The SD installer reads the HU identity and installs the video already built for that profile.
+
 ## Backup and update
 
 Identity policy does not change the journal format. Updating preserves the first actual backup; full removal restores its files and metadata. Profile JSON is data, never a shell program.

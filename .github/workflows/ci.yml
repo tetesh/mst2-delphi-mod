@@ -40,6 +40,7 @@ jobs:
 
       - name: Run host tests
         run: |
+          python3 -B -m unittest discover -s tests -p test_build_release.py
           python3 -B -m unittest discover -s tests/installer
           python3 -B -m unittest discover -s tests/video
           python3 -B -m unittest discover -s tests/aa_media

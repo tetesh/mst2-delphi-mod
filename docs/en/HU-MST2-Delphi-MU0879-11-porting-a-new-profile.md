@@ -43,6 +43,10 @@ The decoder, MCP encoder and TS/MOST algorithms were reusable. Firmware-specific
 
 Add software adaptations under `src/platform/delphi/` and extend affected builders according to verified interfaces. Change `src/components.json` only when artifact composition changes. A new profile should not require a complete AA/MOST/Java source copy or its own identity-reader.
 
+`adapter.json` declares the MU and class it supports, its OEM input set, the OEM SHA-256 manifest and the reviewed native build recipe. Put these local stock files in `inputs/oem/<set>/`. To compare them before a full build, use `python3 -B tools/build_release.py --check-inputs --profile ID`. When a new variant uses a verified adapter, update the HU identity and refer to that adapter from `build.json`. A new native interface requires a corresponding recipe and verification.
+
+The HU ID and video ID are independent. `video_profile` is the build default. An optional `video_profiles` list declares the allowed IDs and includes the default. `--video-profile VIDEO_ID` selects an allowed option for a build of one HU profile. New geometry requires a matching implementation and bench or vehicle checks. Keep variants of video for one HU in separate test ZIPs so each package has a single identity match.
+
 ## Acceptance checks
 
 - Clean build and external-input inventory, source/output hashes and modes; corrupted factory inputs rejected.

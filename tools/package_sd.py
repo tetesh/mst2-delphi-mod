@@ -13,7 +13,7 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from build import ROOT, load_profile, sha, source_path, with_portable_hashes
+from build import ROOT, load_profile, select_video_profile, sha, source_path, with_portable_hashes
 
 RELEASE_DOCS = {
     'RUNBOOK_EN.md': 'docs/en/PROJECT-user-guide.md',
@@ -126,6 +126,7 @@ def build_entries(args):
     installer = None
     helpers = None
     portable_build = None
+    video_profiles = {}
     for identifier, output in profiles.items():
         profile_dir, profile, binding, _ = load_profile(identifier)
         relative = (profile_dir / binding['components']).resolve().relative_to(ROOT)
@@ -140,6 +141,9 @@ def build_entries(args):
             raise ValueError(f'expected passing build verification for {identifier}: {output}')
         portable_hashes = receipt.get('portable_hashes')
         portable = portable_hashes is not None
+        if portable and not isinstance(receipt.get('video_profile'), str):
+            raise ValueError(f'{identifier}: portable build report has no explicit video profile')
+        video_profiles[identifier] = select_video_profile(binding, receipt.get('video_profile'))
         if portable_build is not None and portable_build != portable:
             raise ValueError('cannot mix portable and historical builds in one archive')
         portable_build = portable
@@ -180,6 +184,8 @@ def build_entries(args):
     hashes = {name: hashlib.sha256(files[name][0]).hexdigest() for name in sorted(files)}
     manifest = {'project': 'mst2-delphi-mod', 'version': args.version, 'profiles': list(profiles),
                 'files': hashes, 'physical_validation': 'NOT_TESTED'}
+    if portable_build:
+        manifest['video_profiles'] = video_profiles
     add('MANIFEST.json', encoded(manifest), 0o644)
     hashes['MANIFEST.json'] = hashlib.sha256(files['MANIFEST.json'][0]).hexdigest()
     add('SHA256SUMS', ''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode(), 0o644)

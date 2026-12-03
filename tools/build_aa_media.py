@@ -8,7 +8,7 @@ import sys
 
 # Build products, including Python caches, belong outside the source checkout.
 sys.dont_write_bytecode = True
-from aa_media_inputs import (AA, ANDROID_AUTO_0879_SHA, COMMON, LAUNCHERS, MEDIA, PLATFORM,
+from aa_media_inputs import (AA, COMMON, LAUNCHERS, MEDIA, NATIVE_RECIPES,
                              PROJECT, RUNTIME, RUNTIME_FILES, SDK_LIBRARIES, Toolchain,
                              checked, definitions, identity)
 from aa_media_probe import build_probe
@@ -124,18 +124,17 @@ def build(args):
     if out.exists():
         raise ValueError(f'Build output must be a new directory: {out}')
     profile = args.mu
-    aa_profile = AA / 'profiles/mu0879' if profile == '0879' else PLATFORM / 'aa'
-    media_profile = MEDIA / 'profiles/mu0879' if profile == '0879' else PLATFORM / 'media'
+    aa_profile, media_profile, reference_pin = NATIVE_RECIPES[profile]
     reference = args.reference_android_auto
-    if profile == '0883' and reference is None:
+    if reference_pin and reference is None:
         raise ValueError('--reference-android-auto is required for MU0883')
-    if profile == '0879' and reference is not None:
+    if not reference_pin and reference is not None:
         raise ValueError('--reference-android-auto applies to MU0883')
     oem_dir = args.oem_dir.resolve()
     oem = records(oem_dir, json.loads((aa_profile / 'inputs.json').read_text()))
     if reference:
         reference = reference.resolve()
-        oem['AndroidAuto_reference_0879'] = checked(reference, ANDROID_AUTO_0879_SHA)
+        oem['AndroidAuto_reference_0879'] = checked(reference, reference_pin)
     runtime_pins = dict(RUNTIME_FILES)
     if args.rebuilt_codec_sha256 is not None:
         runtime_pins['aa-live-codec'] = args.rebuilt_codec_sha256
@@ -171,7 +170,7 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mu', choices=('0879', '0883'), required=True)
+    parser.add_argument('--mu', choices=NATIVE_RECIPES, required=True)
     parser.add_argument('--toolchain-bin', type=Path, required=True)
     parser.add_argument('--qnx-sysroot', type=Path, required=True)
     parser.add_argument('--oem-dir', type=Path, required=True, help='Directory of pinned OEM and reference libc files')

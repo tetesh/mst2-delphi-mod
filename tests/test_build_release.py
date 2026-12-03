@@ -1,0 +1,128 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / 'tools/build_release.py'
+sys.path.insert(0, str(ROOT / 'tools'))
+import build
+import build_inputs
+
+
+class ReleaseInputTests(unittest.TestCase):
+    def test_check_reports_all_missing_inputs_and_wrong_digests_without_building(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            inputs = Path(temporary).resolve()
+            stock = inputs / 'oem/0879'
+            stock.mkdir(parents=True)
+            (stock / 'AndroidAuto').write_bytes(b'wrong input')
+            result = subprocess.run(
+                [sys.executable, '-B', BUILD, '--check-inputs', '--inputs-dir', inputs],
+                cwd=inputs, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            for path in ('oem/0879/AndroidAuto', 'oem/0879/libc.so.3', 'oem/0883/ClusterServices',
+                         'java/mibhmi-0879.jar', 'qnx6/armle-v7/usr/lib/libz.a', 'video/ffmpeg-6.1.5.tar.gz'):
+                with self.subTest(path=path):
+                    self.assertIn(str(inputs / path), result.stderr)
+            self.assertIn('SHA-256', result.stderr)
+            self.assertEqual(list(inputs.iterdir()), [inputs / 'oem'])
+
+    def test_build_requires_release_arguments_but_not_explicit_config(self):
+        result = subprocess.run([sys.executable, '-B', BUILD], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--version, --zip-date, and --output', result.stderr)
+        self.assertNotIn('--config,', result.stderr)
+
+    def test_profile_binds_to_explicit_adapter_and_verifies_its_identity(self):
+        profile_id = 'example-variant'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            profile = root / 'profiles' / profile_id
+            adapter = root / 'src/platform/delphi/example-adapter'
+            profile.mkdir(parents=True)
+            adapter.mkdir(parents=True)
+            (profile / 'profile.json').write_text(json.dumps({
+                'id': profile_id, 'target': {'mu_version': '0879', 'variant_class': 'STD2Plus'},
+            }))
+            (profile / 'build.json').write_text(json.dumps({
+                'schema': 1, 'profile_id': profile_id, 'mu_version': '0879',
+                'firmware_adapter': 'delphi/example-adapter',
+            }))
+            descriptor = {'schema': 1, 'mu_version': '0879', 'variant_class': 'STD2Plus',
+                          'native_recipe': '0879', 'oem_input_set': 'example-stock',
+                          'oem_manifest': 'src/platform/delphi/example-adapter/inputs.json'}
+            manifest = json.loads((ROOT / 'src/android-auto/profiles/mu0879/inputs.json').read_text())
+            (adapter / 'adapter.json').write_text(json.dumps(descriptor))
+            (adapter / 'inputs.json').write_text(json.dumps(manifest))
+            with patch.object(build, 'ROOT', root), patch.object(build_inputs, 'ROOT', root):
+                self.assertEqual(build.load_profile(profile_id)[3], adapter)
+                (adapter / 'inputs.json').write_text(json.dumps({**manifest, 'libc.so.3': '0' * 64}))
+                with self.assertRaisesRegex(ValueError, 'does not match native recipe'):
+                    build.load_profile(profile_id)
+                (adapter / 'inputs.json').write_text(json.dumps(manifest))
+                descriptor['variant_class'] = 'STD2Nav'
+                (adapter / 'adapter.json').write_text(json.dumps(descriptor))
+                with self.assertRaisesRegex(ValueError, 'adapter.*identity'):
+                    build.load_profile(profile_id)
+
+    def test_video_selection_is_explicit_and_never_uses_an_unverified_geometry(self):
+        default = 'aid-5na920790d-sw1701'
+        alternate = 'test-alternate-aid'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            (root / 'video-profiles').mkdir()
+            video = json.loads((ROOT / 'video-profiles' / (default + '.json')).read_text())
+            (root / 'video-profiles' / (default + '.json')).write_text(json.dumps(video))
+            alt_path = root / 'video-profiles' / (alternate + '.json')
+            alt_path.write_text(json.dumps({**video, 'id': alternate}))
+            binding = {'video_profile': default}
+            with patch.object(build, 'ROOT', root):
+                self.assertEqual(build.select_video_profile(binding), default)
+                with self.assertRaisesRegex(ValueError, 'not allowed'):
+                    build.select_video_profile(binding, alternate)
+                binding['video_profiles'] = [default, alternate]
+                self.assertEqual(build.select_video_profile(binding, alternate), alternate)
+                alt_path.write_text(json.dumps({**video, 'id': alternate, 'visible_pixels': [800, 480]}))
+                with self.assertRaisesRegex(ValueError, 'geometry'):
+                    build.select_video_profile(binding, alternate)
+
+    def test_out_of_range_zip_date_reports_an_argument_error(self):
+        result = subprocess.run([sys.executable, '-B', BUILD, '--version', '0.0.4',
+                                 '--zip-date', '1979-01-01', '--output', '/unused'],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ZIP date must be in the range', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+
+    def test_override_check_reports_missing_fields_and_paths_together(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary).resolve() / 'override.json'
+            config = json.loads((ROOT / 'tools/build-config.example.json').read_text())
+            del config['java']['oem_api']
+            config['java']['jdsi'] = str(path.parent / 'absent-jdsi.jar')
+            path.write_text(json.dumps(config))
+            result = subprocess.run([sys.executable, '-B', BUILD, '--check-inputs', '--config', path],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('java.oem_api', result.stderr)
+            self.assertIn(config['java']['jdsi'], result.stderr)
+
+    def test_java_preflight_requires_executable_launchers_even_when_their_hashes_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            jdk = Path(temporary).resolve()
+            binary = jdk / 'bin/java'
+            binary.parent.mkdir()
+            binary.write_bytes(b'correct bytes')
+            binary.chmod(0o644)
+            config = json.loads((ROOT / 'tools/build-config.example.json').read_text())
+            config['java']['jdk_home'] = str(jdk)
+            upstream = json.loads(build_inputs.UPSTREAM_PATH.read_text())
+            with patch.object(build_inputs, 'JDK_PINS', {'bin/java': build.sha(binary)}):
+                with self.assertRaisesRegex(ValueError, 'bin/java: .*not executable'):
+                    build_inputs.verify_release_inputs(config, [], upstream)

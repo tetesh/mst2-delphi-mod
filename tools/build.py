@@ -11,12 +11,22 @@ import subprocess
 import sys
 import zlib
 
+from build_inputs import adapter_inputs
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = '/extbin/apps/bin/.aa-live-permanent-r1'
 PORTABLE_OUTPUTS = {
     RUNTIME + '/aa-live-codec', RUNTIME + '/runtime.pins.sh',
     '/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most',
     '/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta',
+}
+VIDEO_BACKENDS = {
+    'delphi-1010x376': {
+        'input_pixels': [1280, 720], 'coded_pixels': [1024, 384],
+        'visible_pixels': [1010, 376], 'fps_target': 25, 'encoder_bit_rate': 5000000, 'aa_dpi': 134,
+        'viewport': {'x': 136, 'y': 209, 'width': 1008, 'height': 302},
+        'map_destination': {'x': 2, 'y': 34}, 'black_rows': {'top': 34, 'bottom': 40},
+    },
 }
 
 
@@ -40,10 +50,35 @@ def load_profile(profile_id):
     if binding['schema'] != 1 or binding['profile_id'] != profile['id'] or profile['id'] != profile_id:
         raise ValueError('profile build identity mismatch')
     mu = profile['target']['mu_version']
-    if binding['mu_version'] != mu or binding['firmware_adapter'] != 'delphi/mu' + mu + '-std2plus':
+    if binding['mu_version'] != mu or not re.fullmatch(r'delphi/[a-z0-9][a-z0-9-]*', binding['firmware_adapter']):
         raise ValueError('profile build adapter mismatch')
     adapter = source_path('src/platform/' + binding['firmware_adapter'])
+    if not adapter.is_relative_to(ROOT / 'src/platform/delphi'):
+        raise ValueError('firmware adapter escapes src/platform/delphi/')
+    adapter_inputs(adapter, profile['target'])
     return profile_dir, profile, binding, adapter
+
+
+def select_video_profile(binding, requested=None):
+    default = binding['video_profile']
+    allowed = binding.get('video_profiles', [default])
+    if (not isinstance(allowed, list) or not all(isinstance(item, str) and
+            re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', item) for item in allowed) or
+            len(set(allowed)) != len(allowed) or default not in allowed):
+        raise ValueError('invalid video profile selection for the HU profile')
+    selected = default if requested is None else requested
+    if selected not in allowed:
+        raise ValueError(f'video profile {selected!r} is not allowed for this HU profile')
+    path = source_path('video-profiles/' + selected + '.json')
+    geometry = json.loads(path.read_text())
+    if geometry['schema'] != 1 or geometry['id'] != selected:
+        raise ValueError(f'{path}: invalid video profile identity')
+    backend = VIDEO_BACKENDS.get(geometry['backend'])
+    if backend is None:
+        raise ValueError(f'{path}: unsupported video backend {geometry["backend"]!r}')
+    if any(geometry.get(key) != value for key, value in backend.items()):
+        raise ValueError(f'{path}: video geometry differs from the selected backend')
+    return selected
 
 
 def check_startup(profile, runtime, reference_profile=None, *, stock=False):
@@ -98,23 +133,14 @@ def refresh_codec_pin(path, codec):
 def build(args):
     profile_dir, profile, binding, adapter = load_profile(args.profile)
     mu = profile['target']['mu_version']
+    requirement, _ = adapter_inputs(adapter, profile['target'])
+    native_recipe = requirement['native_recipe']
     startup_dir = args.startup_dir or (adapter / 'runtime')
     component_path = (profile_dir / binding['components']).resolve()
     if not component_path.is_relative_to(ROOT):
         raise ValueError('component map escapes source project')
     components = json.loads(component_path.read_text())
-    video_id = binding['video_profile']
-    if video_id != 'aid-5na920790d-sw1701':
-        raise ValueError('unsupported source-pinned video profile')
-    geometry = json.loads(source_path('video-profiles/' + video_id + '.json').read_text())
-    expected_geometry = {'input_pixels': [1280, 720], 'coded_pixels': [1024, 384],
-                         'visible_pixels': [1010, 376], 'fps_target': 25,
-                         'encoder_bit_rate': 5000000,
-                         'viewport': {'x': 136, 'y': 209, 'width': 1008, 'height': 302},
-                         'map_destination': {'x': 2, 'y': 34},
-                         'black_rows': {'top': 34, 'bottom': 40}}
-    if geometry.get('id') != video_id or any(geometry.get(k) != v for k, v in expected_geometry.items()):
-        raise ValueError('video binding differs from the source-pinned implementation')
+    video_id = select_video_profile(binding, args.video_profile)
     check_startup(profile, startup_dir)
     if args.stock_startup_dir is not None:
         check_startup(profile, args.stock_startup_dir, stock=True)
@@ -126,7 +152,7 @@ def build(args):
         raise ValueError('output must be a new directory outside the source project')
     toolchain = Path(config['toolchain_bin']).resolve()
     sdk = Path(config['qnx_sysroot']).resolve()
-    oem = Path(config['oem_dirs'][mu]).resolve()
+    oem = Path(config['oem_dirs'][requirement['oem_input_set']]).resolve()
     output.mkdir(parents=True)
     commands = []
 
@@ -140,7 +166,7 @@ def build(args):
 
     run('installer', 'build_installer.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
                                           '--output', output / 'installer'])
-    run('helpers', 'build_helpers.py', ['--mu', mu, '--toolchain-bin', toolchain,
+    run('helpers', 'build_helpers.py', ['--mu', native_recipe, '--toolchain-bin', toolchain,
                                       '--target-libc', config['target_libc'], '--output', output / 'helpers'])
     video = config['video']
     video_options = ['--out', output / 'video', '--sdk', sdk,
@@ -164,7 +190,7 @@ def build(args):
         shutil.copyfile(permanent / name, flat / name)
     for name in ('aa-live-codec', 'ts-tables.bin', 'aavideo.so'):
         shutil.copyfile(output / 'video' / name, flat / name)
-    options = ['--mu', mu, '--toolchain-bin', toolchain, '--qnx-sysroot', sdk,
+    options = ['--mu', native_recipe, '--toolchain-bin', toolchain, '--qnx-sysroot', sdk,
                '--oem-dir', oem, '--runtime-dir', flat, '--output', output / 'aa-media']
     if args.portable:
         runtime_pins = flat / 'runtime.pins.sh'
@@ -175,8 +201,8 @@ def build(args):
         refresh_codec_pin(runtime_pins, flat / 'aa-live-codec')
         options += ['--rebuilt-codec-sha256', sha(flat / 'aa-live-codec'),
                     '--rebuilt-runtime-pins-sha256', sha(runtime_pins)]
-    if mu == '0883':
-        options += ['--reference-android-auto', Path(config['oem_dirs']['0879']) / 'AndroidAuto']
+    if 'reference_oem_input_set' in requirement:
+        options += ['--reference-android-auto', Path(config['oem_dirs'][requirement['reference_oem_input_set']]) / 'AndroidAuto']
     run('aa-media', 'build_aa_media.py', options)
 
     tree = output / 'runtime-tree'
@@ -244,6 +270,7 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--video-profile', help='select an allowed video profile for this build')
     parser.add_argument('--config', type=Path, help='local external-input configuration, required for a full build')
     parser.add_argument('--output', type=Path, help='new output directory, required for a full build')
     parser.add_argument('--reference-profile', type=Path, help='optional profile directory from an extracted baseline')
@@ -259,7 +286,8 @@ def main():
         parser.error('a full build requires --config and --output')
     try:
         if args.check_startup:
-            _, profile, _, adapter = load_profile(args.profile)
+            _, profile, binding, adapter = load_profile(args.profile)
+            select_video_profile(binding, args.video_profile)
             checked = check_startup(profile, args.startup_dir or (adapter / 'runtime'), args.reference_profile)
             if not checked:
                 raise ValueError('profile declares no startup contracts')

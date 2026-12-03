@@ -2161,6 +2161,12 @@
       "sha256_at_inventory": "c52a60794a95b3dc46b509032e16a3fc8e43cc96acf4df442950e286108b9cf7"
     },
     {
+      "path": "src/platform/delphi/mu0879-std2plus/adapter.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored build input mapping and compatibility metadata."
+    },
+    {
       "path": "src/platform/delphi/mu0879-std2plus/early/early.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -2328,6 +2334,12 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "ccd9de809ecd594fad316b2cd69d9cdcaeb4683c40c015fa3e1ee058c5c2465d"
+    },
+    {
+      "path": "src/platform/delphi/mu0883-std2plus/adapter.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored build input mapping and compatibility metadata."
     },
     {
       "path": "src/platform/delphi/mu0883-std2plus/early/early.c",
@@ -2856,6 +2868,12 @@
       "sha256_at_inventory": "8b0f0b4cd0616d16a82b1451f32559f0fb329a8ee61abb48a47b45092f1974c5"
     },
     {
+      "path": "tests/test_build_release.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored checks using synthetic test inputs."
+    },
+    {
       "path": "tests/video/run_transport.sh",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -2924,6 +2942,12 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "c59b6a7a2749de9d2d4a8ae8d079490396e67cdac733f58d7a0759ba8a77dba1"
+    },
+    {
+      "path": "tools/build_inputs.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored build layout and input verification source."
     },
     {
       "path": "tools/build_installer.py",

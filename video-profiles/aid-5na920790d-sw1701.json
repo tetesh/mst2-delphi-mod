@@ -3,6 +3,8 @@
   "id": "aid-5na920790d-sw1701",
   "aid_part_number": "5NA920790D",
   "aid_software": "1701",
+  "backend": "delphi-1010x376",
+  "aa_dpi": 134,
   "input_pixels": [
     1280,
     720

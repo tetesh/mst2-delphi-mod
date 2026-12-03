@@ -8,37 +8,35 @@ import re
 import subprocess
 import sys
 
-from build import ROOT, load_profile
+from build import ROOT, load_profile, select_video_profile
+from build_inputs import adapter_inputs, release_input_config, verify_release_inputs
 from package_sd import zip_date
 from build_video import require_new_output
 
 
 def build_release(args):
+    profiles = args.profile or sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
+    if not profiles or len(set(profiles)) != len(profiles):
+        raise ValueError('select at least one profile and list each profile only once')
+    if args.video_profile is not None and (not args.profile or len(args.profile) != 1):
+        raise ValueError('--video-profile requires exactly one explicit --profile')
+    requirements = []
+    for profile in profiles:
+        _, definition, binding, adapter = load_profile(profile)
+        select_video_profile(binding, args.video_profile)
+        requirements.append(adapter_inputs(adapter, definition['target']))
+    config, upstream = release_input_config(args, requirements)
+    verify_release_inputs(config, requirements, upstream)
+    if args.check_inputs:
+        print(f'Build inputs verified for {len(profiles)} profile(s).')
+        return
+
     output = require_new_output(args.output, ROOT)
     version = args.version.split('.')
     if (not re.fullmatch(r'(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}', args.version)
             or tuple(map(int, version)) < (0, 0, 3) or max(map(int, version)) > 0xffffffff):
         raise ValueError('portable builds require a release version of at least 0.0.3')
-    profiles = args.profile or sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
-    if not profiles or len(set(profiles)) != len(profiles):
-        raise ValueError('select at least one profile and list each profile only once')
-    config = json.loads(args.config.read_text())
-    if config['schema'] != 1:
-        raise ValueError('unsupported local build configuration')
-    oem_versions = set()
-    for profile in profiles:
-        _, _, binding, _ = load_profile(profile)
-        oem_versions.add(binding['mu_version'])
-    if '0883' in oem_versions:
-        oem_versions.add('0879')
     video = config['video']
-    inputs = [config['target_libc'], config['qnx_sysroot'], config['toolchain_bin'],
-              video['ffmpeg_archive'], video['x264_archive'],
-              *(config['oem_dirs'][mu] for mu in sorted(oem_versions)),
-              *(config['java'][name] for name in ('oem_api', 'jdsi', 'dsi_api', 'j9_foundation', 'asm', 'jdk_home'))]
-    for path in inputs:
-        if not Path(path).is_absolute() or not Path(path).exists():
-            raise ValueError(f'expected an existing absolute input path: {path}')
 
     def run(script, *options):
         subprocess.run([sys.executable, '-B', ROOT / 'tools' / script, *options], check=True)
@@ -57,26 +55,39 @@ def build_release(args):
     options = ['--version', args.version, '--zip-date', args.zip_date, '--output', archive]
     for profile in profiles:
         destination = output / profile
-        run('build.py', '--portable', '--profile', profile, '--config', profile_config, '--output', destination)
+        build_options = ['--portable', '--profile', profile, '--config', profile_config, '--output', destination]
+        if args.video_profile is not None:
+            build_options += ['--video-profile', args.video_profile]
+        run('build.py', *build_options)
         options += ['--build', profile, destination]
     run('package_sd.py', *options)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', required=True, type=Path, help='local configuration of external build inputs')
-    parser.add_argument('--version', required=True)
-    parser.add_argument('--zip-date', required=True, help='fixed YYYY-MM-DD member timestamp')
+    paths = parser.add_mutually_exclusive_group()
+    paths.add_argument('--config', type=Path, help='override the default layout with local absolute paths')
+    paths.add_argument('--inputs-dir', type=Path, help='root of the input layout (default: project inputs/)')
+    parser.add_argument('--check-inputs', action='store_true', help='verify the inputs without creating a build')
+    parser.add_argument('--version')
+    parser.add_argument('--zip-date', help='fixed YYYY-MM-DD member timestamp')
     parser.add_argument('--profile', action='append', help='use this profile; repeat for more (default: all profiles)')
+    parser.add_argument('--video-profile', help='override the video profile for one explicit HU profile')
     parser.add_argument('--jobs', type=int, default=6, help='parallel dependency build jobs')
-    parser.add_argument('--output', required=True, type=Path, help='new directory outside the source project')
+    parser.add_argument('--output', type=Path, help='new directory outside the source project')
     args = parser.parse_args()
     try:
-        zip_date(args.zip_date)
+        if args.check_inputs:
+            if any(value is not None for value in (args.version, args.zip_date, args.output)):
+                parser.error('--check-inputs does not use --version, --zip-date, or --output')
+        elif not all((args.version, args.zip_date, args.output)):
+            parser.error('building a release requires --version, --zip-date, and --output')
+        else:
+            zip_date(args.zip_date)
         if args.jobs < 1:
             raise ValueError('--jobs must be positive')
         build_release(args)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, argparse.ArgumentTypeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Release build failed: {error}\n')
 
 

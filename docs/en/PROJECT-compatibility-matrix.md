@@ -20,6 +20,8 @@ Row names show the factory region and variant. `NAR → EU` denotes EU software 
 
 ## Video profiles and tested AIDs
 
+Current portable builds record the video ID selected for each HU profile in `MANIFEST.json`. Use the linked results to check the AID and mod version tested together.
+
 <a id="video-1010x376"></a>
 
 ### 1010 × 376 · Android Auto

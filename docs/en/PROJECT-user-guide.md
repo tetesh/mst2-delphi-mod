@@ -19,6 +19,8 @@ Video uses the existing MOST connection between the HU and cluster. The mod does
 > [!IMPORTANT]
 > Make sure the vehicle battery is sufficiently charged before starting. Keep the ignition on and avoid cutting power to the HU during installation, updates, rollback, and removal. Reboot the HU when the procedure calls for it. If the ignition is off, keep the driver’s door closed until the operation finishes. Opening it can shut down the HU. [Volkswagen owner’s manual](https://www.volkswagen.co.in/idhub/content/dam/onehub_pkw/importers/in/pdf/Tiguan-User-Manual.pdf#page=243)
 
+If the release includes a video binding in `MANIFEST.json`, check it together with the AID results in the compatibility matrix. The `profile` setting identifies the head unit. The packaged build supplies the video for that profile.
+
 ## Prepare the SD card
 
 Before extraction, calculate the ZIP’s SHA-256. For a release download, compare it with the entry for the ZIP in the `SHA256SUMS` asset on the release page. For a local build, save the ZIP’s hash with the build records and use it to verify copies. Run `shasum -a 256 /path/to/package.zip` on macOS, `sha256sum /path/to/package.zip` on Linux, or `Get-FileHash -Algorithm SHA256 <path-to-zip>` in PowerShell, replacing the placeholder with your ZIP path.

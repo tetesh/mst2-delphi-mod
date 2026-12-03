@@ -32,7 +32,7 @@ The SDK and factory programs are not project-owned sources. Supply them explicit
 - The portable build wraps the checked-in H.264 slate in `test.ts` using the project’s MPEG-TS packetizer. Use the encoder script when regenerating the H.264 header from the PNG. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 header generator](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
 - J9/OEM Java API, DSI, ASM and JDK. No previously modified project JAR or opaque project object is required as a build input.
 
-Create a separate local JSON from the [example](../../tools/build-config.example.json). Keep actual paths, logs and outputs outside this project. The AID AES key, VIN, FEC, personal backups and account details are not build inputs and are not included.
+Use the ignored `inputs/` layout for the full release command. The standalone component commands use a local JSON based on the [example](../../tools/build-config.example.json). Keep build results outside the source tree. Consult the [input checklist](PROJECT-build-inputs.md) for the required stock files and tools.
 
 ## Complete verification build
 
@@ -77,14 +77,16 @@ FFmpeg assertions embed allocator `__FILE__` in read-only data. The public defau
 
 ## Package a release locally
 
-Prepare the external inputs and the local JSON with the [input checklist](PROJECT-build-inputs.md). Run the command from the project root. The example uses mod version `0.0.3` and its ZIP timestamp. To reproduce a published ZIP, run it from that release’s source tag, including for this example. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP even with the same version and date.
+Prepare the ignored `inputs/` tree with the [input checklist](PROJECT-build-inputs.md). Run these commands from the project root. Use your release version and a fixed ZIP date. To reproduce a published ZIP, use the commands and exact configuration from that release’s source tag. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP.
 
 ```sh
+python3 -B tools/build_release.py --check-inputs
 python3 -B tools/build_release.py \
-  --config /inputs/local-build-config.json \
-  --version 0.0.3 --zip-date 2026-12-02 \
-  --output /output/mst2-delphi-mod-0.0.3
+  --version 0.0.4 --zip-date 2026-12-03 \
+  --output ../mst2-delphi-mod-0.0.4-build
 ```
+
+For custom paths, pass `--inputs-dir /path/to/inputs` or `--config /path/to/local-build-config.json`. A build for one explicit `--profile ID` can select an allowed video profile with `--video-profile VIDEO_ID`. The packager records the selected video IDs in `MANIFEST.json`. The SD installer selects the HU profile. The package supplies the video built for that profile.
 
 By default the command builds every profile. Repeat `--profile ID` to build a subset. It compiles FFmpeg from the pinned upstream archives, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains the ZIP, dependency and profile build logs, and per-profile file comparison reports.
 

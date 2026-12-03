@@ -61,6 +61,8 @@ Find your HU profile and mod version in the matrix. Open the linked test report 
 2. Read the latest release notes for supported profiles and upgrade steps. Download the SD ZIP if it is available as a release asset, or build it from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
 
+If the package offers a choice of video profiles for your HU, use the compatibility matrix to check which option has been tested with your AID. [Configuration guide](docs/en/PROJECT-user-guide.md#configuration)
+
 The reference combination passed clean installation and automatic basic diagnostics in the vehicle. Update, two-phase removal and reinstall were also tested on the stand. [Vehicle and bench test details](docs/en/PROJECT-validation-summary.md#compat-0006)
 
 ## In the vehicle
@@ -88,6 +90,7 @@ Real examples from the reference combination; the photo above also shows media a
 The project also shares accumulated knowledge, source code and reproducible techniques to make Delphi MST2 modding easier to enter. The documentation is intended as a growing community encyclopedia for understanding the platform, adding profiles and developing new features.
 
 - **Understand the platform:** [encyclopedia and documentation index](docs/en/README.md) — HU startup and integrity, AID activation, BAP/MOST, video/MCP, guidance, media and recovery.
+- **Build from a clean checkout:** prepare the ignored `inputs/` directory, then run `python3 -B tools/build_release.py --check-inputs`.
 - **Prepare build inputs:** [local files, preparation steps and verification](docs/en/PROJECT-build-inputs.md).
 - **Build from source:** [inputs, concrete build commands and reproducibility](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md). Build the SD package with `tools/build_release.py`.
 - **Add a profile:** [porting walkthrough](docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) and [profile schema](docs/en/PROJECT-profile-schema.md).
@@ -96,7 +99,7 @@ The project also shares accumulated knowledge, source code and reproducible tech
 
 **Profile preparation is experimental.** Use an activator backup and firmware image to investigate a new target. Another firmware version or variant can require source-code changes. Verify the resulting profile in a vehicle.
 
-Profile definitions live under `profiles/`, common code and firmware adapters under `src/`. Payload paths describe the release layout; ready payload binaries are not stored in profile directories. Build outputs, device backups, private firmware images, keys and internal plans stay outside the source project. The SDK and pinned factory inputs are supplied externally; the [input checklist](docs/en/PROJECT-build-inputs.md#3-identify-inputs-still-read-from-the-project-tree) identifies OEM-derived inputs still read from this tree.
+Profile definitions live under `profiles/`, common code and firmware adapters under `src/`. Payload paths describe the release layout; ready payload binaries are not stored in profile directories. Build outputs, device backups, private firmware images, keys and internal plans stay outside the source project. Place the SDK and pinned factory inputs in the ignored `inputs/` directory or configure an external location; the [input checklist](docs/en/PROJECT-build-inputs.md#3-identify-inputs-still-read-from-the-project-tree) identifies OEM-derived inputs still read from this tree.
 
 ## Licensing
 

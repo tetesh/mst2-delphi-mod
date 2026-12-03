@@ -39,9 +39,15 @@ The decoder, MCP encoder and TS/MOST algorithms were reusable. Firmware-specific
 
 `profile.json` declares nine target fields, required component types, destination files, modes, monitored CRC32/size conditions, directories and cleanup paths. The [schema](PROJECT-profile-schema.md) explains the fields.
 
+When evaluating a new HU variant, compare the factory `rc`, `runHMI.sh`, and `procman_core.cfg` against the adapter's conditions. Reuse its prepared files once these match and the remaining inputs have been verified. Record any differences by file and treat the port as a separate adaptation. Size and CRC32 verify the profile conditions. SHA-256 confirms the exact copy. [File roles and verification fields](PROJECT-build-inputs.md#prepared-startup-files)
+
 `build.json` separately selects the adapter and documented video profile. Converted NAR → EU17264 retains real factory identity while selecting the EU0883 adapter. It is not stock NAR support; a future stock-NAR profile requires its own software-input and payload validation.
 
 Add software adaptations under `src/platform/delphi/` and extend affected builders according to verified interfaces. Change `src/components.json` only when artifact composition changes. A new profile should not require a complete AA/MOST/Java source copy or its own identity-reader.
+
+`adapter.json` declares the MU and class it supports, its OEM input set, the OEM SHA-256 manifest and the reviewed native build recipe. Put these local stock files in `inputs/oem/<set>/`. To compare them before a full build, use `python3 -B tools/build_release.py --check-inputs --profile ID`. When a new variant uses a verified adapter, update the HU identity and refer to that adapter from `build.json`. A new native interface requires a corresponding recipe and verification.
+
+The HU ID and video ID are independent. In `build.json`, `video_profile` sets the default, and `video_profiles` lists all allowed IDs. For a new raster, verify the AA display request, DPI and visible area, coded frame size, buffer sizes and playback on the AID. Attach variants to the same HU profile. Before bundling several options, make sure they use the same video components and differ only in assets allowed by the schema. [Profile schema](PROJECT-profile-schema.md)
 
 ## Acceptance checks
 

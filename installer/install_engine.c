@@ -48,7 +48,7 @@ typedef struct {
 } Directory;
 
 typedef struct {
-    char version[LABEL];
+    char version[LABEL], alternate_video[LABEL];
     size_t count, n_dirs;
     Directory dirs[MAX_DIRS];
     File files[MAX_FILES];
@@ -74,7 +74,7 @@ typedef struct {
 } Payload;
 
 typedef struct {
-    char profile[LABEL], version[LABEL];
+    char profile[LABEL], version[LABEL], alternate_video[LABEL];
     char guard_path[PATH_FIELD];
     size_t count, n_dirs;
     Payload files[MAX_FILES];
@@ -83,7 +83,7 @@ typedef struct {
 
 typedef struct {
     char root[PATH_MAX], package[PATH_MAX], state[PATH_MAX], retired[PATH_MAX], cleanup[PATH_MAX];
-    const char *action, *identity, *result, *log, *requested, *release, *defer;
+    const char *action, *identity, *result, *log, *requested, *release, *defer, *video;
     const char *status, *error;
     char error_path[PATH_FIELD], profile[LABEL], version[LABEL], state_sha256[65];
     int metadata_only;
@@ -188,6 +188,18 @@ static int label(const char *string)
         int c = *p;
         if (!json_digit(c) && !(c >= 'A' && c <= 'Z') &&
             !(c >= 'a' && c <= 'z') && !strchr("-_.", c))
+            return 0;
+    }
+    return 1;
+}
+
+static int video_id(const char *value)
+{
+    const char *p;
+    if (!value || !*value || *value == '-' || strlen(value) >= LABEL || !strcmp(value, "auto"))
+        return 0;
+    for (p = value; *p; ++p) {
+        if (!json_digit(*p) && (*p < 'a' || *p > 'z') && *p != '-')
             return 0;
     }
     return 1;
@@ -615,6 +627,81 @@ static int parse_runtime_guard(const Json *json, Package *package)
     return has_deactivation;
 }
 
+/* Alternatives may supply display assets for existing regular entries only. */
+static int apply_video_assets(const Json *json, int object, const char *id, Package *package)
+{
+    int index;
+    if (json->tokens[object].type != J_OBJECT || json->tokens[object].next == object + 1)
+        return 0;
+    for (index = object + 1; index < json->tokens[object].next; index = json->tokens[index + 1].next) {
+        const char *target = json->tokens[index].text;
+        size_t i;
+        int length;
+        Payload *entry;
+        if (strcmp(target, "/extbin/aavideo/test.ts") && strcmp(target, "/extbin/aavideo/test.meta"))
+            return 0;
+        for (i = 0; i < package->count && strcmp(package->files[i].file.path, target); ++i)
+            ;
+        if (i == package->count)
+            return 0;
+        entry = &package->files[i];
+        if (entry->file.kind != REGULAR || (entry->file.mode & 07000) ||
+            entry->file.deactivate || entry->file.mutable || entry->crc_count ||
+            !hex_bytes(json_text(json, index + 1), entry->file.hash, 32))
+            return 0;
+        length = snprintf(entry->source, sizeof(entry->source), "payload/video/%s%s", id, target);
+        if (length < 0 || (size_t)length >= sizeof(entry->source))
+            return 0;
+    }
+    return 1;
+}
+
+static int select_video(Run *run, Package *package, const Snapshot *installed, const char *request)
+{
+    const char *selected = !request || !strcmp(request, "auto")
+                           ? (installed ? installed->alternate_video : "") : request;
+    Json *json = malloc(sizeof(*json));
+    char *buffer = malloc(JSON_LIMIT), path[PATH_MAX];
+    const char *fallback, *canonical, *failure = "INVALID_VIDEO_PROFILE";
+    int default_token, canonical_token, variants, variant;
+    if (!json || !buffer) {
+        failure = "OUT_OF_MEMORY";
+        goto done;
+    }
+    if (!join(path, run->package, "profile.json") || !read_json(path, json, buffer))
+        goto done;
+    default_token = json_get(json, 0, "video_profile");
+    fallback = json_text(json, default_token);
+    canonical_token = json_get(json, 0, "video_profile_default");
+    canonical = json_text(json, canonical_token);
+    variants = json_get(json, 0, "video_variants");
+    if ((default_token >= 0 && !video_id(fallback)) ||
+        (canonical_token >= 0 && (!fallback || !video_id(canonical))) ||
+        (variants >= 0 && (!fallback || json->tokens[variants].type != J_OBJECT ||
+                          json_get(json, variants, fallback) >= 0)))
+        goto done;
+    if (!*selected || (fallback && !strcmp(selected, fallback))) {
+        if (fallback && ((canonical && strcmp(fallback, canonical)) ||
+                         (installed && !strcmp(fallback, installed->alternate_video))))
+            strcpy(package->alternate_video, fallback);
+        failure = NULL;
+        goto done;
+    }
+    variant = json_get(json, variants, selected);
+    if (!video_id(selected) || variant < 0) {
+        failure = "VIDEO_PROFILE_UNAVAILABLE";
+        goto done;
+    }
+    if (apply_video_assets(json, variant, selected, package)) {
+        strcpy(package->alternate_video, selected);
+        failure = NULL;
+    }
+done:
+    free(buffer);
+    free(json);
+    return !failure || error(run, failure, "video_profile");
+}
+
 static int load_package(Run *run, Package *package)
 {
     IdentityMatch policy, facts;
@@ -915,11 +1002,17 @@ static void codec_dirs(Codec *codec, Directory dirs[MAX_DIRS], size_t *count)
     }
 }
 
-static void codec_snapshot(Codec *codec, Snapshot *snapshot)
+static void codec_snapshot(Codec *codec, Snapshot *snapshot, int has_video)
 {
     size_t i;
     uint32_t numbers[3];
     codec_string(codec, snapshot->version, sizeof(snapshot->version));
+    if (has_video) {
+        codec_string(codec, snapshot->alternate_video, sizeof(snapshot->alternate_video));
+        if (*snapshot->alternate_video && (!*snapshot->version || !video_id(snapshot->alternate_video)))
+            codec->failed = 1;
+    } else if (!codec->writing)
+        *snapshot->alternate_video = '\0';
     snapshot->count = codec_uint(codec, (uint32_t)snapshot->count);
     if (snapshot->count > MAX_FILES ||
         (*snapshot->version && !version_parts(snapshot->version, numbers))) {
@@ -963,32 +1056,37 @@ static void codec_snapshot(Codec *codec, Snapshot *snapshot)
 static int codec_journal(Codec *codec, Journal *journal)
 {
     char magic[] = "MSTN0003";
-    int has_guard;
+    int has_video, has_guard;
     size_t i;
     if (*journal->guard_path)
         magic[7] = '4';
+    if (*journal->current.alternate_video || *journal->previous.alternate_video ||
+        *journal->pending.alternate_video)
+        magic[7] = '5';
     codec_bytes(codec, magic, sizeof(magic) - 1);
-    if (memcmp(magic, "MSTN000", 7) || (magic[7] != '3' && magic[7] != '4'))
+    if (memcmp(magic, "MSTN000", 7) || magic[7] < '3' || magic[7] > '5')
         return 0;
-    has_guard = magic[7] == '4';
+    has_video = magic[7] == '5';
     codec_string(codec, journal->profile, sizeof(journal->profile));
     codec_string(codec, journal->transaction, sizeof(journal->transaction));
     journal->operation = (enum Operation)codec_uint(codec, (uint32_t)journal->operation);
     journal->defer = (enum Defer)codec_uint(codec, (uint32_t)journal->defer);
+    if (magic[7] != '3') {
+        codec_string(codec, journal->guard_path, sizeof(journal->guard_path));
+        if ((magic[7] == '4' || *journal->guard_path) && !guard_path(journal->guard_path))
+            return 0;
+    } else if (!codec->writing)
+        *journal->guard_path = '\0';
+    has_guard = *journal->guard_path != '\0';
     if (codec->failed || !label(journal->profile) || (unsigned)journal->operation > CANCEL ||
         ((*journal->transaction || journal->operation != NONE) && !label(journal->transaction)) ||
         (unsigned)journal->defer > (has_guard ? DEFER_CLEANUP : DEFER_READY) ||
         (journal->defer != NO_DEFER && journal->operation != UNINSTALL))
         return 0;
-    if (has_guard) {
-        codec_string(codec, journal->guard_path, sizeof(journal->guard_path));
-        if (!guard_path(journal->guard_path))
-            return 0;
-    }
-    codec_snapshot(codec, &journal->base);
-    codec_snapshot(codec, &journal->current);
-    codec_snapshot(codec, &journal->previous);
-    codec_snapshot(codec, &journal->pending);
+    codec_snapshot(codec, &journal->base, 0);
+    codec_snapshot(codec, &journal->current, has_video);
+    codec_snapshot(codec, &journal->previous, has_video);
+    codec_snapshot(codec, &journal->pending, has_video);
     for (i = 0; i < journal->base.count && !codec->failed; ++i) {
         uint32_t touched = codec_uint(codec, (uint32_t)journal->touched[i]);
         uint32_t deactivate = codec_uint(codec, (uint32_t)journal->deactivate[i]);
@@ -1754,6 +1852,7 @@ static int stage_install(Run *run, const Package *package, Journal *journal)
 {
     size_t i, j;
     strcpy(journal->pending.version, package->version);
+    strcpy(journal->pending.alternate_video, package->alternate_video);
     if (!plan_directories(run, package, journal))
         return 0;
     for (i = 0; i < package->count; ++i) {
@@ -2056,10 +2155,12 @@ static int execute(Run *run, Journal *journal)
     else if (operation == ROLLBACK || !*journal->pending.version) {
         journal->previous.count = journal->previous.n_dirs = 0;
         *journal->previous.version = '\0';
+        *journal->previous.alternate_video = '\0';
     }
     journal->current = journal->pending;
     journal->pending.count = journal->pending.n_dirs = 0;
     *journal->pending.version = '\0';
+    *journal->pending.alternate_video = '\0';
     /* The completed transaction binds the installed journal to its SD receipt. */
     if (!*journal->current.version) {
         journal->base.count = journal->n_dirs = 0;
@@ -2179,13 +2280,14 @@ static int uninstall(Run *run, Journal *journal)
         /* Include files staged by an interrupted first install or update. */
         journal->pending.count = journal->pending.n_dirs = 0;
         *journal->pending.version = '\0';
+        *journal->pending.alternate_video = '\0';
         if (!prepare(run, journal, UNINSTALL))
             return 0;
     }
     return run->defer ? deactivate(run, journal) : execute(run, journal);
 }
 
-static int act_locked(Run *run, const Package *package, Journal *journal)
+static int act_locked(Run *run, Package *package, Journal *journal)
 {
     char path[PATH_MAX];
     int state = load_journal(run->state, journal, NULL);
@@ -2257,12 +2359,22 @@ static int act_locked(Run *run, const Package *package, Journal *journal)
         if (journal->operation != NONE) {
             if ((journal->operation == INSTALL || journal->operation == UPDATE) &&
                 !strcmp(package->version, journal->pending.version)) {
+                if (run->video && strcmp(run->video, "auto")) {
+                    if (!select_video(run, package, &journal->pending, run->video))
+                        return 0;
+                    if (strcmp(package->alternate_video, journal->pending.alternate_video))
+                        return error(run, "VIDEO_PROFILE_TRANSACTION_PENDING", STATE_PATH);
+                }
                 strcpy(run->version, journal->pending.version);
                 return execute(run, journal);
             }
             return error(run, "TRANSACTION_PENDING", STATE_PATH);
         }
+        if (!select_video(run, package, &journal->current, run->video))
+            return 0;
         if (!strcmp(journal->current.version, package->version)) {
+            if (strcmp(package->alternate_video, journal->current.alternate_video))
+                return error(run, "VIDEO_PROFILE_CHANGE_REQUIRES_UPDATE", "video_profile");
             if (!check_blobs(run, &journal->base))
                 return 0;
             run->status = "ALREADY_INSTALLED";
@@ -2333,7 +2445,7 @@ static int same_declared_snapshot(const Package *package, const Snapshot *curren
 
 /* Match declarations in the validated journal. A match says nothing about
  * device identity, deployed file contents, or backup and payload integrity. */
-static int diagnostic_state(Run *run, const Package *package, Journal *journal)
+static int diagnostic_state(Run *run, Package *package, Journal *journal)
 {
     char path[PATH_MAX];
     unsigned char fingerprint[32];
@@ -2349,6 +2461,8 @@ static int diagnostic_state(Run *run, const Package *package, Journal *journal)
         run->status = "NOT_INSTALLED";
         return 1;
     }
+    if (!select_video(run, package, &journal->current, NULL))
+        return 0;
     if (strcmp(package->guard_path, journal->guard_path) ||
         !same_declared_snapshot(package, &journal->current))
         return error(run, "METADATA_MISMATCH", STATE_PATH);
@@ -2359,7 +2473,7 @@ static int diagnostic_state(Run *run, const Package *package, Journal *journal)
     return 1;
 }
 
-static int run_action(Run *run, const Package *package, Journal *journal)
+static int run_action(Run *run, Package *package, Journal *journal)
 {
     int ok, lock = lock_state(run, package, journal, 0);
     if (lock == -2) {
@@ -2381,8 +2495,18 @@ static int run_action(Run *run, const Package *package, Journal *journal)
             if (inspect_runtime_guard(run, package->guard_path, NULL, path) == GUARD_ERROR)
                 return 0;
         }
-        if (!preflight(run, package))
-            return 0;
+        {
+            /* The journal may be created by another process before we acquire
+             * the lock. Keep the unmodified declarations for that decision. */
+            Package *candidate = malloc(sizeof(*candidate));
+            if (!candidate)
+                return error(run, "OUT_OF_MEMORY", "");
+            *candidate = *package;
+            ok = select_video(run, candidate, NULL, run->video) && preflight(run, candidate);
+            free(candidate);
+            if (!ok)
+                return 0;
+        }
         lock = lock_state(run, package, journal, 1);
     }
     if (lock < 0)
@@ -2464,7 +2588,7 @@ static int options(Run *run, int argc, char **argv, const char **root, const cha
         {"--root", root}, {"--package", package}, {"--identity", &run->identity},
         {"--action", &run->action}, {"--result", &run->result}, {"--log", &run->log},
         {"--profile", &run->requested}, {"--release", &run->release},
-        {"--defer-uninstall", &run->defer}
+        {"--defer-uninstall", &run->defer}, {"--video-profile", &run->video}
     };
     for (i = 1; i < argc; i += 2) {
         size_t j;
@@ -2497,7 +2621,7 @@ int main(int argc, char **argv)
     if (!options(&run, argc, argv, &root, &package_path)) {
         fputs("usage: installer-engine --package DIR --root ROOT "
               "--action install|uninstall|rollback|status|diagnostic-state --result FILE --log FILE "
-              "[--profile ID] [--release FILE] [--defer-uninstall true]\n"
+              "[--profile ID] [--video-profile auto|ID] [--release FILE] [--defer-uninstall true]\n"
               "       --identity FILE is required except for diagnostic-state\n", stderr);
         return 2;
     }

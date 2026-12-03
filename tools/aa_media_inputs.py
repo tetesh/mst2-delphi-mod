@@ -15,6 +15,10 @@ COMMON = SRC / 'common'
 PLATFORM = SRC / 'platform/delphi/mu0883-std2plus'
 RUNTIME = '/extbin/apps/bin/.aa-live-permanent-r1'
 ANDROID_AUTO_0879_SHA = 'edec940dbc334b6dc6d1f7025f36a399ef99a2cbc51d8094c0e5ef31272809f2'
+NATIVE_RECIPES = {
+    '0879': (AA / 'profiles/mu0879', MEDIA / 'profiles/mu0879', None),
+    '0883': (PLATFORM / 'aa', PLATFORM / 'media', ANDROID_AUTO_0879_SHA),
+}
 RUNTIME_FILES = {
     'aa-live-codec': '71e0179a23234a72a19aac76f1701d16f177ae3352d4258a5765097923fe6dcb',
     'ts-tables.bin': '8ee0a323a753c847b31297bc75305d59aaaa60c12aae1756d017162154eaa611',

@@ -3,7 +3,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Build outputs and external machine-local inputs belong outside this tree.
+# Build outputs and machine-local inputs are never published with the sources.
+/inputs/
 /build/
 /dist/
 /local-build-config.json

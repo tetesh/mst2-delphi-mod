@@ -32,7 +32,7 @@ The SDK and factory programs are not project-owned sources. Supply them explicit
 - The portable build wraps the checked-in H.264 slate in `test.ts` using the project’s MPEG-TS packetizer. Use the encoder script when regenerating the H.264 header from the PNG. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 header generator](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
 - J9/OEM Java API, DSI, ASM and JDK. No previously modified project JAR or opaque project object is required as a build input.
 
-Create a separate local JSON from the [example](../../tools/build-config.example.json). Keep actual paths, logs and outputs outside this project. The AID AES key, VIN, FEC, personal backups and account details are not build inputs and are not included.
+Use the ignored `inputs/` layout for the full release command. The standalone component commands use a local JSON based on the [example](../../tools/build-config.example.json). Keep build results outside the source tree. Consult the [input checklist](PROJECT-build-inputs.md) for the required stock files and tools.
 
 ## Complete verification build
 
@@ -71,20 +71,24 @@ FFmpeg assertions embed allocator `__FILE__` in read-only data. The public defau
 
 `profile.json` defines installation admission; `build.json` binds sources. Current `video_profile` validates the one supported set of source constants. It is not a dynamic resolution API: editing only JSON is rejected. Another raster needs coordinated code/buffer/AA-announcement/receiver adaptation before a validated video profile can be added.
 
-`src/components.json` maps HU files to build products. The other 13 files are verbatim startup and runtime text from the adapter. The installer uses the file modes declared in the installation profile.
+`src/components.json` maps HU files to build products. The other 13 files are copied from the adapter. They include `rc`, `runHMI.sh`, and `procman_core.cfg`. Use the prepared copies in the adapter's `runtime/` directory. Before compiling, the build checks their size, CRC32, and SHA-256 against `profile.json`. The profile's `mode` field sets their permissions. [File roles and verification](PROJECT-build-inputs.md#prepared-startup-files)
 
 <a id="package-a-release"></a>
 
 ## Package a release locally
 
-Prepare the external inputs and the local JSON with the [input checklist](PROJECT-build-inputs.md). Run the command from the project root. The example uses mod version `0.0.3` and its ZIP timestamp. To reproduce a published ZIP, run it from that release’s source tag, including for this example. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP even with the same version and date.
+Prepare the ignored `inputs/` tree with the [input checklist](PROJECT-build-inputs.md). Run these commands from the project root. Use your release version and a fixed ZIP date. To reproduce a published ZIP, use the commands and exact configuration from that release’s source tag. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP.
 
 ```sh
+python3 -B tools/build_release.py --check-inputs
 python3 -B tools/build_release.py \
-  --config /inputs/local-build-config.json \
-  --version 0.0.3 --zip-date 2026-12-02 \
-  --output /output/mst2-delphi-mod-0.0.3
+  --version 0.0.4 --zip-date 2026-12-03 \
+  --output ../mst2-delphi-mod-0.0.4-build
 ```
+
+For custom paths, pass `--inputs-dir /path/to/inputs` or `--config /path/to/local-build-config.json`. For one explicit `--profile HU_ID`, `--video-profile VIDEO_ID` replaces that ZIP's default video. The repeatable `--with-video HU_ID VIDEO_ID` adds an allowed alternative alongside the default. The packager lists the defaults and available choices in `MANIFEST.json`.
+
+Options in the same ZIP may differ in placeholder video assets. The packager rejects alternatives that change shared files. A new raster needs support in the shared video components and verification of installation with both options. [Profile schema](PROJECT-profile-schema.md)
 
 By default the command builds every profile. Repeat `--profile ID` to build a subset. It compiles FFmpeg from the pinned upstream archives, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains the ZIP, dependency and profile build logs, and per-profile file comparison reports.
 

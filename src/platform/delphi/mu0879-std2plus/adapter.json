@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "mu_version": "0879",
+  "variant_class": "STD2Plus",
+  "native_recipe": "0879",
+  "oem_input_set": "0879",
+  "oem_manifest": "src/android-auto/profiles/mu0879/inputs.json"
+}

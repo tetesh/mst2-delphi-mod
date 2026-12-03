@@ -15,7 +15,11 @@ Include an explanation, relevant tests and English documentation for a proposed 
 
 CI checks the tracked file inventory, local documentation links, profile startup files and host tests. After staging your changes and updating `SOURCE_MANIFEST.json`, run `python3 -B tools/check_source_tree.py` from a Git checkout. See the [CI workflow](.github/workflows/ci.yml) for the other commands.
 
+For source builds, place the verified external inputs in the ignored `inputs/` directory and run `python3 -B tools/build_release.py --check-inputs`. Record the selected HU and video IDs when reporting a result. [Build inputs](docs/en/PROJECT-build-inputs.md)
+
 CI проверяет список файлов и хеши, локальные ссылки, файлы запуска профилей и тесты на компьютере. Добавьте изменения в индекс Git, обновите `SOURCE_MANIFEST.json` и запустите `python3 -B tools/check_source_tree.py` из Git-копии проекта. Остальные команды приведены в [настройке CI](.github/workflows/ci.yml).
+
+Для сборки из исходников положите проверенные входы в исключённый из Git каталог `inputs/` и выполните `python3 -B tools/build_release.py --check-inputs`. В результатах укажите выбранные ID ГУ и видео. [Входы сборки](docs/ru/PROJECT-build-inputs.md)
 
 Do not submit keys, VIN/FEC data, personal backups, proprietary firmware/SDK archives, credentials or unsanitized logs. Use the applicable grant in [LICENSE.md](LICENSE.md), preserve upstream notices and identify any different origin. Contributors retain their rights; a contribution does not authorize maintainers to grant commercial permission on their behalf. Release distribution clearance for excluded/OEM inputs remains separate.
 

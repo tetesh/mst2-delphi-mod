@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "mu_version": "0883",
+  "variant_class": "STD2Plus",
+  "native_recipe": "0883",
+  "oem_input_set": "0883",
+  "oem_manifest": "src/platform/delphi/mu0883-std2plus/aa/inputs.json",
+  "reference_oem_input_set": "0879"
+}

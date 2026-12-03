@@ -57,6 +57,8 @@ The narrow central UI area was chosen for the AID view with large gauges. It is 
 
 The separate AA display uses `DPI=134`. DPI affects layout and UI dimensions; the navigation application determines camera and vehicle-marker positioning. Changing DPI does not guarantee centering or specify an exact marker coordinate.
 
+The video profile records this value as `aa_dpi`. It is the phone-facing layout density. Evaluate that density, the requested AA canvas and the coded AID dimensions separately when testing another cluster.
+
 Google Maps may shift its vehicle marker when route guidance starts. Similar movement was observed on the main HU display with a different layout, so it cannot automatically be attributed to our video extraction. Insets request an available UI region. Check the result with and without a route, both in the wide AID view and between the gauges.
 
 Driver-seat position is not used as a centering adjustment because it also changes the main HU layout.

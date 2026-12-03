@@ -22,6 +22,7 @@ RELEASE_DOCS = {
     'PROFILE_SCHEMA_RU.md': 'docs/ru/PROJECT-profile-schema.md',
 }
 PROJECT_URL = 'https://github.com/tetesh/mst2-delphi-mod'
+VIDEO_ASSETS = frozenset(('/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta'))
 INLINE_LINK = re.compile(r'\]\((?P<target><[^>\n]+>|[^\s()<>]+)')
 INSTALLER_FILES = {
     'delphi.sh': ('installer/delphi.sh', 0o755),
@@ -92,6 +93,41 @@ def release_docs(version, docs_dir):
     return docs
 
 
+def video_asset_overrides(profile, base, candidate):
+    if base.keys() != candidate.keys():
+        raise ValueError(f"{profile['id']}: different file sets across video builds")
+    files = {item['path']: item for item in profile['files']}
+    changed = {}
+    for path, digest in candidate.items():
+        if digest == base[path]:
+            continue
+        item = files[path]
+        if (path not in VIDEO_ASSETS or 'systemmanager' in item or item.get('mutable', False)
+                or path in profile.get('deactivate_paths', []) or int(item['mode'], 8) & 0o7000):
+            raise ValueError(f"{profile['id']}: video build changes a shared file: {path}")
+        changed[path] = digest
+    if not changed:
+        raise ValueError(f"{profile['id']}: alternate video build has no asset changes")
+    return changed
+
+
+def verified_build(identifier, output, binding, components, profile):
+    receipt = json.loads(read_verified(output, 'BUILD_COMPARISON.json'))
+    if receipt.get('pass') is not True or receipt.get('profile_id') != identifier:
+        raise ValueError(f'expected passing build verification for {identifier}: {output}')
+    hashes = receipt.get('portable_hashes')
+    if hashes is not None and not isinstance(receipt.get('video_profile'), str):
+        raise ValueError(f'{identifier}: portable build report has no explicit video profile')
+    video = select_video_profile(binding, receipt.get('video_profile'))
+    deployed = with_portable_hashes(profile, hashes) if hashes is not None else profile
+    for item in deployed['files']:
+        relative = relative_path(item['path'].lstrip('/'))
+        read_verified(output, f'runtime-tree/{relative}', int(item['mode'], 8), item['sha256'])
+    helpers = {name: read_verified(output, f'installer/{name}', digest=digest)
+               for name, digest in components['installer'].items()}
+    return video, hashes, deployed, helpers
+
+
 def build_entries(args):
     files = {}
     dirs = {}
@@ -112,22 +148,20 @@ def build_entries(args):
     for dest, (source, mode) in INSTALLER_FILES.items():
         add(dest, read_verified(ROOT, source), mode)
     defaults = json.loads(files['installer/diagnostics-default.json'][0])
-    add('config.ini', CONFIG, 0o644)
     add('release.json', encoded({'version': args.version}), 0o644)
     for name, data in release_docs(args.version, args.docs_dir).items():
         add('docs/' + name, data, 0o644)
 
     profiles = {}
     for identifier, directory in args.build:
-        if identifier in profiles:
-            raise ValueError(f'duplicate profile: {identifier}')
-        profiles[identifier] = Path(directory).resolve()
+        profiles.setdefault(identifier, []).append(Path(directory).resolve())
 
     installer = None
     helpers = None
     portable_build = None
     video_profiles = {}
-    for identifier, output in profiles.items():
+    video_choices = {}
+    for identifier, outputs in profiles.items():
         profile_dir, profile, binding, _ = load_profile(identifier)
         relative = (profile_dir / binding['components']).resolve().relative_to(ROOT)
         components = json.loads(source_path(relative).read_bytes())
@@ -136,26 +170,47 @@ def build_entries(args):
             helpers = profile_helpers
         elif helpers != profile_helpers:
             raise ValueError(f'{identifier}: package profiles must use the same installer helpers')
-        receipt = json.loads(read_verified(output, 'BUILD_COMPARISON.json'))
-        if receipt.get('pass') is not True or receipt.get('profile_id') != identifier:
-            raise ValueError(f'expected passing build verification for {identifier}: {output}')
-        portable_hashes = receipt.get('portable_hashes')
+        builds = {}
+        for output in outputs:
+            video, hashes, deployed, current = verified_build(identifier, output, binding, components, profile)
+            if video in builds:
+                raise ValueError(f'{identifier}: duplicate build for video profile {video}')
+            builds[video] = (output, hashes, deployed)
+            if installer is None:
+                installer = current
+        if len(builds) > 1:
+            default = binding['video_profile']
+            if default not in builds or any(hashes is None for _, hashes, _ in builds.values()):
+                raise ValueError(f'{identifier}: video alternatives require portable builds and the default')
+        else:
+            default = next(iter(builds))
+        output, portable_hashes, selected_profile = builds.pop(default)
         portable = portable_hashes is not None
-        if portable and not isinstance(receipt.get('video_profile'), str):
-            raise ValueError(f'{identifier}: portable build report has no explicit video profile')
-        video_profiles[identifier] = select_video_profile(binding, receipt.get('video_profile'))
+        video_profiles[identifier] = default
         if portable_build is not None and portable_build != portable:
             raise ValueError('cannot mix portable and historical builds in one archive')
         portable_build = portable
         if portable:
             if tuple(map(int, args.version.split('.'))) < (0, 0, 3):
                 raise ValueError('portable builds require release 0.0.3 or later')
-            profile = with_portable_hashes(profile, portable_hashes)
-        current = {name: read_verified(output, f'installer/{name}', digest=digest)
-                   for name, digest in profile_helpers.items()}
-        if installer is None:
-            installer = current
         prefix = f'profiles/{identifier}'
+        profile = selected_profile
+        if portable:
+            profile['video_profile'] = default
+            if default != binding['video_profile']:
+                profile['video_profile_default'] = binding['video_profile']
+            alternatives = {}
+            for video, (alternate, hashes, _) in sorted(builds.items()):
+                changes = video_asset_overrides(profile, portable_hashes, hashes)
+                alternatives[video] = changes
+                modes = {item['path']: int(item['mode'], 8) for item in profile['files']}
+                for path, digest in changes.items():
+                    dest = path.lstrip('/')
+                    data = read_verified(alternate, f'runtime-tree/{dest}', modes[path], digest)
+                    add(f'{prefix}/payload/video/{video}/{dest}', data, modes[path])
+            if alternatives:
+                profile['video_variants'] = alternatives
+            video_choices[identifier] = [default, *alternatives]
         profile_data = encoded(profile) if portable else (profile_dir / 'profile.json').read_bytes()
         add(f'{prefix}/profile.json', profile_data, 0o644)
         diagnostic = profile_dir / 'diagnostics.json'
@@ -167,7 +222,8 @@ def build_entries(args):
         for item in profile['files']:
             dest = relative_path(item['path'].lstrip('/')).as_posix()
             payload = relative_path(item['payload'])
-            if payload.parts[0] != 'payload' or len(payload.parts) < 2:
+            if (payload.parts[0] != 'payload' or len(payload.parts) < 2
+                    or payload.parts[1].lower() == 'video'):
                 raise ValueError(f'{identifier}: invalid payload path: {payload}')
             mode = int(item['mode'], 8)
             data = read_verified(output, 'runtime-tree/' + dest, mode, item['sha256'])
@@ -180,12 +236,15 @@ def build_entries(args):
             dirs[name] = int(directory['mode'], 8)
     for name, data in installer.items():
         add(f'installer/{name}', data, 0o755)
+    config = CONFIG.replace(b'profile=auto\n', b'profile=auto\nvideo_profile=auto\n', 1) if portable_build else CONFIG
+    add('config.ini', config, 0o644)
 
     hashes = {name: hashlib.sha256(files[name][0]).hexdigest() for name in sorted(files)}
     manifest = {'project': 'mst2-delphi-mod', 'version': args.version, 'profiles': list(profiles),
                 'files': hashes, 'physical_validation': 'NOT_TESTED'}
     if portable_build:
         manifest['video_profiles'] = video_profiles
+        manifest['video_profile_choices'] = video_choices
     add('MANIFEST.json', encoded(manifest), 0o644)
     hashes['MANIFEST.json'] = hashlib.sha256(files['MANIFEST.json'][0]).hexdigest()
     add('SHA256SUMS', ''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode(), 0o644)

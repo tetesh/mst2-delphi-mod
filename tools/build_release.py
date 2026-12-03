@@ -20,10 +20,22 @@ def build_release(args):
         raise ValueError('select at least one profile and list each profile only once')
     if args.video_profile is not None and (not args.profile or len(args.profile) != 1):
         raise ValueError('--video-profile requires exactly one explicit --profile')
+    if args.video_profile is not None and args.with_video:
+        raise ValueError('--with-video cannot be combined with --video-profile')
+    alternatives = {profile: [] for profile in profiles}
+    for profile, video in args.with_video or []:
+        if profile not in alternatives:
+            raise ValueError(f'--with-video refers to an unselected HU profile: {profile}')
+        if video in alternatives[profile]:
+            raise ValueError(f'duplicate --with-video for {profile}: {video}')
+        alternatives[profile].append(video)
     requirements = []
     for profile in profiles:
         _, definition, binding, adapter = load_profile(profile)
-        select_video_profile(binding, args.video_profile)
+        default = select_video_profile(binding, args.video_profile)
+        for video in alternatives[profile]:
+            if select_video_profile(binding, video) == default:
+                raise ValueError(f'{profile}: --with-video must select an alternative to {default}')
         requirements.append(adapter_inputs(adapter, definition['target']))
     config, upstream = release_input_config(args, requirements)
     verify_release_inputs(config, requirements, upstream)
@@ -60,6 +72,11 @@ def build_release(args):
             build_options += ['--video-profile', args.video_profile]
         run('build.py', *build_options)
         options += ['--build', profile, destination]
+        for video in alternatives[profile]:
+            extra = destination / 'video-variants' / video
+            run('build.py', '--portable', '--profile', profile, '--config', profile_config,
+                '--output', extra, '--video-profile', video)
+            options += ['--build', profile, extra]
     run('package_sd.py', *options)
 
 
@@ -73,6 +90,8 @@ def main():
     parser.add_argument('--zip-date', help='fixed YYYY-MM-DD member timestamp')
     parser.add_argument('--profile', action='append', help='use this profile; repeat for more (default: all profiles)')
     parser.add_argument('--video-profile', help='override the video profile for one explicit HU profile')
+    parser.add_argument('--with-video', action='append', nargs=2, metavar=('PROFILE', 'VIDEO'),
+                        help='bundle an allowed alternative for an included HU profile')
     parser.add_argument('--jobs', type=int, default=6, help='parallel dependency build jobs')
     parser.add_argument('--output', type=Path, help='new directory outside the source project')
     args = parser.parse_args()

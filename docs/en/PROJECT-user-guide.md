@@ -19,7 +19,7 @@ Video uses the existing MOST connection between the HU and cluster. The mod does
 > [!IMPORTANT]
 > Make sure the vehicle battery is sufficiently charged before starting. Keep the ignition on and avoid cutting power to the HU during installation, updates, rollback, and removal. Reboot the HU when the procedure calls for it. If the ignition is off, keep the driver’s door closed until the operation finishes. Opening it can shut down the HU. [Volkswagen owner’s manual](https://www.volkswagen.co.in/idhub/content/dam/onehub_pkw/importers/in/pdf/Tiguan-User-Manual.pdf#page=243)
 
-If the release includes a video binding in `MANIFEST.json`, check it together with the AID results in the compatibility matrix. The `profile` setting identifies the head unit. The packaged build supplies the video for that profile.
+Check your HU and AID combination in the compatibility matrix. If `MANIFEST.json` contains `video_profile_choices`, it lists the video profiles provided for each HU.
 
 ## Prepare the SD card
 
@@ -47,11 +47,14 @@ diagnostics_duration_sec=180
 |---|---|
 | `action` | `install` installs or updates; `uninstall` removes the mod completely; `rollback` restores the previously installed mod version; `status` saves a state-check result to SD; `collect` gathers diagnostics without changing the installation. |
 | `profile` | `auto` selects a profile from the package by HU identity, including experimental profiles when available. Choose an explicit ID for targeted testing. The HU must match that profile. See the [compatibility matrix](PROJECT-compatibility-matrix.md) for vehicle test results. |
+| `video_profile` | If present in the configuration, keep `auto` to use the default on a fresh install and preserve the selected alternative on an update. If the package offers several options for your HU, select the ID listed in `video_profile_choices` that has been tested with your AID. |
 | `diagnostics` | `basic` saves one snapshot. `debug` records activity for the configured window. `off` disables automatic collection after install or update. With `action=collect`, `off` uses `basic`. |
 | `diagnostics_wait_sec` | Maximum wait for readiness during the automatic `basic` boot. Default `180` seconds, range `1`–`3600`. `action=collect` uses a one-second wait in `basic` mode. |
 | `diagnostics_duration_sec` | Observation time for `debug`, in seconds. Default `180`, allowed `1`–`3600`. |
 
 Normal operation needs no SD after testing. To capture a later problem, set `action=collect` and `diagnostics=debug` on the computer. Boot with the card in the HU’s SD1 slot, reproduce the problem within the observation window, and wait for `successfully` before removing the card. Check the result files below for the collection outcome.
+
+An explicit video choice takes effect during a fresh install or an update. If the update omits an installed alternative, the installer stops. Check compatibility before selecting a different option. Use a package with video-profile support for rollback and removal after installing an alternative.
 
 ## Backup
 

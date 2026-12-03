@@ -889,7 +889,7 @@ static int read_config(const char *path)
 {
     char buffer[4096], *line, *next;
     const char *action = NULL, *profile = NULL, *diagnostics = NULL;
-    const char *wait_text = NULL, *duration_text = NULL;
+    const char *wait_text = NULL, *duration_text = NULL, *video = NULL;
     unsigned wait = 180, duration = 180;
     size_t length;
     if (!safe_parents(path) || !read_text(path, buffer, sizeof(buffer), &length))
@@ -913,6 +913,8 @@ static int read_config(const char *path)
             action = value;
         else if (!strcmp(line, "profile") && !profile)
             profile = value;
+        else if (!strcmp(line, "video_profile") && !video)
+            video = value;
         else if (!strcmp(line, "diagnostics") && !diagnostics)
             diagnostics = value;
         else if (!strcmp(line, "diagnostics_wait_sec") && !wait_text)
@@ -927,14 +929,17 @@ static int read_config(const char *path)
         return error("CONFIG_ACTION_REQUIRED", path);
     if (profile && !safe_id(profile))
         return error("CONFIG_PROFILE", path);
+    if (video && (!safe_id(video) || *video == '-' || strlen(video) >= 64))
+        return error("CONFIG_VIDEO_PROFILE", path);
     if (diagnostics && strcmp(diagnostics, "off") && strcmp(diagnostics, "basic") &&
         strcmp(diagnostics, "debug"))
         return error("CONFIG_DIAGNOSTICS", path);
     if ((wait_text && !parse_seconds(wait_text, &wait)) ||
         (duration_text && !parse_seconds(duration_text, &duration)))
         return error("CONFIG_DIAGNOSTICS_SECONDS", path);
-    return printf("%s:%s:%s:%u:%u\n", action, profile ? profile : "auto",
-                  diagnostics ? diagnostics : "basic", wait, duration) >= 0;
+    return printf("%s:%s:%s:%u:%u%s%s\n", action, profile ? profile : "auto",
+                  diagnostics ? diagnostics : "basic", wait, duration,
+                  video ? ":" : "", video ? video : "") >= 0;
 }
 
 static int exact_line(const char *path, const char *text)

@@ -3,6 +3,8 @@ import sys
 import tempfile
 import unittest
 import json
+from argparse import Namespace
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,9 +14,72 @@ BUILD = ROOT / 'tools/build_release.py'
 sys.path.insert(0, str(ROOT / 'tools'))
 import build
 import build_inputs
+import package_sd
 
 
 class ReleaseInputTests(unittest.TestCase):
+    def test_package_groups_video_builds_under_one_hu_identity(self):
+        hu = 'test-hu'
+        default = 'default-aid'
+        alternative = 'test-aid'
+        clip = '/extbin/aavideo/test.ts'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            profile_dir = root / 'profiles' / hu
+            profile_dir.mkdir(parents=True)
+            (root / 'components.json').write_text('{"installer": {}}')
+            files = [{'path': path, 'payload': 'payload' + path, 'mode': '0644',
+                      'sha256': sha256(b'shared data').hexdigest()}
+                     for path in sorted(build.PORTABLE_OUTPUTS)]
+            profile = {'id': hu, 'files': files, 'directories': []}
+            binding = {'components': '../../components.json', 'video_profile': default,
+                       'video_profiles': [default, alternative]}
+            videos = root / 'video-profiles'
+            videos.mkdir()
+            example = json.loads(next((ROOT / 'video-profiles').glob('aid-*.json')).read_text())
+
+            def fixture(video, changed=clip):
+                (videos / (video + '.json')).write_text(json.dumps({**example, 'id': video}))
+                target = root / video
+                hashes = {}
+                for entry in files:
+                    path = entry['path']
+                    output = target / ('runtime-tree' + path)
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    data = b'alt data' if video == alternative and path == changed else b'shared data'
+                    output.write_bytes(data)
+                    output.chmod(0o644)
+                    hashes[path] = sha256(data).hexdigest()
+                (target / 'BUILD_COMPARISON.json').write_text(json.dumps({
+                    'pass': True, 'portable_hashes': hashes, 'profile_id': hu, 'video_profile': video,
+                }))
+                return target
+
+            base, alt = fixture(default), fixture(alternative)
+            args = Namespace(build=[(hu, alt), (hu, base)], version='0.0.4', docs_dir=None)
+            with (patch.object(build, 'ROOT', root), patch.object(package_sd, 'ROOT', root),
+                  patch.object(package_sd, 'load_profile', return_value=(profile_dir, profile, binding, None)),
+                  patch.object(package_sd, 'release_docs', return_value={}),
+                  patch.object(package_sd, 'INSTALLER_FILES', {
+                      'installer/diagnostics-default.json': ('components.json', 0o644),
+                  })):
+                members, _ = package_sd.build_entries(args)
+                prefix = f'profiles/{hu}'
+                manifest = json.loads(members['MANIFEST.json'][0])
+                self.assertEqual(manifest['profiles'], [hu])
+                self.assertEqual(manifest['video_profile_choices'][hu], [default, alternative])
+                installed = json.loads(members[f'{prefix}/profile.json'][0])
+                self.assertEqual(installed['video_profile'], default)
+                self.assertEqual(installed['video_variants'], {alternative: {clip: sha256(b'alt data').hexdigest()}})
+                self.assertEqual(members[f'{prefix}/payload/video/{alternative}{clip}'][0], b'alt data')
+                self.assertIn(b'\nvideo_profile=auto\n', members['config.ini'][0])
+                fixture(alternative, '/extbin/apps/bin/AndroidAuto')
+                with self.assertRaisesRegex(ValueError, 'changes a shared file'):
+                    package_sd.build_entries(args)
+                fixture(alternative, None)
+                with self.assertRaisesRegex(ValueError, 'has no asset changes'):
+                    package_sd.build_entries(args)
+
     def test_check_reports_all_missing_inputs_and_wrong_digests_without_building(self):
         with tempfile.TemporaryDirectory() as temporary:
             inputs = Path(temporary).resolve()

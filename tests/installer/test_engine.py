@@ -411,6 +411,131 @@ class TransactionTests(unittest.TestCase):
             profile["runtime_guard_path"] = guard
         declaration.write_text(json.dumps(profile))
 
+    def declare_video(self, package, alternate=b"alternate video", target="/extbin/aavideo/test.ts"):
+        declaration = package / "profile.json"
+        profile = json.loads(declaration.read_text())
+        profile["video_profile"] = "default-aid"
+        if alternate is not None:
+            profile["video_variants"] = {"test-aid": {target: digest(alternate)}}
+            payload = package / "payload/video/test-aid" / target.lstrip("/")
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(alternate)
+        declaration.write_text(json.dumps(profile))
+
+    def test_video_selection_upgrade_diagnostics_rollback_and_uninstall(self):
+        destination = self.root / "extbin/aavideo/test.ts"
+        entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
+        legacy = self.make_package("0.0.3", entries)
+        first = self.make_package("0.0.4", entries)
+        second = self.make_package("0.0.5", entries)
+        self.declare_video(first)
+        self.declare_video(second, b"updated alternate")
+        self.invoke("install", legacy, "INSTALL_OK")
+        self.assertEqual(destination.read_bytes(), b"default video")
+        self.invoke("install", first, "UPDATE_OK", extra=("--video-profile", "test-aid"))
+        self.assertEqual(destination.read_bytes(), b"alternate video")
+        self.diagnostic("DIAGNOSTIC_STATE_ONLY", package=first)
+        self.invoke("install", first, "ERROR", "VIDEO_PROFILE_CHANGE_REQUIRES_UPDATE",
+                    extra=("--video-profile", "default-aid"))
+        self.invoke("install", second, "UPDATE_OK")
+        self.assertEqual(destination.read_bytes(), b"updated alternate")
+        self.invoke("rollback", second, "ROLLBACK_OK")
+        self.assertEqual(destination.read_bytes(), b"alternate video")
+        self.invoke("uninstall", legacy, "UNINSTALL_OK")
+        self.assertFalse(destination.exists())
+        self.invoke("install", second, "INSTALL_OK")
+        self.assertEqual(destination.read_bytes(), b"default video")
+
+    def test_video_selection_error_precedes_device_writes(self):
+        entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
+        candidate = self.make_package("0.0.4", [*self.entries, *entries])
+        before = self.snapshot_device()
+        self.declare_video(candidate, target="/ffs/data/baseline")
+        self.invoke("install", candidate, "ERROR", "INVALID_VIDEO_PROFILE",
+                    extra=("--video-profile", "test-aid"))
+        self.assertEqual(self.snapshot_device(), before)
+        self.invoke("install", candidate, "ERROR", "VIDEO_PROFILE_UNAVAILABLE",
+                    extra=("--video-profile", "unknown-aid"))
+        self.assertEqual(self.snapshot_device(), before)
+
+    def test_auto_does_not_replace_an_installed_video_profile_missing_from_update(self):
+        entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
+        first = self.make_package("0.0.4", entries)
+        second = self.make_package("0.0.5", entries)
+        self.declare_video(first)
+        self.declare_video(second, alternate=None)
+        self.invoke("install", first, "INSTALL_OK", extra=("--video-profile", "test-aid"))
+        before = self.snapshot_device()
+        self.invoke("install", second, "ERROR", "VIDEO_PROFILE_UNAVAILABLE")
+        self.assertEqual(self.snapshot_device(), before)
+        self.invoke("install", second, "UPDATE_OK", extra=("--video-profile", "default-aid"))
+        self.assertEqual((self.root / "extbin/aavideo/test.ts").read_bytes(), b"default video")
+
+    def test_video_selection_is_not_rebound_after_interrupted_install(self):
+        destination = self.root / "extbin/aavideo/test.ts"
+        entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
+        candidate = self.make_package("0.0.4", entries)
+        self.declare_video(candidate)
+        self.invoke("install", candidate, "SIGKILL", extra=("--video-profile", "test-aid"),
+                    fault={"DEPLOY_TEST_KILL_AFTER_RENAME": "test.ts"})
+        self.invoke("install", candidate, "ERROR", "VIDEO_PROFILE_TRANSACTION_PENDING",
+                    extra=("--video-profile", "default-aid"))
+        self.invoke("install", candidate, "INSTALL_OK", extra=("--video-profile", "auto"))
+        self.assertEqual(destination.read_bytes(), b"alternate video")
+        self.diagnostic("DIAGNOSTIC_STATE_ONLY", package=candidate)
+
+    def test_video_selection_survives_single_video_test_package(self):
+        destination = self.root / "extbin/aavideo/test.ts"
+        entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
+        standalone = self.make_package("0.0.4", [
+            ("/extbin/aavideo/test.ts", b"standalone alternative", "0640", None),
+        ])
+        path = standalone / "profile.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()),
+                                    "video_profile": "test-aid", "video_profile_default": "default-aid"}))
+        bundled = self.make_package("0.0.5", entries)
+        self.declare_video(bundled, b"bundled alternative")
+        self.invoke("install", standalone, "INSTALL_OK")
+        self.invoke("install", bundled, "UPDATE_OK")
+        self.assertEqual(destination.read_bytes(), b"bundled alternative")
+
+    def test_entry_passes_video_profile_from_card_config(self):
+        destination = self.root / "extbin/aavideo/test.ts"
+        candidate = self.make_package("0.0.4", [
+            ("/extbin/aavideo/test.ts", b"default video", "0640", None),
+        ])
+        self.declare_video(candidate)
+        card = self.work / "card"
+        helpers = card / "installer"
+        helpers.mkdir(parents=True)
+        (self.root / "dev/shmem").mkdir(parents=True)
+        (card / "profiles").mkdir()
+        (card / "release.json").write_bytes((candidate / "release.json").read_bytes())
+        candidate.rename(card / "profiles" / PROFILE)
+        (helpers / "installer-engine").write_bytes(self.binary.read_bytes())
+        (helpers / "installer-engine").chmod(0o755)
+        subprocess.run(
+            shlex.split(os.environ.get("CC", "cc")) + [
+                "-std=c99", "-D_XOPEN_SOURCE=700", str(PROJECT / "installer/package_io.c"),
+                str(PROJECT / "installer/sha256.c"), "-o", str(helpers / "package-io"),
+            ], check=True
+        )
+        reader = helpers / "identity-reader"
+        reader.write_text('#!/bin/sh\ncp "$MST2_TEST_BOARD" "$6"\n')
+        reader.chmod(0o755)
+        (card / "config.ini").write_text(
+            "action=install\nprofile=auto\ndiagnostics=off\nvideo_profile=test-aid\n"
+        )
+        result = subprocess.run(
+            ["/bin/sh", str(PROJECT / "installer/entry.sh"), str(card)],
+            capture_output=True, timeout=10,
+            env={**os.environ, "MST2_ENTRY_TEST": "1", "MST2_TEST_ROOT": str(self.root),
+                 "MST2_TEST_BOARD": str(self.identity)},
+        )
+        log, = (card / "result").glob("run-*/entry.log")
+        self.assertEqual(result.returncode, 0, log.read_text())
+        self.assertEqual(destination.read_bytes(), b"alternate video")
+
     def test_existing_idle_v3_journal_is_bound_to_guard_on_install_retry(self):
         self.declare_deactivation()
         self.invoke("install", expected="INSTALL_OK")

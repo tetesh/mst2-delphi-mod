@@ -119,7 +119,12 @@ config=${config#*:}
 DIAGNOSTICS=${config%%:*}
 config=${config#*:}
 DIAG_WAIT=${config%%:*}
-DIAG_DURATION=${config#*:}
+config=${config#*:}
+DIAG_DURATION=${config%%:*}
+VIDEO_PROFILE=
+case "$config" in
+    *:*) VIDEO_PROFILE=${config#*:} ;;
+esac
 echo "action=$ACTION"
 
 # QNX shmem exposes regular files but does not support mkdir.
@@ -131,6 +136,9 @@ trap 'exit 1' HUP INT TERM
 call_engine() {
     operation=$1
     shift
+    if [ "$operation" = install ] && [ -n "$VIDEO_PROFILE" ]; then
+        set -- --video-profile "$VIDEO_PROFILE" "$@"
+    fi
     "$ENGINE" --package "$SD/profiles/$SELECTED" --release "$SD/release.json" \
         --root "${ROOT:-/}" --identity "$RUN/identity.json" --action "$operation" \
         --result "$RUN/engine.result.json" --log "$RUN/engine.log" \

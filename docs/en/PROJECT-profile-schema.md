@@ -21,11 +21,13 @@ Routine new variants/regions using the same input format do not require recompil
 
 ## Video binding
 
-`build.json` selects the firmware adapter and default video profile. In a source build, an explicit `--video-profile` must be allowed by the HU binding. Current portable builds record the selected video in `MANIFEST.json`. The SD installer reads the HU identity and installs the video already built for that profile.
+In `build.json`, `video_profile` sets the default ID. The optional `video_profiles` list names allowed IDs and includes the default. In the packaged `MANIFEST.json`, `video_profiles` lists the defaults and `video_profile_choices` lists the options shipped for each HU. HU identification remains independent.
+
+In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. Alternatives may replace the profile's existing placeholder assets `test.ts` and `test.meta` in `/extbin/aavideo`. Modes and file roles come from the base profile. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
 
 ## Backup and update
 
-Identity policy does not change the journal format. Updating preserves the first actual backup; full removal restores its files and metadata. Profile JSON is data, never a shell program.
+Updating preserves the first actual backup. Full removal restores its files and metadata. The installer stores an alternate video ID with the installed version in the journal so rollback restores the previous video selection as well. The installer reads older journals. After selecting an alternative, use a video-profile-aware package for maintenance.
 
 ## Component placement and removal
 

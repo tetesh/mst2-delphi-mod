@@ -86,7 +86,9 @@ python3 -B tools/build_release.py \
   --output ../mst2-delphi-mod-0.0.4-build
 ```
 
-For custom paths, pass `--inputs-dir /path/to/inputs` or `--config /path/to/local-build-config.json`. A build for one explicit `--profile ID` can select an allowed video profile with `--video-profile VIDEO_ID`. The packager records the selected video IDs in `MANIFEST.json`. The SD installer selects the HU profile. The package supplies the video built for that profile.
+For custom paths, pass `--inputs-dir /path/to/inputs` or `--config /path/to/local-build-config.json`. For one explicit `--profile HU_ID`, `--video-profile VIDEO_ID` replaces that ZIP's default video. The repeatable `--with-video HU_ID VIDEO_ID` adds an allowed alternative alongside the default. The packager lists the defaults and available choices in `MANIFEST.json`.
+
+Options in the same ZIP may differ in placeholder video assets. The packager rejects alternatives that change shared files. A new raster needs support in the shared video components and verification of installation with both options. [Profile schema](PROJECT-profile-schema.md)
 
 By default the command builds every profile. Repeat `--profile ID` to build a subset. It compiles FFmpeg from the pinned upstream archives, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains the ZIP, dependency and profile build logs, and per-profile file comparison reports.
 

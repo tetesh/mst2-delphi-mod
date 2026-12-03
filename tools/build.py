@@ -63,7 +63,7 @@ def select_video_profile(binding, requested=None):
     default = binding['video_profile']
     allowed = binding.get('video_profiles', [default])
     if (not isinstance(allowed, list) or not all(isinstance(item, str) and
-            re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', item) for item in allowed) or
+            item != 'auto' and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', item) for item in allowed) or
             len(set(allowed)) != len(allowed) or default not in allowed):
         raise ValueError('invalid video profile selection for the HU profile')
     selected = default if requested is None else requested

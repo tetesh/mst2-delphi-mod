@@ -61,6 +61,8 @@ Find your HU profile and mod version in the matrix. Open the linked test report 
 2. Read the latest release notes for supported profiles and upgrade steps. Download the SD ZIP if it is available as a release asset, or build it from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
 
+If the package offers a choice of video profiles for your HU, use the compatibility matrix to check which option has been tested with your AID. [Configuration guide](docs/en/PROJECT-user-guide.md#configuration)
+
 The reference combination passed clean installation and automatic basic diagnostics in the vehicle. Update, two-phase removal and reinstall were also tested on the stand. [Vehicle and bench test details](docs/en/PROJECT-validation-summary.md#compat-0006)
 
 ## In the vehicle

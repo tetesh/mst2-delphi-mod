@@ -45,7 +45,7 @@ Add software adaptations under `src/platform/delphi/` and extend affected builde
 
 `adapter.json` declares the MU and class it supports, its OEM input set, the OEM SHA-256 manifest and the reviewed native build recipe. Put these local stock files in `inputs/oem/<set>/`. To compare them before a full build, use `python3 -B tools/build_release.py --check-inputs --profile ID`. When a new variant uses a verified adapter, update the HU identity and refer to that adapter from `build.json`. A new native interface requires a corresponding recipe and verification.
 
-The HU ID and video ID are independent. `video_profile` is the build default. An optional `video_profiles` list declares the allowed IDs and includes the default. `--video-profile VIDEO_ID` selects an allowed option for a build of one HU profile. New geometry requires a matching implementation and bench or vehicle checks. Keep variants of video for one HU in separate test ZIPs so each package has a single identity match.
+The HU ID and video ID are independent. In `build.json`, `video_profile` sets the default, and `video_profiles` lists all allowed IDs. For a new raster, verify the AA display request, DPI and visible area, coded frame size, buffer sizes and playback on the AID. Attach variants to the same HU profile. Before bundling several options, make sure they use the same video components and differ only in assets allowed by the schema. [Profile schema](PROJECT-profile-schema.md)
 
 ## Acceptance checks
 

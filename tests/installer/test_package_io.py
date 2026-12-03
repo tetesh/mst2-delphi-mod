@@ -77,6 +77,13 @@ class PackageIOTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(process.stdout, 'status:auto:basic:180:180\n')
 
+    def test_read_config_appends_explicit_video_selection(self):
+        config = self.work / 'config.ini'
+        config.write_text('action=install\nvideo_profile=test-aid\n')
+        process = self.act('read-config', config)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout, 'install:auto:basic:180:180:test-aid\n')
+
     def test_read_config_allows_diagnostic_modes_and_time_boundaries(self):
         config = self.work / 'config.ini'
         for mode, wait, duration, expected in (
@@ -94,7 +101,9 @@ class PackageIOTest(unittest.TestCase):
     def test_read_config_rejects_invalid_and_duplicate_diagnostic_settings(self):
         config = self.work / 'config.ini'
         settings = ['diagnostics=', 'diagnostics=verbose', 'diagnostics=basic\ndiagnostics=basic',
-                    'diagnostics =basic', 'diagnostics_time_sec=180', 'profile=x:y']
+                    'diagnostics =basic', 'diagnostics_time_sec=180', 'profile=x:y',
+                    'video_profile=', 'video_profile=a:b', 'video_profile=-aid',
+                    'video_profile=auto\nvideo_profile=auto', 'video_profile=' + 'a' * 64]
         for field in ('diagnostics_wait_sec', 'diagnostics_duration_sec'):
             settings.extend(f'{field}={value}' for value in (
                 '', '0', '3601', '-1', '+1', ' 1', '1 ', '1.0', '1e2', '1;2',

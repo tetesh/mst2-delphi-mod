@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": "aid-12",
+  "aid_part_number": "3G0920791D",
+  "aid_software": "4191",
+  "backend": "delphi-800x480",
+  "aa_dpi": 134,
+  "input_pixels": [
+    1280,
+    720
+  ],
+  "viewport": {
+    "x": 240,
+    "y": 120,
+    "width": 800,
+    "height": 480
+  },
+  "coded_pixels": [
+    800,
+    480
+  ],
+  "visible_pixels": [
+    800,
+    480
+  ],
+  "map_destination": {
+    "x": 0,
+    "y": 0
+  },
+  "black_rows": {
+    "top": 0,
+    "bottom": 0
+  },
+  "fps_target": 25,
+  "encoder_bit_rate": 5000000,
+  "role": "Experimental 800×480 video for the 12.3-inch AID. Physical display acceptance is pending.",
+  "ui_insets": {
+    "top": 52,
+    "bottom": 82,
+    "left": 127,
+    "right": 127
+  }
+}

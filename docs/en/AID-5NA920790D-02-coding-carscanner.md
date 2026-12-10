@@ -23,7 +23,7 @@ To undo the change, use the same operation to restore its original setting and r
 
 ## What the setting establishes
 
-Before the operation, CarScanner displayed byte `0x37`. The app's operation history recorded a change from `0x37` to `0x77`, with bit 6 as the only difference. The owner reported `0x77` and the appearance of Compass. A full, independent module read after the write was not documented. The backup's `0x37` value reflects the state before activation.
+Before the operation, CarScanner displayed byte `0x37`. The app's operation history recorded a change from `0x37` to `0x77`, with bit 6 as the only difference. The vehicle test report records `0x77` and the appearance of Compass. A full, independent module read after the write was not documented. The backup's `0x37` value reflects the state before activation.
 
 | Related items | How they relate to this setting |
 |---|---|

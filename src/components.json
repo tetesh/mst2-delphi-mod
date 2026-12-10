@@ -85,9 +85,9 @@
   },
   "other_files": "verbatim source text under src/platform/<firmware_adapter>/runtime/",
   "installer": {
-    "installer-engine": "562e89d4328b57f7f3c9cacc740e0d02e8126708cc61a88cc5a25c395feccffd",
+    "installer-engine": "4810a2eef13d0b60e4f9e77b894c193ad8cf13c74449ec8aabf57088fca6ca2f",
     "identity-reader": "19d5927852124cc5a98787038301bf99b4e4ef9c30b8300b5f6f432879e93616",
     "package-io": "ead1417a4ec7b9b3e42e5abfe4f7d89148d7a227a1399e51bf79f8cac198389a",
-    "diag-collector": "a5f1faee496d1cb0184a1893e2dab69b533ec1bba1c765a3dfef7054ba734fa3"
+    "diag-collector": "f3b8b66336d169af50a250a84f84d7feedc3e726d51f638f93f3d67a60c890bb"
   }
 }

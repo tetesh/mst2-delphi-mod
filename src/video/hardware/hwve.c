@@ -36,6 +36,9 @@ struct hwve {
     uint32_t timeout, sequence, frames, idrs, max_au, last_idr, max_idr_gap;
     FILE *log;
     enum hwve_state state;
+#if HWVE_WORKER_DIAGNOSTICS
+    uint64_t command_sent_ns, reply_read_ns;
+#endif
 };
 
 static int change_flags(int fd, int get, int set, int flag)
@@ -228,6 +231,10 @@ static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_comple
     cmd->deadline = now + e->timeout;
     hwve_shared_barrier();
     do {
+#if HWVE_WORKER_DIAGNOSTICS
+        if (cmd->measure_timing)
+            e->command_sent_ns = ve_now_ns();
+#endif
         n = write(e->command_fd, cmd, sizeof(*cmd));
     } while (n < 0 && errno == EINTR && remaining(cmd->deadline));
     /* The parent retains the pipe reader only to avoid delivering SIGPIPE to
@@ -258,6 +265,10 @@ static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_comple
             memset(rsp, 0, sizeof(*rsp));
             return VE_E_TIMEOUT;
         }
+#if HWVE_WORKER_DIAGNOSTICS
+        if (cmd->measure_timing && rsp->result == VE_OK)
+            e->reply_read_ns = ve_now_ns();
+#endif
         hwve_shared_barrier();
         return rsp->result;
     }
@@ -382,49 +393,30 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
     return VE_OK;
 }
 
-static int valid_plane(const unsigned char *plane, size_t stride, size_t row, size_t rows)
+uint8_t *hwve_input(struct hwve *e, size_t *stride)
 {
-    if (!plane || stride < row || stride > PTRDIFF_MAX ||
-        (rows - 1) > (PTRDIFF_MAX - row) / stride)
-        return 0;
-    return (uintptr_t)plane <= UINTPTR_MAX - ((rows - 1) * stride + row - 1);
+    if (!e || e->state != HWVE_ACTIVE || !stride)
+        return NULL;
+    *stride = e->geometry.stride;
+    return e->shared->input;
 }
 
-static void pack_nv12(struct hwve *e,
-                      const unsigned char *y, size_t sy,
-                      const unsigned char *u, size_t su, const unsigned char *v, size_t sv)
-{
-    const struct hwve_geometry *g = &e->geometry;
-    unsigned char *dst = e->shared->input;
-    for (size_t r = 0; r < g->height; ++r) {
-        const unsigned char *src = y + r * sy;
-        memcpy(dst, src, g->width);
-        memset(dst + g->width, src[g->width - 1], g->stride - g->width);
-        dst += g->stride;
-    }
-    const size_t half = g->width / 2;
-    for (size_t r = 0; r < g->height / 2; ++r) {
-        const unsigned char *cb = u + r * su, *cr = v + r * sv;
-        for (size_t c = 0; c < half; ++c) {
-            dst[2 * c] = cb[c];
-            dst[2 * c + 1] = cr[c];
-        }
-        for (size_t c = g->width; c < g->stride; c += 2) {
-            dst[c] = cb[half - 1];
-            dst[c + 1] = cr[half - 1];
-        }
-        dst += g->stride;
-    }
-}
-
-int hwve_encode(struct hwve *e,
-                const unsigned char *y, size_t sy,
-                const unsigned char *u, size_t su, const unsigned char *v, size_t sv,
-                struct hwve_packet *packet)
+#if HWVE_WORKER_DIAGNOSTICS
+int hwve_encode_timed(struct hwve *e, int force_idr, struct hwve_packet *packet,
+                      struct hwve_frame_timing *timing)
+#else
+int hwve_encode(struct hwve *e, int force_idr, struct hwve_packet *packet)
+#endif
 {
     struct hwve_command cmd = {0};
     struct hwve_completion rsp = {0};
     int rc, idr;
+#if HWVE_WORKER_DIAGNOSTICS
+    if (timing)
+        *timing = (struct hwve_frame_timing){
+            .priority_policy = -1, .priority_before = -1, .priority_after = -1
+        };
+#endif
     if (!packet)
         return -VE_E_ARGUMENT;
     memset(packet, 0, sizeof(*packet));
@@ -433,13 +425,12 @@ int hwve_encode(struct hwve *e,
     if (e->state != HWVE_ACTIVE)
         return -VE_E_STATE;
     const struct hwve_geometry *g = &e->geometry;
-    if (!valid_plane(y, sy, g->width, g->height) ||
-        !valid_plane(u, su, g->width / 2, g->height / 2) ||
-        !valid_plane(v, sv, g->width / 2, g->height / 2))
-        return -VE_E_BOUNDS;
 
-    pack_nv12(e, y, sy, u, su, v, sv);
     cmd.op = HWVE_FRAME;
+    cmd.force_idr = force_idr != 0;
+#if HWVE_WORKER_DIAGNOSTICS
+    cmd.measure_timing = timing != NULL;
+#endif
     rc = transact(e, &cmd, &rsp);
     if (rc || rsp.bytes == 0 || rsp.bytes > HWVE_OUTPUT_POOL || rsp.frame != e->frames) {
         const int cleaned = rc && rsp.safe_release;
@@ -472,8 +463,38 @@ int hwve_encode(struct hwve *e,
     packet->data = e->packet;
     packet->bytes = rsp.bytes;
     packet->frame = rsp.frame;
+#if HWVE_WORKER_DIAGNOSTICS
+    if (timing) {
+        uint64_t ready_ns = ve_now_ns();
+        timing->priority_policy = rsp.priority_policy;
+        timing->priority_before = rsp.priority_before;
+        timing->priority_after = rsp.priority_after;
+        timing->priority_error = rsp.priority_error;
+        if (e->command_sent_ns && e->command_sent_ns <= rsp.worker_received_ns &&
+            rsp.worker_received_ns <= rsp.ve_reply_ns && rsp.ve_reply_ns <= ready_ns) {
+            timing->queue_ns = rsp.worker_received_ns - e->command_sent_ns;
+            timing->service_ns = rsp.ve_reply_ns - rsp.worker_received_ns;
+            timing->return_ns = ready_ns - rsp.ve_reply_ns;
+            timing->valid = 1;
+            if (rsp.easylink_wait_ns <= timing->service_ns &&
+                rsp.ve_reply_ns <= rsp.worker_reply_sent_ns &&
+                rsp.worker_reply_sent_ns <= e->reply_read_ns && e->reply_read_ns <= ready_ns) {
+                timing->easylink_wait_ns = rsp.easylink_wait_ns;
+                timing->codec_wake_ns = e->reply_read_ns - rsp.worker_reply_sent_ns;
+                timing->detail_valid = 1;
+            }
+        }
+    }
+#endif
     return VE_OK;
 }
+
+#if HWVE_WORKER_DIAGNOSTICS
+int hwve_encode(struct hwve *e, int force_idr, struct hwve_packet *packet)
+{
+    return hwve_encode_timed(e, force_idr, packet, NULL);
+}
+#endif
 
 int hwve_close(struct hwve *e)
 {

@@ -128,7 +128,7 @@ class PackageIOTest(unittest.TestCase):
 
     def test_publish_line_is_idempotent_and_preserves_a_foreign_receipt(self):
         receipt = self.work / 'receipt'
-        owner = 'MST2_DIAG_READY_V1 0.0.1'
+        owner = 'MST2_DIAG_READY_V1 1.0.1'
         self.assertEqual(self.act('publish-line', receipt, owner).returncode, 0)
         self.assertEqual(receipt.read_bytes(), owner.encode('ascii') + b'\n')
         receipt.chmod(0o644)
@@ -162,7 +162,7 @@ class PackageIOTest(unittest.TestCase):
         output = self.work / 'result'
         output.mkdir()
         receipt = output / 'receipt'
-        owner = 'MST2_DIAG_READY_V1 0.0.1'
+        owner = 'MST2_DIAG_READY_V1 1.0.1'
         process = self.act('publish-line', receipt, owner,
                            fault={'DEPLOY_TEST_FAIL_RENAME': receipt.name})
         self.assertNotEqual(process.returncode, 0, process.stderr)
@@ -316,7 +316,7 @@ class PackageIOTest(unittest.TestCase):
             'files': [{'path': '/extbin/example', 'payload': 'payload',
                        'mode': '0644', 'sha256': hashlib.sha256(data).hexdigest()}],
         }))
-        (profile / 'release.json').write_text('{"version":"0.0.1"}')
+        (profile / 'release.json').write_text('{"version":"1.0.1"}')
 
         def run_engine(action):
             result = subprocess.run([self.engine, '--package', profile, '--root', root,

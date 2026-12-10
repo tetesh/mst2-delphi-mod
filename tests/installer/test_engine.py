@@ -341,7 +341,7 @@ class TransactionTests(unittest.TestCase):
             ("/extbin/empty/new", b"delete new dirs", "0640", None),
         ]
         self.assertEqual(len(b"v1 installed"), len(COLLISION_ORIGINAL))
-        self.v1 = self.make_package("0.0.1", self.entries)
+        self.v1 = self.make_package("1.0.1", self.entries)
 
     def make_package(self, version, files, profile=PROFILE):
         package = self.work / ("package-" + version)
@@ -425,9 +425,9 @@ class TransactionTests(unittest.TestCase):
     def test_video_selection_upgrade_diagnostics_rollback_and_uninstall(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        legacy = self.make_package("0.0.3", entries)
-        first = self.make_package("0.0.4", entries)
-        second = self.make_package("0.0.5", entries)
+        legacy = self.make_package("1.0.3", entries)
+        first = self.make_package("1.0.4", entries)
+        second = self.make_package("1.0.5", entries)
         self.declare_video(first)
         self.declare_video(second, b"updated alternate")
         self.invoke("install", legacy, "INSTALL_OK")
@@ -448,7 +448,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_video_selection_error_precedes_device_writes(self):
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        candidate = self.make_package("0.0.4", [*self.entries, *entries])
+        candidate = self.make_package("1.0.4", [*self.entries, *entries])
         before = self.snapshot_device()
         self.declare_video(candidate, target="/ffs/data/baseline")
         self.invoke("install", candidate, "ERROR", "INVALID_VIDEO_PROFILE",
@@ -458,10 +458,65 @@ class TransactionTests(unittest.TestCase):
                     extra=("--video-profile", "unknown-aid"))
         self.assertEqual(self.snapshot_device(), before)
 
+    def test_aid_12_installs_the_complete_video_variant(self):
+        runtime = '/extbin/apps/bin/.aa-live-permanent-r1/'
+        paths = ('/extbin/aavideo/test.ts', '/extbin/apps/bin/AndroidAuto',
+                 '/extbin/apps/bin/Most', '/extbin/apps/bin/.aa-second-probe-live-r1/probe.so',
+                 runtime + 'runtime.pins.sh', runtime + 'aa-live-codec')
+        candidate = self.make_package('1.0.4', [(path, b'default', '0750', None) for path in paths])
+        declaration = candidate / 'profile.json'
+        profile = json.loads(declaration.read_text())
+        profile['video_profile'] = 'aid-10'
+        launchers = paths[1:3]
+        for path in launchers:
+            stock = self.root / path.lstrip('/')
+            stock.parent.mkdir(parents=True, exist_ok=True)
+            stock.write_bytes(f'stock {path}'.encode())
+            stock.chmod(0o751)
+        profile['deactivate_paths'] = [*launchers, paths[0]]
+        hashes = {}
+        profile['video_variants'] = {'aid-12': hashes}
+        before = self.snapshot_device()
+        for path in paths:
+            data = f'alternate {path}'.encode()
+            payload = candidate / ('payload/video/aid-12' + path)
+            payload.parent.mkdir(parents=True, exist_ok=True)
+            payload.write_bytes(data)
+            hashes[path] = digest(data)
+        removed = hashes.pop(paths[-1])
+        declaration.write_text(json.dumps(profile))
+        self.invoke('install', candidate, 'ERROR', 'INVALID_VIDEO_PROFILE',
+                    extra=('--video-profile', 'aid-12'))
+        self.assertEqual(self.snapshot_device(), before)
+        hashes[paths[-1]] = removed
+        declaration.write_text(json.dumps(profile))
+        self.invoke('install', candidate, 'ERROR', 'INVALID_VIDEO_PROFILE',
+                    extra=('--video-profile', 'aid-12'))
+        self.assertEqual(self.snapshot_device(), before)
+        profile['deactivate_paths'] = list(launchers)
+        guard = runtime + 'disabled'
+        profile['runtime_guard_path'] = guard
+        declaration.write_text(json.dumps(profile))
+        self.invoke('install', candidate, 'INSTALL_OK', extra=('--video-profile', 'aid-12'))
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip('/')).read_bytes(), f'alternate {path}'.encode())
+        self.invoke('status', candidate, 'INSTALLED')
+        self.diagnostic('DIAGNOSTIC_STATE_ONLY', package=candidate)
+        self.invoke('uninstall', candidate, 'UNINSTALL_PENDING_REBOOT', extra=('--defer-uninstall', 'true'))
+        self.assertTrue((self.root / guard.lstrip('/')).is_file())
+        for path in launchers:
+            stock = self.root / path.lstrip('/')
+            self.assertEqual(stock.read_bytes(), f'stock {path}'.encode())
+            self.assertEqual(stat.S_IMODE(stock.stat().st_mode), 0o751)
+        self.invoke('uninstall', candidate, 'UNINSTALL_OK')
+        for path in [guard, *(path for path in paths if path not in launchers)]:
+            self.assertFalse((self.root / path.lstrip('/')).exists())
+        self.assertFalse((self.root / STATE).exists())
+
     def test_auto_does_not_replace_an_installed_video_profile_missing_from_update(self):
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        first = self.make_package("0.0.4", entries)
-        second = self.make_package("0.0.5", entries)
+        first = self.make_package("1.0.4", entries)
+        second = self.make_package("1.0.5", entries)
         self.declare_video(first)
         self.declare_video(second, alternate=None)
         self.invoke("install", first, "INSTALL_OK", extra=("--video-profile", "test-aid"))
@@ -474,7 +529,7 @@ class TransactionTests(unittest.TestCase):
     def test_video_selection_is_not_rebound_after_interrupted_install(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        candidate = self.make_package("0.0.4", entries)
+        candidate = self.make_package("1.0.4", entries)
         self.declare_video(candidate)
         self.invoke("install", candidate, "SIGKILL", extra=("--video-profile", "test-aid"),
                     fault={"DEPLOY_TEST_KILL_AFTER_RENAME": "test.ts"})
@@ -487,13 +542,13 @@ class TransactionTests(unittest.TestCase):
     def test_video_selection_survives_single_video_test_package(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        standalone = self.make_package("0.0.4", [
+        standalone = self.make_package("1.0.4", [
             ("/extbin/aavideo/test.ts", b"standalone alternative", "0640", None),
         ])
         path = standalone / "profile.json"
         path.write_text(json.dumps({**json.loads(path.read_text()),
                                     "video_profile": "test-aid", "video_profile_default": "default-aid"}))
-        bundled = self.make_package("0.0.5", entries)
+        bundled = self.make_package("1.0.5", entries)
         self.declare_video(bundled, b"bundled alternative")
         self.invoke("install", standalone, "INSTALL_OK")
         self.invoke("install", bundled, "UPDATE_OK")
@@ -501,7 +556,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_entry_passes_video_profile_from_card_config(self):
         destination = self.root / "extbin/aavideo/test.ts"
-        candidate = self.make_package("0.0.4", [
+        candidate = self.make_package("1.0.4", [
             ("/extbin/aavideo/test.ts", b"default video", "0640", None),
         ])
         self.declare_video(candidate)
@@ -615,12 +670,12 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(zlib.crc32(COLLISION_ORIGINAL), zlib.crc32(COLLISION_ALTERNATE))
         self.assertEqual(self.invoke("status", expected="NOT_INSTALLED")["profile"], PROFILE)
         self.assertFalse((self.root / STATE).exists())
-        self.assertEqual(self.invoke("install", expected="INSTALL_OK")["version"], "0.0.1")
+        self.assertEqual(self.invoke("install", expected="INSTALL_OK")["version"], "1.0.1")
         self.assertEqual(self.saved.read_bytes(), b"v1 installed")
         self.assertEqual(stat.S_IMODE(self.saved.stat().st_mode), 0o750)
         self.assertEqual(stat.S_IMODE((self.root / STATE).stat().st_mode), 0o700)
-        self.assertEqual(self.invoke("status", expected="INSTALLED")["version"], "0.0.1")
-        self.assertEqual(self.invoke("install", expected="ALREADY_INSTALLED")["version"], "0.0.1")
+        self.assertEqual(self.invoke("status", expected="INSTALLED")["version"], "1.0.1")
+        self.assertEqual(self.invoke("install", expected="ALREADY_INSTALLED")["version"], "1.0.1")
         self.saved.write_bytes(b"runtime mutation")
         self.peer.unlink()
         self.peer.symlink_to("/nonsensical runtime link")
@@ -692,7 +747,7 @@ class TransactionTests(unittest.TestCase):
         self.saved.write_bytes(b"drift before upgrade")
         # CRC gating applies to the actual incoming file. This fixture models
         # an unmonitored path in the second release.
-        v2 = self.make_package("0.0.2", [
+        v2 = self.make_package("1.0.2", [
             ("/ffs/data/baseline", b"v2", "0644", None),
             ("/extbin/own/sub/second", b"v2 added", "0640", None),
         ])
@@ -703,7 +758,7 @@ class TransactionTests(unittest.TestCase):
         second = self.added.with_name("second")
         self.assertTrue(second.is_file())
         result = self.invoke("rollback", package=v2, expected="ROLLBACK_OK")
-        self.assertEqual(result["version"], "0.0.1")
+        self.assertEqual(result["version"], "1.0.1")
         self.assertEqual(self.saved.read_bytes(), b"v1 installed")
         self.assertEqual(self.peer.read_bytes(), b"link substitute")
         self.assertTrue(self.added.is_file())
@@ -715,21 +770,21 @@ class TransactionTests(unittest.TestCase):
     def test_skip_version_rollback_and_uninstall_preserve_actual_first_backup(self):
         self.invoke("install", expected="INSTALL_OK")
         v1_fingerprint = self.diagnostic("DIAGNOSTIC_STATE_ONLY")["state_sha256"]
-        v4 = self.make_package("0.0.4", [
+        v4 = self.make_package("1.0.4", [
             ("/ffs/data/baseline", b"v4", "0644", None),
             ("/extbin/own/sub/fourth", b"v4 added", "0600", None),
         ])
         result = self.invoke("install", package=v4, expected="UPDATE_OK")
-        self.assertEqual(result["version"], "0.0.4")
+        self.assertEqual(result["version"], "1.0.4")
         self.assertEqual(self.saved.read_bytes(), b"v4")
         fourth = self.added.with_name("fourth")
         self.assertEqual(fourth.read_bytes(), b"v4 added")
         self.assertFalse(self.added.exists())
         active = self.diagnostic("DIAGNOSTIC_STATE_ONLY", package=v4)
-        self.assertEqual(active["version"], "0.0.4")
+        self.assertEqual(active["version"], "1.0.4")
         self.assertNotEqual(active["state_sha256"], v1_fingerprint)
         result = self.invoke("rollback", package=v4, expected="ROLLBACK_OK")
-        self.assertEqual(result["version"], "0.0.1")
+        self.assertEqual(result["version"], "1.0.1")
         self.assertEqual(self.saved.read_bytes(), b"v1 installed")
         self.assertEqual(self.added.read_bytes(), b"added v1")
         self.assertFalse(fourth.exists())
@@ -752,7 +807,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_enospc_during_actual_destination_copy_and_cancel_upgrade(self):
         self.invoke("install", expected="INSTALL_OK")
-        v2 = self.make_package("0.0.2", [
+        v2 = self.make_package("1.0.2", [
             ("/ffs/data/baseline", b"v2", "0644", None),
             ("/extbin/own/sub/second", b"write fails", "0640", None),
         ])
@@ -782,7 +837,7 @@ class TransactionTests(unittest.TestCase):
     def test_shared_release_path_and_payload_hash_block_boundaries(self):
         lengths = (0, 55, 56, 63, 64, 65, 1024 * 1024)
         own = "/extbin/vectors"
-        v2 = self.make_package("0.0.2", [
+        v2 = self.make_package("1.0.2", [
             (f"{own}/{n}", (bytes(range(256)) * (n // 256 + 1))[:n], "0600", None)
             for n in lengths
         ])
@@ -790,7 +845,7 @@ class TransactionTests(unittest.TestCase):
         (v2 / "release.json").rename(release)
         result = self.invoke("install", package=v2, expected="INSTALL_OK",
                              extra=("--release", str(release), "--profile", PROFILE))
-        self.assertEqual(result["version"], "0.0.2")
+        self.assertEqual(result["version"], "1.0.2")
         for n in lengths:
             self.assertEqual((self.root / own[1:] / str(n)).stat().st_size, n)
         self.invoke("uninstall", package=v2, expected="UNINSTALL_OK",
@@ -806,7 +861,7 @@ class TransactionTests(unittest.TestCase):
         managed.write_bytes(b"factory")
         self.invoke("install", expected="INSTALL_OK")
         managed.write_bytes(b"runtime drift")
-        v2 = self.make_package("0.0.2", [
+        v2 = self.make_package("1.0.2", [
             ("/ffs/data/baseline", b"v2", "0640", None),
             ("/ffs/data/managed", b"was managed", "0640", None),
         ])
@@ -831,7 +886,7 @@ class TransactionTests(unittest.TestCase):
         managed.write_bytes(b"factory")
         self.invoke("install", expected="INSTALL_OK")
         managed.write_bytes(b"runtime drift")
-        v2 = self.make_package("0.0.2", [("/ffs/data/baseline", b"v2", "0640", None)])
+        v2 = self.make_package("1.0.2", [("/ffs/data/baseline", b"v2", "0640", None)])
         v2_manifest = v2 / "profile.json"
         profile = json.loads(v2_manifest.read_text())
         profile["managed_paths"] = ["/ffs/data/managed"]
@@ -874,7 +929,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_persistent_created_ancestor_fsync_failure_blocks_update(self):
         self.invoke("install", expected="INSTALL_OK")
-        v2 = self.make_package("0.0.2", [
+        v2 = self.make_package("1.0.2", [
             ("/ffs/data/baseline", b"v2", "0640", None),
             ("/extbin/new/nested/second", b"new", "0640", None),
         ])
@@ -1039,9 +1094,9 @@ class TransactionTests(unittest.TestCase):
         before = self.added.parent.stat()
         self.invoke("install", expected="INSTALL_OK")
         self.invoke("status", expected="INSTALLED")
-        newer = self.work / 'package-0.0.2'
+        newer = self.work / 'package-1.0.2'
         shutil.copytree(self.v1, newer)
-        (newer / 'release.json').write_text('{"version":"0.0.2"}')
+        (newer / 'release.json').write_text('{"version":"1.0.2"}')
         # This synthetic payload changes the guarded file's CRC on install;
         # the directory lifecycle test does not model a CRC-preserving update.
         updated_profile = json.loads((newer / 'profile.json').read_text())
@@ -1194,11 +1249,11 @@ class TransactionTests(unittest.TestCase):
     def test_diagnostic_state_binds_package_profile_and_release_to_journal(self):
         self.invoke("install", expected="INSTALL_OK")
         alternate_release = self.work / "release.json"
-        alternate_release.write_text('{"version":"0.0.4"}')
+        alternate_release.write_text('{"version":"1.0.4"}')
         result = self.diagnostic("ERROR", "METADATA_MISMATCH",
                                  extra=("--release", str(alternate_release)))
-        self.assertEqual(result["version"], "0.0.1")
-        alternate_release.write_text('{"version":"0.0.1"}')
+        self.assertEqual(result["version"], "1.0.1")
+        alternate_release.write_text('{"version":"1.0.1"}')
         self.diagnostic("DIAGNOSTIC_STATE_ONLY", extra=("--release", str(alternate_release)))
         self.diagnostic("ERROR", "PROFILE_MISMATCH", profile="other-profile")
         manifest = self.v1 / "profile.json"
@@ -1251,7 +1306,7 @@ class TransactionTests(unittest.TestCase):
         before = self.snapshot_device()
         result = self.diagnostic("DIAGNOSTIC_STATE_ONLY")
         self.assertEqual((result["version"], result["profile"], result["error"]),
-                         ("0.0.1", PROFILE, ""))
+                         ("1.0.1", PROFILE, ""))
         journal = self.root / STATE / "journal"
         self.assertEqual(result["state_sha256"], digest(journal.read_bytes()[:-32]))
         self.assertEqual(self.diagnostic("DIAGNOSTIC_STATE_ONLY")["state_sha256"],
@@ -1310,7 +1365,7 @@ class TransactionTests(unittest.TestCase):
             with self.subTest(action=action):
                 result = self.invoke(action, expected="ERROR", error="BACKUP_INTEGRITY")
                 self.assertEqual(result["path"], "/ffs/data/baseline")
-                self.assertEqual(result["version"], "0.0.1")
+                self.assertEqual(result["version"], "1.0.1")
                 self.assertEqual(self.snapshot_device(), before)
 
     def test_corrupt_original_backup_refuses_pending_status_without_mutation(self):

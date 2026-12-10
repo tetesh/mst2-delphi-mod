@@ -81,6 +81,30 @@ int aa_ring_validate(const void *memory, size_t length, uint64_t boot,
 uint32_t aa_ring_connection_read(const struct aa_ring *ring);
 int aa_ring_connection_publish(struct aa_ring *ring, uint32_t connection);
 
+/* The output consumer requests a fresh IDR for its current producer and phone.
+ * This request carries no transmission authority. Read returns zero for a
+ * stale generation or an inconsistent sample. */
+int aa_ring_request_recovery(struct aa_ring *ring, uint32_t output_generation,
+                             uint32_t phone_generation, uint64_t requested_ns);
+uint64_t aa_ring_recovery_read(const struct aa_ring *ring, uint32_t *phone_generation);
+
+#if AID10_SPEED_LIMIT
+/* Optional input-ring metadata. One recognition worker publishes only fresh
+ * positive readings. Two missing one-second samples expire the last reading. */
+void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
+                                 uint64_t captured_ms, unsigned kmh);
+/* Private to one consumer. A busy read may reuse the last coherent sample
+ * only for the same active ring generation and original two-second lifetime. */
+struct aa_ring_speed_cache {
+    const struct aa_ring *ring;
+    uint64_t captured_ms;
+    uint32_t generation;
+    unsigned kmh;
+};
+unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
+                                  uint64_t now_ms, struct aa_ring_speed_cache *cache);
+#endif
+
 /* One lifetime producer, one lifetime reader. Attach never grants producer access.
  * Begin is strictly increasing and only transitions IDLE/REVOKED -> ACTIVE.
  * No generation operation resets positions or releases borrowed records.

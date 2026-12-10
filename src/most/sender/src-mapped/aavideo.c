@@ -1214,7 +1214,7 @@ static void pattern_run(void) {
     if (live) {
         buf = (unsigned char *)malloc(PUMP_LIVE_BUFFER_BYTES);
         if (!buf) { status_write("LIVE_NOMEM", 0, 0, PUMP_LIVE_BUFFER_BYTES); return; }
-        bps = 376000u;
+        bps = 750000u;
         loops = 1;
         g_restart_safe = 0;
     } else {

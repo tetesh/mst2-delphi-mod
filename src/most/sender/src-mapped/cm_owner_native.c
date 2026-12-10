@@ -1,0 +1,424 @@
+/* Exact-image in-process CM observer. Only the two writable import slots are
+ * redirected; native text, CM timers, readiness and integrity policy stay stock.
+ * All journal and source operations below run while the real CM mutex is held. */
+#include "cm_owner_native.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+extern void *dlopen(const char *, int);
+extern void *dlsym(void *, const char *);
+
+typedef int (*mutex_fn)(void *);
+#define CM_BASE 0x24bffcu
+#define CM_MUTEX ((void *)(uintptr_t)0x24cae8u)
+#define GOT_LOCK ((volatile uint32_t *)(uintptr_t)0x245bdcu)
+#define GOT_UNLOCK ((volatile uint32_t *)(uintptr_t)0x245da4u)
+#define SOURCES 44u
+#define SINKS 124u
+#define READ8(a) (*(volatile const unsigned char *)(uintptr_t)(a))
+#define FIELD(r,n) ((r)->field[CMOC_F_##n])
+
+struct cmown_pin { uint32_t address, bytes, crc; };
+#include "cm_owner_pins.h"
+struct native_message {
+    unsigned char *payload;
+    uint16_t length, node, function;
+    uint8_t fblock, instance, operation, routing;
+    unsigned char extra[46];
+};
+_Static_assert(sizeof(void *)==4u, "native Most ABI requires 32-bit pointers");
+_Static_assert(offsetof(struct native_message,length)==4u, "native length ABI");
+_Static_assert(offsetof(struct native_message,node)==6u, "native node ABI");
+_Static_assert(offsetof(struct native_message,function)==8u, "native FID ABI");
+_Static_assert(offsetof(struct native_message,operation)==12u, "native op ABI");
+
+struct removal {
+    uint32_t serial, epoch, incarnation;
+    uint16_t requester, tag;
+    uint8_t slot, source, sink, done, ack_applied, invalid;
+    unsigned char key[8];
+};
+struct native_owner {
+    mutex_fn lock, unlock, trylock;
+    void *registry_held;
+    struct cmown_diag_io diag;
+    struct cmoc_record identity;
+    unsigned char last[CMOWN_STATE_BYTES], before[CMOWN_STATE_BYTES];
+    struct removal events[10];
+    uint32_t incarnation[10], epoch, serial, origin;
+    uint32_t installed, enabled, scope, bound, error, source, sink;
+    uint32_t event, source_retired, released;
+    unsigned config_length, config_original_length, config_caller;
+    unsigned char config_payload[256];
+};
+static struct native_owner owner;
+
+static uint16_t le16(const unsigned char *p)
+{ return (uint16_t)((unsigned)p[0] | (unsigned)p[1]<<8); }
+static void snapshot(unsigned char *out)
+{ for(unsigned i=0;i<CMOWN_STATE_BYTES;i++) out[i]=READ8(CM_BASE+i); }
+static unsigned char *src(unsigned char *p,unsigned n) { return p+SOURCES+n*8; }
+static unsigned char *sink(unsigned char *p,unsigned n) { return p+SINKS+n*4; }
+static int active(const unsigned char *p,unsigned slot) { return (p[slot*14+10]&0x3f)!=0; }
+static int all_idle(const unsigned char *p)
+{ for(unsigned i=0;i<3;i++) if(active(p,i)) return 0; return 1; }
+static int no_links(const unsigned char *p,unsigned source)
+{ for(unsigned i=0;i<20;i++) if(p[SINKS+i*4+3]==source) return 0; return 1; }
+static int old_source(const unsigned char *p,const struct cmoc_record *id)
+{
+    return p[4]==0xcd && p[5]==1 && p[6]==20 &&
+        le16(p)==FIELD(id,WIDTH) && le16(p+2)==FIELD(id,LABEL);
+}
+static int cleared_source(const unsigned char *p)
+{ return !p[4] && p[7]==0xff && !le16(p) && le16(p+2)==0xffff; }
+static void fault(unsigned error)
+{ if(!owner.error) owner.error=error; }
+static int bump(uint32_t *value)
+{ if(*value==UINT32_MAX) {fault(CMOC_ERROR_EXHAUSTED);return 0;} ++*value;return 1; }
+static uint32_t checksum(uint32_t a,uint32_t n)
+{
+    uint32_t c=UINT32_MAX;
+    for(uint32_t i=0;i<n;i++) {
+        c^=READ8(a+i);
+        for(unsigned j=0;j<8;j++) c=(c>>1)^((0u-(c&1u))&UINT32_C(0xedb88320));
+    }
+    return ~c;
+}
+static int pins_valid(void)
+{
+    for(unsigned i=0;i<sizeof cmown_pins/sizeof cmown_pins[0];i++)
+        if(checksum(cmown_pins[i].address,cmown_pins[i].bytes)!=cmown_pins[i].crc) return 0;
+    return 1;
+}
+/* F00 stores the envelope's context as the local kind-0 target (+12).
+ * Registry guard 154210(object+58) locks object+5c. Try only: CM and
+ * registry must never wait in reverse order. Retain the successful lock
+ * through the CM mutation, not just through the membership snapshot. */
+static int registration(const struct cmoc_record *id)
+{
+    uint32_t app=*(volatile const uint32_t *)(uintptr_t)0x24c274u;
+    if(!app || (app&3u) || app>UINT32_MAX-0x160u) return -1;
+    uint32_t dispatcher=app+0xf0u;
+    if(*(volatile const uint32_t *)(uintptr_t)dispatcher!=0x20e4e0u) return -1;
+    void *mutex=(void *)(uintptr_t)(dispatcher+0x5cu);
+    if(owner.trylock(mutex)) return 0;
+    owner.registry_held=mutex;
+    uint32_t begin=*(volatile const uint32_t *)(uintptr_t)(dispatcher+8u);
+    uint32_t end=*(volatile const uint32_t *)(uintptr_t)(dispatcher+12u);
+    if((begin&3u) || end<begin || (end-begin)%68u || (end-begin)/68u>1024u ||
+       (end!=begin && !begin)) return -1;
+    unsigned matches=0;
+    for(uint32_t p=begin;p<end;p+=68u) {
+        if(*(volatile const uint32_t *)(uintptr_t)p==0u && READ8(p+4u)==0xcdu &&
+           READ8(p+5u)==1u && *(volatile const uint32_t *)(uintptr_t)(p+8u)==1u) {
+            if(*(volatile const uint32_t *)(uintptr_t)(p+12u)!=FIELD(id,CONTEXT) ||
+               READ8(p+16u)!=1u) return -1;
+            ++matches;
+        }
+    }
+    return matches==1u?1:-1;
+}
+static void leave(void)
+{
+    if(owner.registry_held) {
+        owner.unlock(owner.registry_held); owner.registry_held=0;
+    }
+    owner.unlock(CM_MUTEX);
+}
+static void journal(const unsigned char *before,const unsigned char *after,unsigned origin)
+{
+    if(origin==0x133fd8u) {
+        if(!bump(&owner.epoch)) return;
+        memset(owner.events,0,sizeof owner.events);
+        if(owner.bound) fault(CMOC_ERROR_RESET);
+    }
+    for(unsigned i=0;i<10;i++) {
+        if(memcmp(before+SOURCES+i*8,after+SOURCES+i*8,8)) {
+            if(!bump(&owner.incarnation[i])) return;
+            if(owner.bound && i==owner.source) fault(CMOC_ERROR_MUTATION);
+        }
+    }
+    for(unsigned i=0;i<3;i++) {
+        const unsigned char *a=after+i*14;
+        unsigned source=a[11],target=a[12];
+        if((a[10]&0x3f)==0x0f && (a[10]&0x40) && source<10 && target<20) {
+            const unsigned char *s=after+SOURCES+source*8,*t=after+SINKS+target*4;
+            struct removal *e=&owner.events[source];
+            if(s[4]==0xcd && s[5]==1 && s[6]==20 && s[7]==0 &&
+               t[1]==1 && t[2]==20 && (t[0]==0xfe || t[0]==0xd6) && t[3]==source) {
+                int same=e->serial && !e->done && e->slot==i && e->epoch==owner.epoch &&
+                    e->incarnation==owner.incarnation[source] && e->requester==le16(a+6) && e->tag==le16(a+4);
+                if(!same) {
+                    if(owner.bound && owner.event) fault(CMOC_ERROR_OPERATION);
+                    if(!bump(&owner.serial)) return;
+                    *e=(struct removal){.serial=owner.serial,.epoch=owner.epoch,
+                        .incarnation=owner.incarnation[source],.requester=le16(a+6),.tag=le16(a+4),
+                        .slot=(uint8_t)i,.source=(uint8_t)source,.sink=(uint8_t)target};
+                    memcpy(e->key,s,8);
+                }
+            }
+        }
+    }
+    for(unsigned s=0;s<10;s++) {
+        struct removal *e=&owner.events[s];
+        if(!e->serial || e->done || e->invalid) continue;
+        const unsigned char *b=before+e->slot*14,*a=after+e->slot*14;
+        if(!active(after,e->slot) && active(before,e->slot) &&
+           b[11]==e->source && b[12]==e->sink && le16(b+4)==e->tag && le16(b+6)==e->requester) {
+            const unsigned char *t=after+SINKS+e->sink*4;
+            if(!t[0] && t[3]==0xff) e->done=1;
+            else e->invalid=1;
+        } else if(active(after,e->slot) &&
+                  (a[11]!=e->source || a[12]!=e->sink || le16(a+4)!=e->tag || le16(a+6)!=e->requester)) {
+            e->invalid=1;
+        }
+    }
+    if(owner.bound && owner.event) {
+        for(unsigned i=0;i<3;i++) if(active(after,i) && after[i*14+11]==owner.source) {
+            const struct removal *e=&owner.events[owner.source];
+            if(e->serial!=owner.event || i!=e->slot) fault(CMOC_ERROR_OPERATION);
+        }
+    }
+    if(owner.diag.state && memcmp(before,after,CMOWN_STATE_BYTES))
+        owner.diag.state(1,origin,owner.epoch,owner.serial,after);
+    memcpy(owner.last,after,CMOWN_STATE_BYTES);
+}
+
+/* The ARM thunks preserve incoming SP/LR before a compiler prologue. Real
+ * primitives are called through saved pointers, avoiding resolver recursion. */
+__attribute__((used,noinline)) static int cmown_lock_impl(void *mutex,const uint32_t *sp,uint32_t lr)
+{
+    int rc=owner.lock(mutex);
+    if(rc || mutex!=CM_MUTEX || !owner.enabled) return rc;
+    if(lr!=0x1ea130u || sp[7]!=0x148518u || sp[11]!=0x1a5e38u || sp[15]!=0x17390cu || owner.scope) {
+        fault(CMOC_ERROR_NATIVE_PIN); return rc;
+    }
+    owner.scope=1; owner.origin=sp[19]; snapshot(owner.before);
+    owner.config_length=0;
+    if(owner.origin==0x1343a0u && owner.diag.config) {
+        const unsigned char *payload=(const unsigned char *)(uintptr_t)sp[20];
+        unsigned n=(sp[21]>>16)&0xffffu;
+        if(payload && n) {
+            owner.config_length=n>sizeof owner.config_payload?sizeof owner.config_payload:n;
+            owner.config_original_length=n;
+            owner.config_caller=sp[23];
+            memcpy(owner.config_payload,payload,owner.config_length);
+            owner.diag.config(0,owner.config_caller,owner.config_payload,n,owner.before);
+        }
+    }
+    return rc;
+}
+__attribute__((used,noinline)) static int cmown_unlock_impl(void *mutex,const uint32_t *sp,uint32_t lr)
+{
+    if(mutex==CM_MUTEX && owner.enabled) {
+        if(lr!=0x1ea2b8u || sp[7]!=0x14853cu || sp[11]!=0x1a5e80u || sp[15]!=0x173928u || !owner.scope) {
+            fault(CMOC_ERROR_NATIVE_PIN);
+        } else {
+            unsigned char after[CMOWN_STATE_BYTES]; snapshot(after);
+            journal(owner.before,after,owner.origin);
+            if(owner.config_length && owner.diag.config)
+                owner.diag.config(1,owner.config_caller,owner.config_payload,owner.config_original_length,after);
+        }
+        owner.scope=0;
+    }
+    return owner.unlock(mutex);
+}
+__attribute__((naked)) static void cmown_lock_entry(void)
+{ __asm__ volatile("mov r1,sp\nmov r2,lr\nb cmown_lock_impl\n"); }
+__attribute__((naked)) static void cmown_unlock_entry(void)
+{ __asm__ volatile("mov r1,sp\nmov r2,lr\nb cmown_unlock_impl\n"); }
+
+int cmown_install(const struct cmown_diag_io *diag)
+{
+    if(owner.installed) return cmown_installed();
+    if(!pins_valid()) return 0;
+    void *lib=dlopen("libc.so.3",0);
+    if(!lib) return 0;
+    mutex_fn lock=(mutex_fn)dlsym(lib,"pthread_mutex_lock");
+    mutex_fn unlock=(mutex_fn)dlsym(lib,"pthread_mutex_unlock");
+    mutex_fn trylock=(mutex_fn)dlsym(lib,"pthread_mutex_trylock");
+    if(!lock || !unlock || !trylock) return 0;
+    /* Force normal lazy binding before examining the writable import slots. */
+    ((void(*)(unsigned))(uintptr_t)0x1738f8u)(0x1d);
+    ((void(*)(unsigned))(uintptr_t)0x173914u)(0x1d);
+    if(*GOT_LOCK!=(uint32_t)(uintptr_t)lock || *GOT_UNLOCK!=(uint32_t)(uintptr_t)unlock || lock(CM_MUTEX)) return 0;
+    owner.lock=lock; owner.unlock=unlock;owner.trylock=trylock;owner.epoch=1;owner.enabled=1;
+    if(diag) owner.diag=*diag;
+    snapshot(owner.last);
+    for(unsigned i=0;i<10;i++) owner.incarnation[i]=1;
+    uint32_t expected=(uint32_t)(uintptr_t)unlock;
+    int changed=__atomic_compare_exchange_n(GOT_UNLOCK,&expected,(uint32_t)(uintptr_t)cmown_unlock_entry,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
+    expected=(uint32_t)(uintptr_t)lock;
+    if(!changed || !__atomic_compare_exchange_n(GOT_LOCK,&expected,(uint32_t)(uintptr_t)cmown_lock_entry,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)) {
+        if(changed) {
+            expected=(uint32_t)(uintptr_t)cmown_unlock_entry;
+            (void)__atomic_compare_exchange_n(GOT_UNLOCK,&expected,(uint32_t)(uintptr_t)unlock,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
+        }
+        owner.enabled=0;unlock(CM_MUTEX);return 0;
+    }
+    owner.installed=1;unlock(CM_MUTEX);return 1;
+}
+int cmown_installed(void)
+{
+    return owner.installed && owner.enabled &&
+        *GOT_LOCK==(uint32_t)(uintptr_t)cmown_lock_entry &&
+        *GOT_UNLOCK==(uint32_t)(uintptr_t)cmown_unlock_entry;
+}
+static int enter(void)
+{
+    if(!cmown_installed() || owner.lock(CM_MUTEX)) return 0;
+    if(owner.bound && !(owner.source_retired && owner.released)) {
+        int registered=registration(&owner.identity);
+        if(!registered) {leave();return 0;}
+        if(registered<0) fault(CMOC_ERROR_OWNER);
+    }
+    unsigned char current[CMOWN_STATE_BYTES]; snapshot(current);
+    /* Native CM tables must change through the observed critical sections.
+     * NM/global diagnostic bytes have other owners and are refreshed only. */
+    if(memcmp(current,owner.last,SINKS+20u*4u)) fault(CMOC_ERROR_NATIVE_UNSTABLE);
+    memcpy(owner.last,current,sizeof current);
+    return 1;
+}
+static int native_ready(void)
+{ return READ8(0x26dda5u)==1 && READ8(0x26ddabu)==1; }
+int cmown_prepare(uint32_t *epoch)
+{
+    if(!epoch || !enter()) return -1;
+    int result=0;
+    if(owner.error) {result=-1;goto done;}
+    if(!native_ready() || !all_idle(owner.last)) goto done;
+    if(owner.bound && (!owner.source_retired || !owner.released)) goto done;
+    for(unsigned i=0;i<10;i++) {
+        const unsigned char *s=src(owner.last,i);
+        if(s[4]==0xcd && s[5]==1 && s[6]==20 && s[7]!=0xff) {result=-1;goto done;}
+    }
+    owner.bound=owner.error=owner.event=owner.source_retired=owner.released=0;
+    *epoch=owner.epoch;result=1;
+ done: leave();return result;
+}
+int cmown_bind(const struct cmoc_record *id)
+{
+    if(!id || !enter()) return 0;
+    int result=0;
+    if(registration(id)!=1) goto done;
+    if(!native_ready() || FIELD(id,OWNER_EPOCH)!=owner.epoch || owner.error ||
+       !FIELD(id,GENERATION) || !FIELD(id,CONTEXT) || !FIELD(id,TOKEN) ||
+       !FIELD(id,ALLOC_WORD) || FIELD(id,INSTANCE)>254u || FIELD(id,HANDLE)>0xffffu ||
+       !FIELD(id,LABEL) || FIELD(id,LABEL)>0xffffu || FIELD(id,WIDTH)!=32u ||
+       !FIELD(id,CM_BUILD_TAG) || FIELD(id,CM_BUILD_TAG)>=0x8000u ||
+       FIELD(id,CM_REMOVE_TAG)!=(FIELD(id,CM_BUILD_TAG)|0x8000u)) goto done;
+    unsigned found=10,target=20;
+    for(unsigned i=0;i<10;i++) if(old_source(src(owner.last,i),id) && src(owner.last,i)[7]==0) {
+        if(found!=10) goto done;
+        found=i;
+    }
+    if(found==10) goto done;
+    for(unsigned i=0;i<20;i++) {
+        const unsigned char *t=sink(owner.last,i);
+        if(t[3]==found && (t[0]==0xd6 || t[0]==0xfe) && t[1]==1 && t[2]==20) {
+            if(target!=20) goto done;
+            target=i;
+        } else if(t[3]==found) goto done;
+    }
+    struct removal *e=&owner.events[found];
+    if(target==20 && e->serial && e->done && !e->invalid && e->epoch==owner.epoch &&
+       e->incarnation==owner.incarnation[found] && old_source(e->key,id)) target=e->sink;
+    if(target==20) goto done;
+    owner.identity=*id;owner.source=found;owner.sink=target;owner.bound=1;
+    owner.event=owner.source_retired=owner.released=0;result=1;
+ done: leave();return result;
+}
+static int retire_source(unsigned char *state)
+{
+    if(!all_idle(state) || !no_links(state,owner.source) || state[217]) return 0;
+    unsigned char *s=src(state,owner.source);
+    if(!old_source(s,&owner.identity) || (s[7]!=0 && s[7]!=0xff)) return 0;
+    unsigned rc=((unsigned(*)(uint8_t))(uintptr_t)0x135dc0u)((uint8_t)owner.source);
+    snapshot(state);
+    if(rc!=0xffffu || !cleared_source(src(state,owner.source)) ||
+       !all_idle(state) || !no_links(state,owner.source)) return 0;
+    if(!bump(&owner.incarnation[owner.source])) return 0;
+    memcpy(owner.last,state,CMOWN_STATE_BYTES);owner.source_retired=1;return 1;
+}
+int cmown_service(const struct cmoc_record *request,int release_acked,struct cmoc_record *out)
+{
+    if(!request || !out || !enter()) return 0;
+    *out=*request; FIELD(out,FLAGS)=0;FIELD(out,STATE)=CMOC_STATE_NONE;FIELD(out,ERROR)=0;
+    if(!owner.bound || !cmoc_identity_same(&owner.identity,request) ||
+       FIELD(request,OWNER_EPOCH)!=owner.epoch) {fault(CMOC_ERROR_OWNER);goto done;}
+    if(owner.error) goto done;
+    struct removal *e=&owner.events[owner.source];
+    FIELD(out,SOURCE_INDEX)=owner.source;FIELD(out,SINK_INDEX)=owner.sink;
+    FIELD(out,OWNER_EPOCH)=owner.epoch;FIELD(out,SLOT)=UINT32_MAX;
+    if(!e->serial || e->epoch!=owner.epoch || !old_source(e->key,&owner.identity) ||
+       (!owner.event && e->incarnation!=owner.incarnation[owner.source])) {
+        FIELD(out,STATE)=CMOC_STATE_BOUND;FIELD(out,FLAGS)=CMOC_GRAPH|CMOC_VALID;goto done;
+    }
+    if(e->invalid || (owner.event && owner.event!=e->serial)) {fault(CMOC_ERROR_OPERATION);goto done;}
+    owner.event=e->serial;
+    unsigned automatic=e->requester==0xffffu;
+    unsigned own_remove=e->requester==0x0100u && e->tag==FIELD(request,CM_REMOVE_TAG) && (FIELD(request,CM_PHASE)==4u || FIELD(request,CM_PHASE)==5u || FIELD(request,CM_PHASE)==6u);
+    if(!automatic && !own_remove) {fault(CMOC_ERROR_OPERATION);goto done;}
+    FIELD(out,EVENT_SERIAL)=e->serial;FIELD(out,SLOT)=e->slot;
+    FIELD(out,OP_REQUESTER)=e->requester;FIELD(out,OP_TAG)=e->tag;
+    FIELD(out,FLAGS)=CMOC_GRAPH|CMOC_VALID|(automatic?CMOC_AUTOMATIC:CMOC_OWN_REMOVE);
+    if(release_acked && (FIELD(request,EVENT_SERIAL)!=e->serial || FIELD(request,SLOT)!=e->slot ||
+       FIELD(request,SOURCE_INDEX)!=e->source || FIELD(request,SINK_INDEX)!=e->sink ||
+       FIELD(request,OP_REQUESTER)!=e->requester || FIELD(request,OP_TAG)!=e->tag ||
+       (FIELD(request,FLAGS)&(CMOC_AUTOMATIC|CMOC_OWN_REMOVE))!=
+           (automatic?CMOC_AUTOMATIC:CMOC_OWN_REMOVE))) {fault(CMOC_ERROR_OPERATION);goto done;}
+    if(release_acked) owner.released=1;
+    if(!e->done && owner.released && !e->ack_applied) {
+        const unsigned char *op=owner.last+e->slot*14;
+        if((op[10]&0x3f)!=0x0f || op[11]!=e->source || op[12]!=e->sink ||
+           le16(op+4)!=e->tag || le16(op+6)!=e->requester ||
+           !old_source(src(owner.last,e->source),&owner.identity)) {fault(CMOC_ERROR_OPERATION);goto done;}
+        unsigned char body[3]={0,e->slot,20};
+        struct native_message message={.payload=body,.length=3,.node=0x100,.function=0x102,.fblock=0xcd,.instance=1,.operation=13};
+        unsigned accepted=((unsigned(*)(struct native_message*))(uintptr_t)0x13c528u)(&message);
+        snapshot(owner.last);
+        if(!accepted || (owner.last[e->slot*14+10]&0x3f)!=0x10 || src(owner.last,e->source)[7]!=0xff) {
+            fault(CMOC_ERROR_OPERATION);goto done;
+        }
+        if(!bump(&owner.incarnation[e->source])) goto done;
+        e->incarnation=owner.incarnation[e->source];e->ack_applied=1;
+    }
+    if(e->done) {
+        if(!owner.source_retired && !retire_source(owner.last)) {
+            FIELD(out,STATE)=automatic?CMOC_STATE_REVOKE:CMOC_STATE_RELEASE_OK;
+            goto released;
+        }
+        /* An independently submitted local Remove may be queued behind the
+         * automatic removal. Its actual correlated terminal must retire that
+         * separate mutation before an automatic event can stand for it. */
+        int queued_remove=automatic && (FIELD(request,CM_PHASE)==4u || FIELD(request,CM_PHASE)==6u) &&
+                          !(FIELD(request,FLAGS)&CMOC_REMOVE_SEEN);
+        if(queued_remove) FIELD(out,STATE)=CMOC_STATE_REVOKE;
+        else if(own_remove && !owner.released) FIELD(out,STATE)=CMOC_STATE_RELEASE_OK;
+        else {
+            FIELD(out,STATE)=CMOC_STATE_CM_RETIRED;
+            FIELD(out,FLAGS)|=CMOC_SOURCE_RETIRED;
+        }
+    } else FIELD(out,STATE)=automatic?CMOC_STATE_REVOKE:CMOC_STATE_RELEASE_OK;
+ released:
+    if(owner.released) FIELD(out,FLAGS)|=CMOC_RELEASE_CONFIRMED;
+ done:
+    if(owner.error) {FIELD(out,STATE)=CMOC_STATE_FAULT;FIELD(out,FLAGS)=0;FIELD(out,ERROR)=owner.error;}
+    leave();return 1;
+}
+int cmown_close(const struct cmoc_record *id)
+{
+    if(!id || !enter()) return 0;
+    int ok=owner.bound && !owner.error && owner.source_retired && owner.released && cmoc_identity_same(id,&owner.identity);
+    if(ok) owner.bound=0;
+    leave();return ok;
+}
+void cmown_deactivate(void)
+{
+    if(!enter()) return;
+    owner.bound=0;owner.enabled=0;
+    /* Forwarding functions remain mapped for the lifetime of the preload.
+     * Do not detach a thunk while another thread may be returning through it. */
+    leave();
+}

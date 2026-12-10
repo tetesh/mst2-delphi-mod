@@ -12,20 +12,32 @@ import sys
 import zlib
 
 from build_inputs import adapter_inputs
+from build_video import AID12_VIDEO_BACKEND, CM_OWNER_BACKEND, DEFAULT_VIDEO_BACKEND
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = '/extbin/apps/bin/.aa-live-permanent-r1'
 PORTABLE_OUTPUTS = {
-    RUNTIME + '/aa-live-codec', RUNTIME + '/runtime.pins.sh',
+    RUNTIME + '/aa-live-codec', RUNTIME + '/aa-hwve-worker', RUNTIME + '/runtime.pins.sh',
     '/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most',
     '/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta',
 }
+CM_OWNER_OUTPUTS = {'/extbin/apps/lib/aavideo.so', '/extbin/apps/bin/gfxclient', RUNTIME + '/gfxclient'}
+AID10_ID = 'aid-10'
+AID12_ID = 'aid-12'
+AA_PROBE = '/extbin/apps/bin/.aa-second-probe-live-r1/probe.so'
 VIDEO_BACKENDS = {
-    'delphi-1010x376': {
+    DEFAULT_VIDEO_BACKEND: {
         'input_pixels': [1280, 720], 'coded_pixels': [1024, 384],
-        'visible_pixels': [1010, 376], 'fps_target': 25, 'encoder_bit_rate': 5000000, 'aa_dpi': 134,
+        'visible_pixels': [1010, 376], 'fps_target': 20, 'encoder_bit_rate': 6000000, 'aa_dpi': 134,
         'viewport': {'x': 136, 'y': 209, 'width': 1008, 'height': 302},
         'map_destination': {'x': 2, 'y': 34}, 'black_rows': {'top': 34, 'bottom': 40},
+    },
+    AID12_VIDEO_BACKEND: {
+        'input_pixels': [1280, 720], 'coded_pixels': [800, 480],
+        'visible_pixels': [800, 480], 'fps_target': 25, 'encoder_bit_rate': 5000000, 'aa_dpi': 134,
+        'viewport': {'x': 240, 'y': 120, 'width': 800, 'height': 480},
+        'map_destination': {'x': 0, 'y': 0}, 'black_rows': {'top': 0, 'bottom': 0},
+        'ui_insets': {'top': 52, 'bottom': 82, 'left': 127, 'right': 127},
     },
 }
 
@@ -76,6 +88,8 @@ def select_video_profile(binding, requested=None):
     backend = VIDEO_BACKENDS.get(geometry['backend'])
     if backend is None:
         raise ValueError(f'{path}: unsupported video backend {geometry["backend"]!r}')
+    if (selected == AID12_ID) != (geometry['backend'] == AID12_VIDEO_BACKEND):
+        raise ValueError(f'{path}: AID 12 video identity and backend must match')
     if any(geometry.get(key) != value for key, value in backend.items()):
         raise ValueError(f'{path}: video geometry differs from the selected backend')
     return selected
@@ -110,23 +124,37 @@ def check_startup(profile, runtime, reference_profile=None, *, stock=False):
     return checked
 
 
-def with_portable_hashes(profile, hashes):
-    if (set(hashes) != PORTABLE_OUTPUTS or
+def portable_outputs(cm_owner=None, *, video_profile=None):
+    if cm_owner not in (None, CM_OWNER_BACKEND):
+        raise ValueError(f'unknown MOST recovery backend: {cm_owner}')
+    owner_outputs = CM_OWNER_OUTPUTS if cm_owner else set()
+    video_outputs = {AA_PROBE} if video_profile in (AID10_ID, AID12_ID) else set()
+    return PORTABLE_OUTPUTS | owner_outputs | video_outputs
+
+
+def with_portable_hashes(profile, hashes, cm_owner=None, *, video_profile=None):
+    expected = portable_outputs(cm_owner, video_profile=video_profile)
+    if (set(hashes) != expected or
             any(not re.fullmatch(r'[0-9a-f]{64}', value) for value in hashes.values())):
         raise ValueError('portable build must declare exactly the regenerated file hashes')
-    if not PORTABLE_OUTPUTS.issubset(item['path'] for item in profile['files']):
+    if not expected.issubset(item['path'] for item in profile['files']):
         raise ValueError('profile is missing a portable runtime file')
     files = [{**item, 'sha256': hashes[item['path']]} if item['path'] in hashes else item
              for item in profile['files']]
     return {**profile, 'files': files}
 
 
-def refresh_codec_pin(path, codec):
-    checksum, size, *_ = subprocess.check_output(['cksum', codec], text=True).split()
-    text, count = re.subn(r'^aa-live-codec 755 [0-9]+ [0-9]+$',
-                          f'aa-live-codec 755 {checksum} {size}', path.read_text(), flags=re.MULTILINE)
+def cm_owner_video_options(adapter, portable):
+    backend = adapter.get('cm_owner_recovery')
+    return ['--cm-owner-recovery', backend] if portable and backend else []
+
+
+def refresh_runtime_pin(path, artifact):
+    checksum, size, *_ = subprocess.check_output(['cksum', artifact], text=True).split()
+    text, count = re.subn(rf'^{re.escape(artifact.name)} 755 [0-9]+ [0-9]+$',
+                          f'{artifact.name} 755 {checksum} {size}', path.read_text(), flags=re.MULTILINE)
     if count != 1:
-        raise ValueError('expected one aa-live-codec entry in runtime.pins.sh')
+        raise ValueError(f'expected one {artifact.name} entry in runtime.pins.sh')
     path.write_text(text)
 
 
@@ -135,12 +163,21 @@ def build(args):
     mu = profile['target']['mu_version']
     requirement, _ = adapter_inputs(adapter, profile['target'])
     native_recipe = requirement['native_recipe']
+    cm_owner = requirement.get('cm_owner_recovery') if args.portable else None
     startup_dir = args.startup_dir or (adapter / 'runtime')
     component_path = (profile_dir / binding['components']).resolve()
     if not component_path.is_relative_to(ROOT):
         raise ValueError('component map escapes source project')
     components = json.loads(component_path.read_text())
     video_id = select_video_profile(binding, args.video_profile)
+    video_backend = AID12_VIDEO_BACKEND if video_id == AID12_ID else DEFAULT_VIDEO_BACKEND
+    speed_limit_overlay = args.portable and video_id == AID10_ID
+    if args.without_speed_limit and not speed_limit_overlay:
+        raise ValueError('--without-speed-limit requires the portable AID 10 profile')
+    if args.pipeline_aid10 and not speed_limit_overlay:
+        raise ValueError('--pipeline-aid10 requires the portable AID 10 profile')
+    if not args.portable and video_backend != DEFAULT_VIDEO_BACKEND:
+        raise ValueError('alternative video geometry requires a portable build')
     check_startup(profile, startup_dir)
     if args.stock_startup_dir is not None:
         check_startup(profile, args.stock_startup_dir, stock=True)
@@ -173,9 +210,12 @@ def build(args):
         '--cc', toolchain / 'arm-none-eabi-gcc', '--binutils-prefix', str(toolchain / 'arm-none-eabi-'),
         '--oem-libc', config['target_libc'], '--ffmpeg', video['ffmpeg']]
     if args.portable:
-        video_options.append('--portable')
+        video_options += ['--portable', '--video-backend', video_backend]
+        video_options += cm_owner_video_options(requirement, args.portable)
     else:
         video_options += ['--allocator-source-label', video['allocator_source_label'], '--test-ts', video['test_ts']]
+    if speed_limit_overlay:
+        video_options.append('--speed-limit-overlay')
     run('video', 'build_video.py', video_options)
     java = config['java']
     options = ['--output-dir', output / 'java']
@@ -191,18 +231,27 @@ def build(args):
     for name in ('aa-live-codec', 'ts-tables.bin', 'aavideo.so'):
         shutil.copyfile(output / 'video' / name, flat / name)
     options = ['--mu', native_recipe, '--toolchain-bin', toolchain, '--qnx-sysroot', sdk,
-               '--oem-dir', oem, '--runtime-dir', flat, '--output', output / 'aa-media']
+               '--oem-dir', oem, '--runtime-dir', flat, '--output', output / 'aa-media',
+               '--video-backend', video_backend]
     if args.portable:
         runtime_pins = flat / 'runtime.pins.sh'
         original_pins = next(item['sha256'] for item in profile['files']
                              if item['path'] == RUNTIME + '/runtime.pins.sh')
         if sha(runtime_pins) != original_pins:
             raise ValueError('runtime.pins.sh template SHA-256 does not match the profile')
-        refresh_codec_pin(runtime_pins, flat / 'aa-live-codec')
+        refresh_runtime_pin(runtime_pins, flat / 'aa-live-codec')
+        refresh_runtime_pin(runtime_pins, output / 'video/aa-hwve-worker')
+        if cm_owner:
+            refresh_runtime_pin(runtime_pins, output / 'video/gfxclient')
+            options += ['--rebuilt-aavideo-sha256', sha(flat / 'aavideo.so')]
         options += ['--rebuilt-codec-sha256', sha(flat / 'aa-live-codec'),
                     '--rebuilt-runtime-pins-sha256', sha(runtime_pins)]
     if 'reference_oem_input_set' in requirement:
         options += ['--reference-android-auto', Path(config['oem_dirs'][requirement['reference_oem_input_set']]) / 'AndroidAuto']
+    if speed_limit_overlay:
+        options.append('--speed-limit-overlay')
+    if args.without_speed_limit:
+        options.append('--without-speed-limit')
     run('aa-media', 'build_aa_media.py', options)
 
     tree = output / 'runtime-tree'
@@ -245,9 +294,9 @@ def build(args):
             installer[path.name] = sha(path)
     installer_equal = installer == components['installer']
     portable_hashes = {row['path']: row['sha256'] for row in rows
-                       if args.portable and row['path'] in PORTABLE_OUTPUTS}
+                       if args.portable and row['path'] in portable_outputs(cm_owner, video_profile=video_id)}
     if args.portable:
-        with_portable_hashes(profile, portable_hashes)
+        with_portable_hashes(profile, portable_hashes, cm_owner, video_profile=video_id)
     passed = installer_equal and all((row['equal'] or row['path'] in portable_hashes)
                  and (row.get('whole_file_equal', True) or row['path'] in portable_hashes)
                  and row.get('reference_mode_equal', True)
@@ -260,6 +309,12 @@ def build(args):
               'physical_execution': False, 'git_actions': False}
     if args.portable:
         report['portable_hashes'] = portable_hashes
+        if speed_limit_overlay:
+            report['speed_limit_capture'] = not args.without_speed_limit
+        report['target_video_fps'] = VIDEO_BACKENDS[video_backend]['fps_target']
+        report['pipelined_video_encode'] = True
+    if cm_owner:
+        report['cm_owner_recovery'] = cm_owner
     (output / 'BUILD_COMPARISON.json').write_text(json.dumps(report, indent=2) + '\n')
     if not passed:
         raise ValueError('rebuild mismatch: see BUILD_COMPARISON.json')
@@ -271,6 +326,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', required=True)
     parser.add_argument('--video-profile', help='select an allowed video profile for this build')
+    parser.add_argument('--without-speed-limit', action='store_true',
+                        help='build the portable AID 10 control with speed-limit capture disabled')
+    parser.add_argument('--pipeline-aid10', action='store_true',
+                        help=argparse.SUPPRESS)
     parser.add_argument('--config', type=Path, help='local external-input configuration, required for a full build')
     parser.add_argument('--output', type=Path, help='new output directory, required for a full build')
     parser.add_argument('--reference-profile', type=Path, help='optional profile directory from an extracted baseline')
@@ -280,8 +339,8 @@ def main():
     parser.add_argument('--portable', action='store_true', help='use portable FFmpeg and generate the test clip')
     args = parser.parse_args()
     if args.check_startup:
-        if args.config is not None or args.output is not None or args.portable:
-            parser.error('--check-startup does not use --config, --output or --portable')
+        if args.config is not None or args.output is not None or args.portable or args.without_speed_limit or args.pipeline_aid10:
+            parser.error('--check-startup does not accept build options')
     elif args.config is None or args.output is None:
         parser.error('a full build requires --config and --output')
     try:

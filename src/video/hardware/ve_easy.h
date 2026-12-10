@@ -44,6 +44,9 @@ struct ve_easy {
     const char *stage;
     int api_code;
     unsigned state;
+#if HWVE_WORKER_DIAGNOSTICS
+    uint64_t *encode_get_wait_ns; /* Set only around a measured ENCODE. */
+#endif
 };
 
 int ve_easy_connect(struct ve_easy *easy, const struct ve_easy_api *api,

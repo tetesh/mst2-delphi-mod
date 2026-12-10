@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from build import ROOT, load_profile, select_video_profile
+from build import AID10_ID, ROOT, load_profile, select_video_profile
 from build_inputs import adapter_inputs, release_input_config, verify_release_inputs
 from package_sd import zip_date
 from build_video import require_new_output
@@ -22,6 +22,8 @@ def build_release(args):
         raise ValueError('--video-profile requires exactly one explicit --profile')
     if args.video_profile is not None and args.with_video:
         raise ValueError('--with-video cannot be combined with --video-profile')
+    if args.pipeline_aid10 and args.video_profile != AID10_ID:
+        raise ValueError('--pipeline-aid10 requires one explicit profile with --video-profile aid-10')
     alternatives = {profile: [] for profile in profiles}
     for profile, video in args.with_video or []:
         if profile not in alternatives:
@@ -33,6 +35,8 @@ def build_release(args):
     for profile in profiles:
         _, definition, binding, adapter = load_profile(profile)
         default = select_video_profile(binding, args.video_profile)
+        if args.with_video is None and args.video_profile is None:
+            alternatives[profile] = [video for video in binding.get('video_profiles', []) if video != default]
         for video in alternatives[profile]:
             if select_video_profile(binding, video) == default:
                 raise ValueError(f'{profile}: --with-video must select an alternative to {default}')
@@ -70,6 +74,8 @@ def build_release(args):
         build_options = ['--portable', '--profile', profile, '--config', profile_config, '--output', destination]
         if args.video_profile is not None:
             build_options += ['--video-profile', args.video_profile]
+        if args.pipeline_aid10:
+            build_options.append('--pipeline-aid10')
         run('build.py', *build_options)
         options += ['--build', profile, destination]
         for video in alternatives[profile]:
@@ -90,8 +96,10 @@ def main():
     parser.add_argument('--zip-date', help='fixed YYYY-MM-DD member timestamp')
     parser.add_argument('--profile', action='append', help='use this profile; repeat for more (default: all profiles)')
     parser.add_argument('--video-profile', help='override the video profile for one explicit HU profile')
+    parser.add_argument('--pipeline-aid10', action='store_true',
+                        help=argparse.SUPPRESS)
     parser.add_argument('--with-video', action='append', nargs=2, metavar=('PROFILE', 'VIDEO'),
-                        help='bundle an allowed alternative for an included HU profile')
+                        help='bundle only these allowed alternatives (default: all declared alternatives)')
     parser.add_argument('--jobs', type=int, default=6, help='parallel dependency build jobs')
     parser.add_argument('--output', type=Path, help='new directory outside the source project')
     args = parser.parse_args()

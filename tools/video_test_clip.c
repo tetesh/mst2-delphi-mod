@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 #include "bootstrap_data.h"
-#include "r16_slate.h"
+#include "waiting_slate.h"
 #include "r16_ts.h"
 
 enum { FPS = 25, SECONDS = 10, PACKETS_PER_SECOND = 2000,
@@ -18,10 +18,11 @@ int main(void)
         return EXIT_FAILURE;
 
     for (unsigned index = 0; index < SECONDS * FPS; ++index) {
+        const struct r16_slate_frame slate = r16_slate_frame_at(index);
         const uint64_t pts90 = 90000 + (90000 / FPS) * index;
         const uint64_t pcr27 = (pts90 - 28800) * 300;
         size_t used;
-        if (r16_ts_packetize(&mux, r16_slate_au, sizeof(r16_slate_au), pts90,
+        if (r16_ts_packetize(&mux, slate.data, slate.bytes, pts90,
                              frame, sizeof(frame), &used))
             return EXIT_FAILURE;
         for (size_t offset = 0; offset < sizeof(frame); offset += R16_TS_BLOCK_BYTES) {

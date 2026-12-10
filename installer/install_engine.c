@@ -627,33 +627,53 @@ static int parse_runtime_guard(const Json *json, Package *package)
     return has_deactivation;
 }
 
-/* Alternatives may supply display assets for existing regular entries only. */
+/* AID 12 replaces the complete set of assets and launchers that pin them. */
 static int apply_video_assets(const Json *json, int object, const char *id, Package *package)
 {
+    static const char *const aid12_paths[] = {
+        "/extbin/aavideo/test.ts",
+        "/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec",
+        "/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh",
+        "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+        "/extbin/apps/bin/AndroidAuto",
+        "/extbin/apps/bin/Most",
+    };
+    const size_t path_count = sizeof(aid12_paths) / sizeof(*aid12_paths);
+    const int aid12 = !strcmp(id, "aid-12");
+    unsigned seen = 0;
     int index;
     if (json->tokens[object].type != J_OBJECT || json->tokens[object].next == object + 1)
         return 0;
     for (index = object + 1; index < json->tokens[object].next; index = json->tokens[index + 1].next) {
         const char *target = json->tokens[index].text;
+        const int pinned_launcher = aid12 && (!strcmp(target, "/extbin/apps/bin/AndroidAuto") ||
+                                              !strcmp(target, "/extbin/apps/bin/Most"));
         size_t i;
         int length;
         Payload *entry;
-        if (strcmp(target, "/extbin/aavideo/test.ts") && strcmp(target, "/extbin/aavideo/test.meta"))
+        if (aid12) {
+            for (i = 0; i < path_count && strcmp(target, aid12_paths[i]); ++i)
+                ;
+            if (i == path_count || (seen & (1u << i)))
+                return 0;
+            seen |= 1u << i;
+        } else if (strcmp(target, "/extbin/aavideo/test.ts") && strcmp(target, "/extbin/aavideo/test.meta")) {
             return 0;
+        }
         for (i = 0; i < package->count && strcmp(package->files[i].file.path, target); ++i)
             ;
         if (i == package->count)
             return 0;
         entry = &package->files[i];
         if (entry->file.kind != REGULAR || (entry->file.mode & 07000) ||
-            entry->file.deactivate || entry->file.mutable || entry->crc_count ||
+            (entry->file.deactivate && !pinned_launcher) || entry->file.mutable || entry->crc_count ||
             !hex_bytes(json_text(json, index + 1), entry->file.hash, 32))
             return 0;
         length = snprintf(entry->source, sizeof(entry->source), "payload/video/%s%s", id, target);
         if (length < 0 || (size_t)length >= sizeof(entry->source))
             return 0;
     }
-    return 1;
+    return !aid12 || seen == (1u << path_count) - 1;
 }
 
 static int select_video(Run *run, Package *package, const Snapshot *installed, const char *request)

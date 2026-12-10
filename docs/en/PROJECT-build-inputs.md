@@ -1,6 +1,6 @@
 # Build-input checklist before SD preparation
 
-Use this checklist on a developer computer to reproduce a supported profile before preparing a release. Installing an already prepared SD package requires no SDK or compiler. The current build verifies a runtime tree. SD packaging and vehicle checks are separate steps. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installation](PROJECT-user-guide.md)
+Prepare the local inputs for a source build of 0.0.4. The same setup covers MU0879 EU 17263, MU0883 EU 17263 and MU0883 NAR → EU 17264. Installing an already prepared SD package requires no SDK or compiler. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installation](PROJECT-user-guide.md)
 
 ## 1. Identify the firmware and local workspace
 
@@ -8,7 +8,7 @@ Read the installed software train, MU version, hardware variant and factory regi
 
 Keep the activator backup with the unit's actual file bytes and modes for restoration. A live file may already be a launcher or have local changes. Use an authorized factory image as the source for a stock-to-stock comparison. A backed-up file qualifies as an exact build input only if it matches that input's pin. Record the source firmware and SHA-256 of each prepared file.
 
-From the project root, create the layout below. `inputs/` is local and Git-ignored. Keep one verified copy for each input set and reuse it across builds. OEM input sets are selected by each firmware adapter. Both MU0883 profiles use `inputs/oem/0883/`. Use `--inputs-dir /path/to/inputs` to keep the same layout elsewhere or `--config /path/to/config.json` for custom absolute paths. The [example configuration](../../tools/build-config.example.json) documents the override fields.
+In a clean checkout of the source tag or commit you want to build, create the layout below. Git ignores `inputs/`. Keep the SDK and OEM binaries, extracted firmware and Java classes in local storage and use them under their applicable terms. Both MU0883 profiles use `inputs/oem/0883/`. Their AA/media builder also reads `inputs/oem/0879/AndroidAuto` for comparison. Use `--inputs-dir /path/to/inputs` for the same layout elsewhere or `--config /path/to/config.json` for custom absolute paths. [Example configuration](../../tools/build-config.example.json) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 
 ```text
 inputs/
@@ -16,10 +16,11 @@ inputs/
   oem/0883/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
   java/{mibhmi-0879.jar,jdsi.jar,dsiifc.jar,classes.zip,asm-9.7.jar,jdk8/}
   qnx6/
+  toolchain/bin/  (when arm-none-eabi-* is unavailable on PATH)
   video/{ffmpeg-6.1.5.tar.gz,x264-snapshot-20191217-2245-stable.tar.bz2}
 ```
 
-Before compiling, check the selected input sets, Java, QNX SDK and upstream archives. The command reports missing files and digest mismatches together.
+Before compiling, check the input sets, Java, QNX SDK, toolchain executables and upstream archives. The default checks all three profiles and reports missing files and digest mismatches in one run.
 
 ```sh
 python3 -B tools/build_release.py --check-inputs
@@ -31,11 +32,11 @@ On the build computer, have Python 3.12 or later, a shell, `cc` for the host, `m
 
 | Input | Prepare locally | Verify |
 | --- | --- | --- |
-| Factory `AndroidAuto`, `ClusterServices` and GAL `libautoreceiver.so.1` | Extract the original files from the matching factory firmware. Look under `extbin/apps/bin` for the executables and `extbin/apps/lib` for the receiver. Use `oem/<input-set>/` under `inputs/`. The matching `adapter.json` declares the input set and its hash manifest. Supply any additional reference inputs declared by its adapter. | Check the hashes in that adapter’s input manifest and the destinations in its component map. [File mapping](../../src/components.json) · [Adapter guide](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) |
+| Factory `AndroidAuto`, `ClusterServices` and GAL `libautoreceiver.so.1` | Extract the original files from the matching factory firmware. Look under `extbin/apps/bin` for the executables and `extbin/apps/lib` for the receiver. Use `oem/<input-set>/` under `inputs/`. The AA hooks are compiled against the firmware-specific source adapter and depend on these exact OEM inputs. | Check the input hashes and component destinations. [MU0879 pins](../../src/android-auto/profiles/mu0879/inputs.json) · [MU0883 pins](../../src/platform/delphi/mu0883-std2plus/aa/inputs.json) · [File mapping](../../src/components.json) |
 | `libc.so.3` by role | Put the matching factory `libc.so.3` in the OEM directory for the AA/media build. Set `target_libc` to the independently pinned file for the early helpers and `aavideo.so`. Use the SDK's own libc under `armle-v7/lib/` where the SDK is requested. | Check each consumer's pin. The fixed `target_libc` matches the MU0883 media pin, while MU0879 media and SDK libc have different pins. [AA/media builder](../../tools/build_aa_media.py) · [Helper pin](../../tools/build_helpers.py) · [Video pins](../../tools/build_video.py) |
 | OEM Java class archive | Set `java.oem_api` to the archive required by the Java build recipe. Use the preparation command below if you need to create the pinned baseline archive locally. | Check the JAR against the `--oem-api` pin. For a new firmware adapter, verify Java linkage against that firmware’s HMI before reusing the baseline archive. [Java input pins](../../src/navigation/README.md#external-inputs) |
-| Java API and tools | Supply `jdsi.jar`, `dsiifc.jar`, J9 Foundation 1.1 `classes.zip` from the matching local inputs, and `asm-9.7.jar`. Save the pinned host JDK home as `inputs/java/jdk8/` and keep `arm-none-eabi-*` in `PATH`. The checked build used Azul Zulu 8.78.0.19, JDK 1.8.0_412-b08 for macOS arm64. | `tools/build_java.py` checks the archives and JDK files before compilation. Follow the [standalone Java command](../../src/navigation/README.md#build-and-verify) to verify `mst2-delphi-mod.jar` separately. |
-| QNX SDK and ARM toolchain | Set `qnx_sysroot` to the authorized local QNX 6.5 ARMv7 sysroot. Keep the headers, CRT objects, system libraries and `armle-v7/usr/lib/libz.a` in their SDK directories. Set `toolchain_bin` to the directory containing `arm-none-eabi-*`. | The verified build used GCC/G++ 16.2.0 and GNU Binutils 2.47. Check the version and the pins for SDK libraries. The installer helper build reports also record their toolchain and output hashes. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installer helper builder](../../tools/build_installer.py) |
+| Java API and tools | Supply `jdsi.jar`, `dsiifc.jar`, J9 Foundation 1.1 `classes.zip` from the matching local inputs, and `asm-9.7.jar`. Place the pinned host JDK home at `inputs/java/jdk8/`. The checked build used Azul Zulu 8.78.0.19, JDK 1.8.0_412-b08 for macOS arm64. | `tools/build_java.py` checks the archives and JDK files before compilation. Follow the [standalone Java command](../../src/navigation/README.md#build-and-verify) to verify `mst2-delphi-mod.jar` separately. |
+| QNX SDK and ARM toolchain | Place the authorized local QNX 6.5 ARMv7 sysroot at `inputs/qnx6/`. Keep its headers, CRT objects and system libraries, including `armle-v7/usr/lib/libz.a`, in their SDK directories. Put `arm-none-eabi-*` on `PATH` or at `inputs/toolchain/bin/`. For a custom configuration, set `qnx_sysroot` and `toolchain_bin`. | The reference configuration uses GCC/G++ 16.2.0 and GNU Binutils 2.47.20260726. Check the version and the pins for SDK libraries. Installer helper build reports also record their toolchain and output hashes. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installer helper builder](../../tools/build_installer.py) |
 
 ### Locate the OEM and SDK files
 
@@ -46,9 +47,33 @@ For the supported factory updates, use the `STD2Plus_EU_VW` subtree. `MMC01/EXTB
 
 Extract the OEM `libc.so.3` from the target firmware's STDB image and match it against the adapter manifest. The default helper and video input is `inputs/oem/0883/libc.so.3`. The SDK uses its own `armle-v7/lib/libc.so.3`.
 
-For `jdsi.jar` and `dsiifc.jar`, start with `extbin/apps/jar/`. Some factory archives store that tree under `extbin/apps.tmp/`. For `classes.zip`, use the J9 Foundation archive. Use the `Contents/Home` directory of the pinned Zulu JDK as `inputs/java/jdk8/`. Obtain ASM 9.7 from the [upstream Maven artifact](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). All copied inputs are checked by SHA-256.
+For `jdsi.jar` and `dsiifc.jar`, start with `extbin/apps/jar/`. Some factory archives store that tree under `extbin/apps.tmp/`. For `classes.zip`, use the J9 Foundation archive. Extract the [Azul Zulu JDK archive for macOS arm64](https://cdn.azul.com/zulu/bin/zulu8.78.0.19-ca-jdk8.0.412-macosx_aarch64.tar.gz) and use its `Contents/Home` as `inputs/java/jdk8/`. Obtain ASM 9.7 from the [upstream Maven artifact](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). The Java builder checks the required files by SHA-256.
 
 The three exact OEM runtime files can also be extracted from the corresponding profile payload in the [accepted SD release](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3). Copy `AndroidAuto.aa0879.orig` as `AndroidAuto` and `ClusterServices.original` as `ClusterServices`. Keep the name `libautoreceiver.so.1`. The OEM `libc.so.3` and the Java build inputs come from the sources above.
+
+<a id="arm-toolchain"></a>
+
+### Install the ARM toolchain
+
+On macOS arm64, install the cross-compiler, linker and host `pkg-config` with Homebrew. [GCC](https://formulae.brew.sh/formula/arm-none-eabi-gcc) · [Binutils](https://formulae.brew.sh/formula/arm-none-eabi-binutils) · [pkgconf](https://formulae.brew.sh/formula/pkgconf)
+
+```sh
+brew install arm-none-eabi-gcc arm-none-eabi-binutils pkgconf
+arm-none-eabi-gcc --version
+arm-none-eabi-ld --version
+```
+
+The builder finds `arm-none-eabi-gcc` on `PATH` and looks for the other ARM tools in the same directory. It falls back to `inputs/toolchain/bin/`. To use a specific installation, set `toolchain_bin` to its absolute `bin` path in the build config.
+
+For byte-for-byte reproduction, compare the installed toolchain and its libraries with the [reference SHA-256 values](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#reference-arm-toolchain). To download and check Homebrew's prebuilt archives for the reference platform, use:
+
+```sh
+brew fetch --bottle-tag=arm64_tahoe arm-none-eabi-gcc arm-none-eabi-binutils
+shasum -a 256 "$(brew --cache --bottle-tag=arm64_tahoe arm-none-eabi-gcc)"
+shasum -a 256 "$(brew --cache --bottle-tag=arm64_tahoe arm-none-eabi-binutils)"
+```
+
+Homebrew fetches the current formula revisions. If the archive hashes differ, use retained reference archives and verify them against the same SHA-256 values. [Homebrew bottles](https://docs.brew.sh/Bottles)
 
 ### Extract the QNX sysroot
 
@@ -72,7 +97,7 @@ An independently obtained QNX SDP 6.5.0 SP1 for all target architectures is anot
 For a native input check before the full build, pass your adapter’s input manifest and OEM directory to the command below. The example uses MU0879. The MU0883 recipe additionally asks for the pinned factory MU0879 `AndroidAuto` as a comparison input.
 
 ```sh
-python3 -B - src/android-auto/profiles/mu0879/inputs.json /inputs/oem0879 <<'PY'
+python3 -B - src/android-auto/profiles/mu0879/inputs.json inputs/oem/0879 <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -90,33 +115,44 @@ PY
 
 ### Java input from a factory JXE
 
-The current Java recipe builds against the same MU0879 class archive for both MU0879 and MU0883 targets. If you have the JAR with the pinned hash, set `java.oem_api` to it. To regenerate it, extract the MU0879 `MIBHMI.jxe` (`/ifs1/MIBHMI.jxe` on the HU) and obtain a local checkout of [luka-dev/jxe2jar at `9eeb45bb`](https://github.com/luka-dev/jxe2jar/tree/9eeb45bbf14bf8afe3452c7be96a4d1f0206a286). The [preparation script](../../tools/prepare_java_input.py) runs the converter on the build computer. For new firmware, verify [Java linkage against the target HMI](../../src/navigation/README.md#external-inputs) before reusing this baseline.
+The current Java recipe builds against the same MU0879 class archive for both MU0879 and MU0883 targets. Place the JAR with the pinned SHA-256 at `inputs/java/mibhmi-0879.jar`. To regenerate it, extract the MU0879 `MIBHMI.jxe` (`/ifs1/MIBHMI.jxe` on the HU) and obtain a local checkout of [luka-dev/jxe2jar at `9eeb45bb`](https://github.com/luka-dev/jxe2jar/tree/9eeb45bbf14bf8afe3452c7be96a4d1f0206a286). The [preparation script](../../tools/prepare_java_input.py) runs the converter on the build computer and writes a new file outside the source tree. For new firmware, verify Java linkage against the target HMI before reusing this baseline. [Java input pins](../../src/navigation/README.md#external-inputs)
 
 ```sh
-python3 -B tools/prepare_java_input.py \
-  --jxe /inputs/MIBHMI.jxe \
-  --converter /inputs/jxe2jar \
-  --output /inputs/mibhmi-0879.jar
+(
+  set -e
+  mkdir -p inputs/java
+  python3 -B tools/prepare_java_input.py \
+    --jxe inputs/MIBHMI.jxe \
+    --converter inputs/jxe2jar \
+    --output ../mibhmi-0879.jar
+  mv ../mibhmi-0879.jar inputs/java/mibhmi-0879.jar
+)
 ```
 
-The script checks the SHA-256 of the JXE and the converter files, runs the conversion offline and normalizes ZIP timestamps. It verifies the expected output SHA-256. Set `java.oem_api` to the resulting JAR and keep both inputs local. `jxe2jar` is used at input preparation time. The installer and the mod on the HU have no dependency on it.
+The script checks the SHA-256 of the JXE and the converter files, runs the conversion offline and normalizes ZIP timestamps. It verifies the expected output SHA-256. The release builder reads the resulting JAR from `inputs/java/mibhmi-0879.jar` by default. Keep the JXE and JAR local. `jxe2jar` is used at input preparation time.
+
+<a id="ffmpeg-build"></a>
 
 ### FFmpeg and x264
 
 Download the FFmpeg and x264 archives from the URLs in [`upstream.json`](../../src/video/ffmpeg/dependency-build/upstream.json) and place both files in `inputs/video/`. If an upstream URL is unavailable, obtain the same files from the corresponding release's `ffmpeg-upstream-sources.tar.gz` attachment. The builder rejects any archive whose SHA-256 differs from the pinned value, so either source supplies identical build inputs. [Corresponding release source](../../THIRD_PARTY_NOTICES.md#corresponding-source-for-a-release)
 
-The offline builder applies the FFmpeg patch and compiles the configure-time x264 dependency. Use Python 3.12 or later and paths without whitespace. The accepted codec's final link excludes x264. For a byte-for-byte rebuild, use the release source tag, the same toolchain and QNX SDK, and compare the resulting hashes. Matching source archive hashes establish input identity only. [Video internals](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md)
+Use paths without whitespace. The 0.0.4 release builder compiles FFmpeg 6.1.5 for QNX ARMv7, applies the QNX and ARM NEON decoder patches in the source tree, and enables GPL version 3 for this dependency. The pinned x264 snapshot supplies a dependency at FFmpeg configuration time. The runtime video path uses FFmpeg for H.264 decoding and the HU's hardware encoder for output. [NEON patch provenance](../../src/video/ffmpeg/neon/README.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+
+The release command reads the source archives from `video.ffmpeg_archive` and `video.x264_archive`. It compiles the dependency and writes its build receipt and `profile-build-config.json` in the output tree. The latter records the resulting path as `video.ffmpeg` for direct profile builds. Use the same source tag, toolchain and QNX SDK for a byte-for-byte comparison, then check the output hashes. [Release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+
+To build the dependency on its own, run this from the project root. Pass the directory holding your pinned toolchain to `--toolchain-bin`. The builder verifies the source archives and automatically applies the base QNX patch, the local NEON dispatch patch and the three donor patches in order. It builds `libavcodec.a` and `libavutil.a` and records their SHA-256 values in `BUILD.json`. [Patch order](../../tools/video_prepare_ffmpeg.py) · [Patch credits](../../src/video/ffmpeg/neon/README.md)
 
 ```sh
 python3 -B tools/video_build_ffmpeg.py \
-  --archive /inputs/ffmpeg-6.1.5.tar.gz \
-  --x264-archive /inputs/x264-snapshot-20191217-2245-stable.tar.bz2 \
-  --sdk /inputs/qnx65-sdk \
-  --toolchain-bin /inputs/arm-toolchain/bin \
-  --out /output/ffmpeg-dependency
+  --archive inputs/video/ffmpeg-6.1.5.tar.gz \
+  --x264-archive inputs/video/x264-snapshot-20191217-2245-stable.tar.bz2 \
+  --sdk inputs/qnx6 \
+  --toolchain-bin inputs/toolchain/bin \
+  --out ../ffmpeg-dependency
 ```
 
-The one-command release build reads these archives from `video.ffmpeg_archive` and `video.x264_archive`. The command above builds only the dependency. To use its output for an individual profile, set `video.ffmpeg` to `/output/ffmpeg-dependency/sources/ffmpeg-6.1.5` and run `tools/build.py --portable`. The build verifies the portable FFmpeg archive hashes and uses a stable source label.
+In the local config for `tools/build.py --portable`, set `video.ffmpeg` to the absolute path of `../ffmpeg-dependency/sources/ffmpeg-6.1.5`. Keep the dependency's `BUILD.json` with the profile reports.
 
 ## 3. Identify inputs still read from the project tree
 
@@ -202,7 +238,19 @@ Before building, verify each prepared copy: its size and CRC32 must equal the pr
 
 ## 4. Verify the supported profile on the computer
 
-Run the startup check from the project root to verify the prepared files before compiling. It compares size, installed CRC32 and SHA-256 against the selected profile.
+Run the startup check from the project root to verify the prepared files before compiling. It compares size, installed CRC32 and SHA-256 against each selected profile. From the 0.0.4 checkout, the loop checks all three using their adapter copies.
+
+```sh
+(
+  set -e
+  for binding in profiles/*/build.json; do
+    profile=${binding%/build.json}
+    python3 -B tools/build.py --profile "${profile##*/}" --check-startup
+  done
+)
+```
+
+For a port or a comparison against originals, you can pass separate local directories.
 
 ```sh
 python3 -B tools/build.py \
@@ -218,13 +266,13 @@ Place `extbin/apps/hmi/HMI/runHMI.sh`, `ffs/etc/rc` and `ffs/etc/procman_core.cf
 
 Both directory options also work with the full build. The build verifies the inputs before compiling and uses the prepared copies in the output tree. Other startup files, including companion copies of `rc`, still come from the adapter and must be kept consistent when porting. Add `--reference-profile /inputs/reference-profile` to compare prepared files against a local extracted package profile.
 
-After supplying the pinned inputs, run this from the project root in a fresh output directory. The example uses MU0879. For another target, use its profile ID and the inputs required by its `build.json` and adapter.
+After supplying the pinned inputs, use the [release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) for the full build with the default layout. To rebuild just one profile against the dependency from that run, use the generated configuration and a fresh output directory. The example uses MU0879. For another target, select its profile ID.
 
 ```sh
 python3 -B tools/build.py --portable \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
-  --config /inputs/local-build-config.json \
-  --output /output/mu0879-source-build
+  --config ../mst2-delphi-mod-0.0.4-build/profile-build-config.json \
+  --output ../mu0879-source-build
 ```
 
 Check `BUILD_COMPARISON.json` for `pass: true`, the file-by-file comparison, regenerated hashes and the four matching installer helpers. With an authorized local reference profile, append `--reference-profile /inputs/reference-profile` to compare each file's bytes and mode with that reference. The output is a verification tree and build reports. [Verification details](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)

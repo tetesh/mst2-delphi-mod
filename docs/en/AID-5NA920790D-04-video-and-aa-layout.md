@@ -7,7 +7,7 @@ This article describes a profile that displayed an AA map on `5NA920790D SW1701 
 ```text
 Phone: separate AA map stream, H.264, 1280×720
   → HU CPU decoder
-  → YUV420P: copy the useful region and add padding
+  → NV12: compose the map and borders directly in the encoder input
   → MCP/IVA-HD hardware H.264 encoder
   → H.264 Annex B normalization
   → MPEG-TS
@@ -65,12 +65,12 @@ Driver-seat position is not used as a centering adjustment because it also chang
 
 ## Frame rate and quality
 
-| Parameter | Verified profile | Evidence boundary |
+| Parameter | `aid-10` in 0.0.4 | Evidence boundary |
 |---|---|---|
-| Target frame rate | `25 fps` | Encoder profile and selection limited to one picture per 40-ms slot; actual display FPS was not separately measured |
-| Nominal interval at 25 fps | `3600` ticks at `90 kHz`, or `40 ms` | Output PTS preserves input timing intervals within a continuous phase; a constant increment for every actual picture is not guaranteed |
-| Encoder setting | `5,000,000 bit/s` | Configured bitrate, not a measured average for every session |
-| Vehicle observation | The map displayed with clear imagery and smooth motion on visual inspection | No numerical FPS or latency measurement, or guarantee for every navigation application |
+| Encoder frame-rate target | `20 fps` | Encoder target. Android Auto input and display cadence are measured separately. |
+| Nominal interval at 20 fps | `4500` ticks at `90 kHz`, or `50 ms` | Output PTS preserves input intervals within a continuous phase. |
+| Encoder setting | `6,000,000 bit/s` | A configured target. Actual bitrate varies. |
+| Vehicle validation of the release ZIP | Passed | The 0.0.4 package was tested on EU 17263 · MU0879 with AID `5NA920790D` and the `aid-10` video profile. [Vehicle test result](PROJECT-validation-summary.md#compat-0009) |
 
 Motion pixelation can originate in the second H.264 encoding stage. Decoding reconstructs already compressed pixels; color conversion, scaling and cropping errors can also degrade the result. A higher bitrate generally reduces encoding loss but increases data volume, peak picture size and queue/transport demand. Frame rate need not decrease while the entire pipeline keeps up.
 

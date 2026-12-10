@@ -54,7 +54,13 @@ diagnostics_duration_sec=180
 
 Normal operation needs no SD after testing. To capture a later problem, set `action=collect` and `diagnostics=debug` on the computer. Boot with the card in the HU’s SD1 slot, reproduce the problem within the observation window, and wait for `successfully` before removing the card. Check the result files below for the collection outcome.
 
-An explicit video choice takes effect during a fresh install or an update. If the update omits an installed alternative, the installer stops. Check compatibility before selecting a different option. Use a package with video-profile support for rollback and removal after installing an alternative.
+For 0.0.4, `aid-10` is the default on a fresh install. To try the experimental 800×480 profile for a 12-inch AID, set `video_profile=aid-12` in `config.ini` before installation or update. That video profile has not been tested in a vehicle with this package.
+
+`aid-10` draws the detected Yandex Maps speed limit while the speed widget is visible on the head unit's main Android Auto screen in full view or split view. The mod reads the sign from the image because this Android Auto connection carries no separate speed-limit value from the phone. The sign appears to the right of the arrival information. About two seconds after the last successful reading, newly encoded frames omit the sign. If the cluster is still displaying a frozen frame, the sign can remain visible until the picture refreshes.
+
+Use the normal update procedure for `0.0.3`. To replace a development build, complete both [removal phases](#removal) using its matching SD package before installing this release.
+
+An explicit video choice takes effect during a fresh install or an update to a newer version. An attempt to switch on the installed version returns `VIDEO_PROFILE_CHANGE_REQUIRES_UPDATE`. To switch while keeping the same version, complete both [removal phases](#removal), then reinstall with the chosen `video_profile`. The installer stops if an update omits the installed alternative. Use a package with video-profile support for rollback and removal after installing an alternative.
 
 ## Backup
 

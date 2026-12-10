@@ -1,6 +1,10 @@
+#ifndef __QNXNTO__
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "permanent_media.h"
 #include "r16_wire.h"
 #include "r16_ts.h"
+#include "../../../common/aa_debug_timing.h"
 
 #include <string.h>
 
@@ -10,6 +14,8 @@ enum { PACKET_BYTES = R16_TS_PACKET_BYTES, PAT_PID = 0, PMT_PID = 16, VIDEO_PID 
        PTS_DECODE_MS = 40, PTS_STALL_MS = 200,
        PTS_MAX_BUDGET_MS = R16_TS_MAX_BLOCKS * PTS_BLOCK_BUDGET_MS + PTS_DECODE_MS + PTS_STALL_MS,
        PTS_EPOCH_LEAD_TICKS = ((PTS_MAX_BUDGET_MS + 39u) / 40u) * 40u * TICKS_PER_MS };
+enum { PES_RETRY_STABLE_MS = 6000, PES_RETRY_STABLE_FRAMES = 8,
+       PES_RETRY_AA_GAP_MS = 1000, PES_RETRY_WINDOW_MS = 30000 };
 #define PTS_MASK ((UINT64_C(1) << 33) - 1u)
 
 static unsigned payload_offset(const uint8_t *packet)
@@ -132,13 +138,13 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
         return 0;
     const uint32_t flags = r16_u32(header + 36);
     const unsigned large_au = flags >> R16_AU_BYTES_SHIFT;
-    if ((flags & R16_FLAGS_MASK & ~R16_FLAG_IDR) ||
+    if ((flags & R16_FLAGS_MASK & ~(R16_FLAG_IDR | R16_FLAG_RECOVERY)) ||
         (large_au && (large_au <= R16_TS_FINITE_AU_BYTES || large_au > R16_TS_MAX_AU_BYTES)))
         return 0;
     struct aa_perm_pes result = {
         .ts = *record, .type = r16_u32(header + 4), .phone_generation = r16_u32(header + 8),
         .captured_ns = r16_u64(header + 16), .media_pts90 = r16_u64(header + 24),
-        .flags = flags & R16_FLAG_IDR
+        .flags = flags & R16_FLAGS_MASK
     };
     result.ts.data += R16_PES_HEADER;
     result.ts.size -= R16_PES_HEADER;
@@ -156,6 +162,8 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
     } else if (result.type != R16_SOURCE_AA || !result.phone_generation || !result.captured_ns) {
         return 0;
     }
+    if ((result.flags & R16_FLAG_RECOVERY) && (result.type != R16_SOURCE_AA || !result.startup || !tables))
+        return 0;
     *pes = result;
     return 1;
 }
@@ -212,6 +220,62 @@ static enum aa_perm_stream_result failed(struct aa_perm_stream *stream, unsigned
     return AA_PERM_STREAM_ERROR;
 }
 
+uint32_t aa_perm_pes_timing_epoch(const char *boot, uint64_t now_ns)
+{
+    return aa_debug_timing_epoch(boot, now_ns);
+}
+
+static uint32_t needed90(unsigned blocks)
+{
+    return ((blocks - 1u) * MIN_ACCEPTED_START_GAP_MS + PTS_DECODE_MS) * TICKS_PER_MS;
+}
+
+static uint64_t pcr27_at(uint64_t elapsed_ns)
+{
+    return elapsed_ns / 1000u * 27u + elapsed_ns % 1000u * 27u / 1000u;
+}
+
+static enum aa_perm_stream_result pts_fault(struct aa_perm_stream *stream, enum aa_perm_pts_phase phase,
+                                             uint64_t pts, uint64_t pcr, unsigned blocks)
+{
+    stream->fault = AA_PERM_FAULT_PTS;
+    stream->pts_fault = (struct aa_perm_pts_fault){
+        .phase = phase, .pts90 = pts, .pcr90 = pcr / 300u, .needed90 = needed90(blocks),
+        .blocks = blocks, .total = stream->pes.ts.size / AA_PERM_BLOCK_BYTES,
+        .source = stream->pes.type, .phone_generation = stream->pes.phone_generation
+    };
+    return phase == AA_PERM_PTS_ORDER ? AA_PERM_STREAM_ERROR : AA_PERM_STREAM_EXPIRED;
+}
+
+int aa_perm_pes_retry_allowed(const struct aa_perm_pes_retry *retry,
+                             const struct aa_perm_stream *stream, uint32_t view, uint32_t now)
+{
+    if (!retry->attempts) return 1;
+    return !retry->pending && !stream->resume_slate && stream->last_source == R16_SOURCE_AA &&
+        retry->view_epoch == view && retry->phone_generation == stream->last_phone_generation &&
+        retry->phone_generation == stream->pes.phone_generation &&
+        stream->aa_stable_frames >= PES_RETRY_STABLE_FRAMES &&
+        now - stream->aa_stable_at_ms >= PES_RETRY_STABLE_MS &&
+        now - stream->aa_last_ms <= PES_RETRY_AA_GAP_MS &&
+        (retry->attempts < 2u || now - retry->previous_ms >= PES_RETRY_WINDOW_MS);
+}
+
+void aa_perm_pes_retry_started(struct aa_perm_pes_retry *retry, uint32_t now)
+{
+    retry->previous_ms = retry->last_ms;
+    retry->last_ms = now;
+    if (retry->attempts < 2u) ++retry->attempts;
+    retry->pending = 1;
+}
+
+void aa_perm_pes_retry_resumed(struct aa_perm_pes_retry *retry, struct aa_perm_stream *stream, uint32_t view)
+{
+    stream->aa_stable_frames = 0;
+    retry->phone_generation = stream->last_phone_generation;
+    retry->view_epoch = view;
+    retry->pending = 0;
+}
+
 static int consume(struct aa_perm_stream *stream, struct aa_ring *output)
 {
     if (aa_ring_consume(output, &stream->record) != AA_RING_OK)
@@ -245,8 +309,46 @@ int aa_perm_stream_flush_view(struct aa_perm_stream *stream, struct aa_ring *out
     stream->waiting_busy = 0;
     stream->last_source = 0;
     stream->last_phone_generation = 0;
+    stream->aa_stable_frames = 0;
     stream->resume_slate = 1;
+    stream->recovery_request_ns = 0;
     stream->discontinuity = stream->submitted;
+    stream->skip_recovery_slate = 0;
+    return 1;
+}
+
+int aa_perm_stream_resume_deadline(struct aa_perm_stream *stream, struct aa_ring *output,
+                                   uint32_t count)
+{
+    struct aa_ring_record head;
+    if (stream->prepared.active || stream->fault != AA_PERM_FAULT_PTS ||
+        stream->pts_fault.phase == AA_PERM_PTS_ORDER || !stream->offset ||
+        stream->pes.type != R16_SOURCE_AA || !count || count > AA_RING_OUTPUT_SLOTS ||
+        aa_ring_peek(output, &head) != AA_RING_OK || head.ticket != stream->record.ticket ||
+        head.data != stream->record.data || !aa_perm_stream_flush_view(stream, output, count))
+        return 0;
+    /* The only output producer may have sampled pre-STOP state before the
+     * flush and be about to publish one unlabeled slate. Wait for the next. */
+    stream->skip_recovery_slate = 1;
+    stream->fault = AA_PERM_FAULT_NONE;
+    return 1;
+}
+
+int aa_perm_stream_recover_idr(struct aa_perm_stream *stream, struct aa_ring *output,
+                              uint64_t request_ns)
+{
+    struct aa_ring_record head;
+    if (!request_ns || stream->prepared.active || stream->recovery_request_ns ||
+        !stream->submitted || stream->fault != AA_PERM_FAULT_PTS ||
+        stream->pts_fault.phase == AA_PERM_PTS_ORDER || stream->pes.type != R16_SOURCE_AA ||
+        stream->last_source != R16_SOURCE_AA ||
+        stream->last_phone_generation != stream->pes.phone_generation ||
+        aa_ring_peek(output, &head) != AA_RING_OK || head.ticket != stream->record.ticket ||
+        head.data != stream->record.data || !consume(stream, output))
+        return 0;
+    stream->waiting_busy = 0;
+    stream->fault = AA_PERM_FAULT_NONE;
+    stream->recovery_request_ns = request_ns;
     return 1;
 }
 
@@ -296,12 +398,26 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             }
             if (!aa_perm_pes_info(&stream->record, &stream->pes))
                 return failed(stream, AA_PERM_FAULT_RECORD);
-            if (stream->resume_slate && stream->pes.type != R16_SOURCE_SLATE)
-                return discard_phone(stream, output);
+            if (stream->resume_slate) {
+                if (stream->pes.type != R16_SOURCE_SLATE)
+                    return discard_phone(stream, output);
+                if (stream->skip_recovery_slate) {
+                    stream->skip_recovery_slate = 0;
+                    return discard_phone(stream, output);
+                }
+            }
+            if (stream->recovery_request_ns) {
+                if (stream->pes.type != R16_SOURCE_AA ||
+                    stream->pes.phone_generation != stream->last_phone_generation ||
+                    !(stream->pes.flags & R16_FLAG_RECOVERY) ||
+                    stream->pes.captured_ns < stream->recovery_request_ns)
+                    return discard_phone(stream, output);
+                stream->discontinuity = 1;
+            }
             stream->due_ms = now;
             uint64_t delta = stream->pes.media_pts90 - stream->media_pts90;
             uint64_t from_anchor_ms = (stream->pes.media_pts90 - stream->anchor_media_pts90) / TICKS_PER_MS;
-            stream->new_epoch = !stream->have_pts || stream->resume_slate ||
+            stream->new_epoch = !stream->have_pts || stream->resume_slate || stream->recovery_request_ns ||
                 stream->last_source != stream->pes.type ||
                 stream->last_phone_generation != stream->pes.phone_generation ||
                 !delta || delta > 90000u || from_anchor_ms > INT32_MAX;
@@ -350,7 +466,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     if (!ns || (stream->clock_base_ns && ns < stream->clock_base_ns))
         return failed(stream, AA_PERM_FAULT_CLOCK);
     uint64_t elapsed = stream->clock_base_ns ? ns - stream->clock_base_ns : 0;
-    uint64_t pcr = (elapsed / 1000u) * 27u + (elapsed % 1000u) * 27u / 1000u;
+    uint64_t pcr = pcr27_at(elapsed);
     if (stream->submitted && pcr <= stream->last_pcr27)
         return failed(stream, AA_PERM_FAULT_CLOCK);
     now = (uint32_t)(ns / 1000000u);
@@ -363,19 +479,18 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         r16_ts_clock_block(stream->block, pcr);
     } else {
         uint64_t pcr90 = pcr / 300u;
+        unsigned blocks_left = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
+        unsigned needed = needed90(blocks_left);
         if (first) {
             pts = stream->new_epoch ? pcr90 + PTS_EPOCH_LEAD_TICKS :
                    stream->anchor_tx_pts90 + (stream->pes.media_pts90 - stream->anchor_media_pts90);
             if (stream->have_pts && pts <= stream->tx_pts90)
-                return failed(stream, AA_PERM_FAULT_PTS);
+                return pts_fault(stream, AA_PERM_PTS_ORDER, pts, pcr, blocks_left);
         }
         /* Enter a block only while the current PES can still finish with
-         * a decode allowance. An ordinary stall spends the phase reserve.
-         * Expiry goes through the existing revoke, which fences dependent AUs. */
-        unsigned blocks_left = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
-        unsigned needed = ((blocks_left - 1u) * MIN_ACCEPTED_START_GAP_MS + PTS_DECODE_MS) * TICKS_PER_MS;
+         * a decode allowance. An ordinary stall spends the phase reserve. */
         if (pts < pcr90 || pts - pcr90 < needed)
-            return failed(stream, AA_PERM_FAULT_PTS);
+            return pts_fault(stream, AA_PERM_PTS_PREPARE, pts, pcr, blocks_left);
         uint64_t last_entry90 = pts - needed;
         uint64_t base_ns = stream->clock_base_ns ? stream->clock_base_ns : ns;
         if (last_entry90 / 9u > (UINT64_MAX - base_ns) / 100000u)
@@ -386,7 +501,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             return failed(stream, AA_PERM_FAULT_CLOCK);
         entry_deadline_ns += fraction_ns;
         if (ns > entry_deadline_ns)
-            return failed(stream, AA_PERM_FAULT_PTS);
+            return pts_fault(stream, AA_PERM_PTS_PREPARE, pts, pcr, blocks_left);
         memcpy(stream->block, stream->pes.ts.data + stream->offset, AA_PERM_BLOCK_BYTES);
         if (r16_ts_stamp_block(stream->block, pcr, first, pts & PTS_MASK))
             return failed(stream, AA_PERM_FAULT_STAMP);
@@ -410,25 +525,40 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
                              io->permit(io->context, stream->generation);
     if (gate != AA_PERM_ALLOW)
         return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
+    uint32_t phone_generation = 0;
+    if (stream->recovery_request_ns)
+        phone_generation = stream->last_phone_generation;
+    else if (first && stream->pes.type == R16_SOURCE_AA)
+        phone_generation = stream->pes.phone_generation;
     stream->prepared = (struct aa_perm_prepared){
         .ns = ns, .pcr = pcr, .pts = pts, .entry_deadline_ns = entry_deadline_ns, .now = now,
         .continuity = {cc[0], cc[1], cc[2]}, .first = first,
-        .phone_generation = first && stream->pes.type == R16_SOURCE_AA ? stream->pes.phone_generation : 0,
+        .phone_generation = phone_generation,
         .clock_only = clock_only, .active = 1
     };
     int rc = io->tx(io->context, stream->block, AA_PERM_BLOCK_BYTES);
     if (rc == AA_PERM_TX_COMPLETE_PENDING) return AA_PERM_STREAM_WAIT;
-    return aa_perm_stream_complete(stream, output, rc, now);
+    return aa_perm_stream_complete(stream, output, rc, now,
+                                   rc == AA_PERM_TX_EXPIRED ? io->current_ns(io->context) : 0);
 }
 
 enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream,
-        struct aa_ring *output, int rc, uint32_t completed_ms)
+        struct aa_ring *output, int rc, uint32_t completed_ms, uint64_t expired_ns)
 {
     if (!stream->prepared.active) return AA_PERM_STREAM_WAIT;
     const struct aa_perm_prepared sent = stream->prepared;
     stream->prepared.active = 0;
     if (rc == AA_PERM_TX_CANCELLED) return AA_PERM_STREAM_WAIT;
-    if (rc == AA_PERM_TX_EXPIRED) return failed(stream, AA_PERM_FAULT_PTS);
+    if (rc == AA_PERM_TX_CLOCK_FAULT) return failed(stream, AA_PERM_FAULT_CLOCK);
+    if (rc == AA_PERM_TX_EXPIRED) {
+        if (sent.clock_only || !sent.entry_deadline_ns)
+            return failed(stream, AA_PERM_FAULT_TX);
+        if (expired_ns <= sent.entry_deadline_ns)
+            return failed(stream, AA_PERM_FAULT_CLOCK);
+        uint64_t base = stream->clock_base_ns ? stream->clock_base_ns : sent.ns;
+        unsigned blocks = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
+        return pts_fault(stream, AA_PERM_PTS_TX_ENTRY, sent.pts, pcr27_at(expired_ns - base), blocks);
+    }
     if (rc == 0) {
         if (stream->busy != UINT32_MAX) ++stream->busy;
         stream->busy_start_ms = sent.now;
@@ -468,15 +598,23 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
     stream->offset += AA_PERM_BLOCK_BYTES;
     if (stream->offset == stream->pes.ts.size) {
         if (stream->pes.type == R16_SOURCE_AA) {
-            if ((stream->last_source != R16_SOURCE_AA ||
-                 stream->last_phone_generation != stream->pes.phone_generation) &&
-                stream->aa_runs != UINT32_MAX)
+            int new_run = stream->last_source != R16_SOURCE_AA ||
+                          stream->last_phone_generation != stream->pes.phone_generation;
+            if (new_run && stream->aa_runs != UINT32_MAX)
                 ++stream->aa_runs;
             if (stream->aa_frames != UINT32_MAX) ++stream->aa_frames;
-        } else if (stream->slate_frames != UINT32_MAX) {
-            ++stream->slate_frames;
+            if (new_run || !stream->aa_stable_frames || completed_ms - stream->aa_last_ms > PES_RETRY_AA_GAP_MS) {
+                stream->aa_stable_at_ms = completed_ms;
+                stream->aa_stable_frames = 0;
+            }
+            if (stream->aa_stable_frames != UINT32_MAX) ++stream->aa_stable_frames;
+            stream->aa_last_ms = completed_ms;
+        } else {
+            if (stream->slate_frames != UINT32_MAX) ++stream->slate_frames;
+            stream->aa_stable_frames = 0;
         }
         stream->resume_slate = 0;
+        stream->recovery_request_ns = 0;
         stream->last_source = stream->pes.type;
         stream->last_phone_generation = stream->pes.phone_generation;
         if (!consume(stream, output))

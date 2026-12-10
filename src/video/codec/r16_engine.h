@@ -20,6 +20,7 @@ struct r16_engine {
     size_t slate_bytes, config_bytes;
     uint64_t boot, origin_ns, next_slate_ns, last_pts;
     uint64_t anchor_raw_us, anchor_pts, last_raw_us;
+    uint64_t recovery_seen_ns, recovery_pending_ns;
     uint32_t input_pid, phone_generation, heartbeat_ms;
     uint32_t published_slate, published_phone, dropped, overflow, resync;
     const char *first_fail_stage;

@@ -23,6 +23,9 @@ DIAG = MOST / "sender/diagnostics"
 CLIENT = MOST / "client/src"
 MOST_COMMON = MOST / "common"
 SHARED = SRC / "common"
+CM_OWNER_BACKEND = "cm22-r1"
+CM_OWNER_DEFINE = "-DAIDNAV_CM_OWNER_RECOVERY=1"
+CM_OWNER_COMMON = (MOST_COMMON / "cm_owner_channel.c", MOST_COMMON / "cm_owner_posix.c")
 PAYLOAD = "payload/extbin"
 RUNTIME = f"{PAYLOAD}/apps/bin/.aa-live-permanent-r1"
 INSTALL_PATHS = {
@@ -44,8 +47,8 @@ FFMPEG_PINS = {
     "libavutil/mem.c": "cc175e686134a661470e7acc49e45d4313659481410716ac4bb88836e784c0e6",
 }
 PORTABLE_ARCHIVE_PINS = {
-    "libavcodec/libavcodec.a": "b935730f5f5eec755add08198daad9de85bef35306bd8e91c1a043625f706649",
-    "libavutil/libavutil.a": "45c26d919dc065d124c8b35d84f742ce672e0ae00a9c130bda3e5947b04175e1",
+    "libavcodec/libavcodec.a": "1026119423326fce94369c8c6877fd303624750841d04f34e032aafeb701c659",
+    "libavutil/libavutil.a": "35eacd1b3f1af073e75b6926c6dce824818ea907ecbb24701213013668386faf",
 }
 PRODUCTION_TABLES_SHA256 = "8ee0a323a753c847b31297bc75305d59aaaa60c12aae1756d017162154eaa611"
 SDK_PINS = {
@@ -66,6 +69,12 @@ FREESTANDING = ("-marm", "-mcpu=cortex-a8", "-mfloat-abi=soft", "-mno-unaligned-
                 *NO_UNWIND, "-O2", "-nostdlib", "-fno-stack-protector")
 POSIX_PIC = ("-D_FILE_OFFSET_BITS=64", "-mfloat-abi=soft", "-fPIC", "-fvisibility=hidden",
              *NO_UNWIND, "-fno-stack-protector")
+DEFAULT_VIDEO_BACKEND = "delphi-1010x376"
+AID12_VIDEO_BACKEND = "delphi-800x480"
+VIDEO_BACKEND_FLAGS = {
+    DEFAULT_VIDEO_BACKEND: (),
+    AID12_VIDEO_BACKEND: ("-DAID_VIDEO_800X480=1",),
+}
 CLIENT_DEFINES = (
     "-DGFXC_ADMIT=1", "-DNAVSD_CLIENT=1", "-DNAV_FULL_IMAGE=1", "-DAIDNAV_REQUIRE_HMI_READY=1",
     "-DAIDNAV_CONTROL_MEASURE=1", "-DAIDNAV_TWO_PROFILES=0", "-DAIDNAV_P2_INITIAL_WAIT_MS=16000u",
@@ -104,10 +113,11 @@ def transport_tables(data):
     return tables[0] + tables[0x10]
 
 
-def generate_test_clip(destination, log=None):
+def generate_test_clip(destination, log=None, *, video_backend=DEFAULT_VIDEO_BACKEND):
     with tempfile.TemporaryDirectory() as temporary:
         tool = Path(temporary) / "video-test-clip"
         subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                        *VIDEO_BACKEND_FLAGS[video_backend],
                         "-I", CODEC, "-I", TS, PROJECT / "tools/video_test_clip.c",
                         TS / "r16_ts.c", "-o", tool], stdout=log, stderr=log, check=True)
         with destination.open("xb") as stream:
@@ -164,6 +174,10 @@ class Build:
         self.ffmpeg = args.ffmpeg.resolve()
         self.oem_libc = args.oem_libc.resolve()
         self.portable = args.portable
+        self.video_backend = args.video_backend
+        self.speed_limit_overlay = args.speed_limit_overlay
+        self.ve_worker_flags = ("-DHWVE_WORKER_DIAGNOSTICS=1",) if self.portable else ()
+        self.cm_owner_recovery = args.cm_owner_recovery
         self.clip = None if self.portable else args.test_ts.resolve()
         self.allocator_source_label = args.allocator_source_label
         self.limits = self.sdk / "usr/include/limits.h"
@@ -279,7 +293,7 @@ class Build:
     def build_hardware(self, directory):
         directory.mkdir()
         flags = ("-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-include",
-                 HARDWARE / "core/ve_client.h", f"-I{HARDWARE}")
+                 HARDWARE / "core/ve_client.h", f"-I{HARDWARE}") + self.ve_worker_flags
         # Keep the archive's member names and link order.
         objects = [self.compile(self.qnx, flags, HARDWARE / f"{name}.c", directory / f"{name}-arm.o", "int")
                    for name in ("hwve", "annexb", "ve_trace")]
@@ -296,9 +310,15 @@ class Build:
         includes = (CODEC, MOST_COMMON, SHARED, HARDWARE, self.ffmpeg, TS)
         flags = ("-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-short-enums",
                  "-mfloat-abi=soft", "-D_FILE_OFFSET_BITS=64", "-include", self.limits,
-                 *(f"-I{p}" for p in includes))
+                 *VIDEO_BACKEND_FLAGS[self.video_backend],
+                 *(f"-I{p}" for p in includes)) + self.ve_worker_flags
+        if self.portable:
+            flags += ("-DR18_DECODER_TARGET_PRIORITY=11", "-DR18_VE_CALLER_TARGET_PRIORITY=11")
         sources = (CODEC / "bootstrap.c", CODEC / "r16_engine.c", TS / "r16_ts.c", CODEC / "r18_transcode.c",
                    SHARED / "bounded_ring.c", MOST_COMMON / "ring_posix.c", CODEC / "h264_annexb_r22.c")
+        if self.speed_limit_overlay:
+            flags += ("-DAID10_SPEED_LIMIT=1",)
+            sources += (CODEC / "speed_sign.c",)
         objects = [self.compile(self.qnx, flags, source, directory / f"{source.stem}.o", "int") for source in sources]
         registry = self.compile_registry(directory)
         allocator = self.compile_allocator(directory)
@@ -357,19 +377,27 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         for source in raw_sources:
             defines = ["-DAIDNAV_ROUTE_DIAGNOSTICS=1"]
             if source.stem == "aavideo":
+                if self.portable:
+                    defines.append("-DAA_MOST_TARGET_PRIORITY=12")
                 defines += ["-DAAVIDEO_TX=1", "-DAAVIDEO_NAVFULL=1", "-DCTRL_WAIT_MS=280000u",
                             "-DUINT16_MAX=65535U", "-DUINT64_C(x)=x##ULL"]
             elif source.stem == "send_probe":
                 defines += ["-DNAVSD_PROFILE=1"]
+            if self.cm_owner_recovery and source.stem == "aavideo":
+                defines.append(CM_OWNER_DEFINE)
             objects[source.stem] = self.compile((self.cc,), (*raw_flags, *defines, "-fshort-enums"), source,
                                                  directory / f"{source.stem}.o", "small")
         older = [SENDER / f"{name}.c" for name in ("live_posix", "live_map_posix", "permanent_control_posix", "permanent_media")]
         older += [SHARED / "bounded_ring.c", MOST_COMMON / "ring_posix.c"]
         newer = (TS / "r16_ts.c", TS / "r14_focus_posix.c", SENDER / "tx_executor.c",
                  MOST_COMMON / "process_identity.c", MOST_COMMON / "owner_lease.c")
+        if self.cm_owner_recovery:
+            newer += (*CM_OWNER_COMMON, SENDER / "cm_owner_native.c", SENDER / "cm_owner_proc.c")
         for source in older + list(newer):
             extra = ("-std=gnu11", "-Wall", "-Wextra", "-Werror", "-include", self.limits) if source in newer else ()
             flags = (*extra, *POSIX_PIC, "-O2", *includes, "-fshort-enums")
+            if self.portable and source.stem == "tx_executor":
+                flags += ("-DAA_MOST_TARGET_PRIORITY=12",)
             objects[source.stem] = self.compile(self.qnx, flags, source, directory / f"{source.stem}.o", "small")
         ordered = [source.stem for source in raw_sources[:3] + older + raw_sources[3:] + list(newer)]
         binary = self.out / "aavideo.so"
@@ -400,12 +428,25 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         units = ("gfx_client", "gfx_codec", "gfx_reply", "nav_lease", "source_reply", "source_payload",
                  "nav_video_wire", "nav_native_state", "nav_ram_wire", "nav_ram_io", "trace_ring",
                  "trial_profile", "batch_runner")
+        defines = CLIENT_DEFINES + ((CM_OWNER_DEFINE,) if self.cm_owner_recovery else ())
+        if self.portable:
+            defines += ("-DAIDNAV_GFX_CONTROL_PRIORITY=12",)
+            priority_flags = ("-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                              "-mfloat-abi=soft", "-fshort-enums", *NO_UNWIND)
+            objects.append(self.compile(self.qnx, priority_flags, CLIENT / "gfx_control_priority.c",
+                                        directory / "gfx_control_priority.o", "small"))
+            self.inputs.add(CLIENT / "gfx_control_priority.h")
         for unit in units:
-            objects.append(self.compile((self.cc,), (*flags, *CLIENT_DEFINES, f"-I{CLIENT}", "-fshort-enums"),
+            objects.append(self.compile((self.cc,), (*flags, *defines, f"-I{CLIENT}", "-fshort-enums"),
                                         CLIENT / f"{unit}.c", directory / f"{unit}.o", "small"))
         posix = ("-O2", *[flag for flag in POSIX_PIC if flag != "-fPIC"], "-DAA_PERM_CLIENT_ONLY=1", "-fshort-enums")
         for unit in ("live_map_posix", "permanent_control_posix"):
             objects.append(self.compile(self.qnx, posix, SENDER / f"{unit}.c", directory / f"{unit}.o", "small"))
+        if self.cm_owner_recovery:
+            owner_flags = ("-std=gnu11", "-Wall", "-Wextra", "-Werror", "-include", self.limits, *posix)
+            for source in (*CM_OWNER_COMMON, MOST_COMMON / "process_identity.c"):
+                objects.append(self.compile(self.qnx, owner_flags, source,
+                                            directory / f"{source.stem}.o", "small"))
         binary = self.out / "gfxclient"
         self.run(self.cc, *flags, "-o", binary, *objects, f"-L{self.sdk_libs}", f"-L{directory}", "-l:libDebugTrace.so",
                  "-l:libc.so.3", "-lgcc", "-Wl,-dynamic-linker,/usr/lib/ldqnx.so.2", "-Wl,--hash-style=sysv",
@@ -423,7 +464,7 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
     def build_data(self):
         target = self.out / "test.ts"
         if self.clip is None:
-            generate_test_clip(target, self.log)
+            generate_test_clip(target, self.log, video_backend=self.video_backend)
         else:
             shutil.copyfile(self.clip, target)
         clip = target.read_bytes()
@@ -471,7 +512,14 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         report = {"artifacts": manifest, "objects": self.objects, "external_and_source_inputs":
                   {str(path): digest(path) for path in sorted(self.inputs | {Path(__file__).resolve()})},
                   "wire_layout_both_enum_modes_equal": True, "target_runtime": "ELF inspected, QNX code not executed",
-                  "commands": self.commands}
+                  "commands": self.commands, "video_backend": self.video_backend}
+        if self.cm_owner_recovery:
+            report["cm_owner_recovery"] = self.cm_owner_recovery
+        if self.speed_limit_overlay:
+            report["speed_limit_overlay"] = True
+        if self.portable:
+            report["video_thread_priorities"] = {"most": 12, "gfxclient": 12, "decoder": 11,
+                                                 "ve_worker": 11, "ve_caller": 11}
         (self.out / "BUILD.json").write_text(json.dumps(report, indent=2) + "\n")
         for name, info in manifest.items():
             comparisons = info["comparison"]
@@ -493,8 +541,24 @@ def main():
     video_data = parser.add_mutually_exclusive_group(required=True)
     video_data.add_argument("--test-ts", type=Path, help="pinned original TS clip for historical rebuilds")
     video_data.add_argument("--portable", action="store_true", help="use portable FFmpeg and generate the test clip")
+    parser.add_argument("--video-backend", choices=VIDEO_BACKEND_FLAGS, default=DEFAULT_VIDEO_BACKEND,
+                        help="select compile-time video geometry")
+    parser.add_argument("--speed-limit-overlay", action="store_true",
+                        help="draw detected speed limits on the portable AID 10 map")
+    parser.add_argument("--pipeline-aid10", action="store_true",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--cm-owner-recovery", choices=(CM_OWNER_BACKEND,),
+                        help="include the pinned MOST recovery backend in a portable build")
     parser.add_argument("--reference-profile", type=Path, help="unmodified extracted MU0879 profile for exact comparison")
     args = parser.parse_args()
+    if args.cm_owner_recovery and not args.portable:
+        parser.error("--cm-owner-recovery requires --portable")
+    if args.video_backend != DEFAULT_VIDEO_BACKEND and not args.portable:
+        parser.error("--video-backend requires --portable for alternative geometry")
+    if args.speed_limit_overlay and (not args.portable or args.video_backend != DEFAULT_VIDEO_BACKEND):
+        parser.error("--speed-limit-overlay requires the portable AID 10 geometry")
+    if args.pipeline_aid10 and not args.speed_limit_overlay:
+        parser.error("--pipeline-aid10 requires the portable AID 10 overlay backend")
     if args.portable and (args.allocator_source_label or args.reference_profile):
         parser.error("--portable cannot use historical reference or allocator metadata")
     if args.reference_profile and not args.allocator_source_label:

@@ -2,11 +2,14 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "r14_direct.h"
+#include "../../common/aa_debug_timing.h"
+#include "../../common/codec_bootstrap_exit.h"
 #include "r14_source_core.h"
 #include "observer_values.h"
 #include "../common/ring_posix.h"
 #if AA_PROTOCOL_EXPERIMENTAL
 #include "companion_hooks.h"
+#include "primary_speed_capture.h"
 #endif
 
 #include <devctl.h>
@@ -48,6 +51,10 @@ extern char **environ;
 static struct r14_source_core core;
 static const char *bootstrap_path, *tables_path, *status_path, *disable_path;
 static uint32_t accepting;
+#if AID10_SPEED_LIMIT
+/* The input mapping is retained until process exit, including finish. */
+static struct aa_ring *speed_ring;
+#endif
 static char boot_hex[17];
 static void (*dispatch_credit)(void);
 static pthread_t credit_thread;
@@ -257,6 +264,7 @@ done:
 
 static void report(int fd, const char *state, int child, int failure)
 {
+    r14_source_core_timing_epoch(&core, aa_debug_timing_epoch(boot_hex, aa_debug_timing_now_ns()));
     if (fd < 0)
         return;
     char buffer[1024];
@@ -308,6 +316,47 @@ static void report(int fd, const char *state, int child, int failure)
      * Each optional group is either complete or absent. */
     int short_report = 0;
     size_t available = sizeof(buffer) - sizeof(trailer) + 1u - (size_t)length;
+    struct r14_credit_timing timing;
+    if (r14_source_core_timing(&core, &timing) && timing.generation == gen) {
+#define TIMING_STAT_FORMAT "%u/%u/%u/%u"
+#define TIMING_STAT_VALUES(stat) (unsigned)(stat).count, (unsigned)(stat).min_us, \
+    (unsigned)((stat).count ? (stat).total_us / (stat).count : 0u), (unsigned)(stat).max_us
+        int timing_length = snprintf(buffer + length, available,
+                                     "aa_timing_epoch=%u aa_timing_gen=%u "
+                                     "aa_rx_ack_us=" TIMING_STAT_FORMAT
+                                     " aa_ack_call_us=" TIMING_STAT_FORMAT
+                                     " aa_ack_next_rx_us=" TIMING_STAT_FORMAT
+                                     " aa_ack_next_overlap=%u aa_ack_last_us=%u/%u/%u "
+                                     "aa_ack_next_last_us=%u/%u/%u ",
+                                     (unsigned)timing.epoch, (unsigned)timing.generation,
+                                     TIMING_STAT_VALUES(timing.rx_ack), TIMING_STAT_VALUES(timing.ack_call),
+                                     TIMING_STAT_VALUES(timing.ack_next_rx), (unsigned)timing.next_overlap,
+                                     (unsigned)timing.last_ack_ticket, (unsigned)timing.last_rx_ack_us,
+                                     (unsigned)timing.last_ack_call_us, (unsigned)timing.last_next_ticket,
+                                     (unsigned)timing.last_next_us, (unsigned)timing.last_next_overlap);
+#undef TIMING_STAT_VALUES
+#undef TIMING_STAT_FORMAT
+        if (timing_length >= 0 && (size_t)timing_length < available) {
+            available -= (size_t)timing_length;
+            length += timing_length;
+        } else {
+            short_report = 1;
+        }
+    }
+#if AID10_SPEED_LIMIT
+    {
+        unsigned sc = 0, sl = 0, se = 0;
+        aa_primary_speed_counters(&sc, &sl, &se);
+        int n = snprintf(buffer + length, available,
+                         "aa_speed_cap=%u aa_speed_lim=%u aa_speed_exp=%u ", sc, sl, se);
+        if (n >= 0 && (size_t)n < available) {
+            available -= (size_t)n;
+            length += n;
+        } else {
+            short_report = 1;
+        }
+    }
+#endif
 #if AA_PROTOCOL_EXPERIMENTAL
     int count = snprintf(buffer + length, available,
                          "aa_choice=%u aa_requested=%u aa_negotiated=%u aa_oversize=%u aa_truncated=%u ",
@@ -414,6 +463,9 @@ static void *supervisor(void *unused)
         goto finish;
     }
     core.ring = map.ring;
+#if AID10_SPEED_LIMIT
+    __atomic_store_n(&speed_ring, map.ring, __ATOMIC_RELEASE);
+#endif
     child = spawn_bootstrap();
     if (child <= 0) {
         error = errno;
@@ -434,9 +486,24 @@ static void *supervisor(void *unused)
         goto kill_child;
     }
     uint32_t next_report = 0;
+    int retried_startup = 0;
     while (!disable_requested()) {
         int child_status;
         pid_t ended = waitpid((pid_t)child, &child_status, WNOHANG);
+        if (ended == child && aa_codec_can_retry_startup(child_status, retried_startup) &&
+            !disable_requested()) {
+            /* The pre-stream exit code is returned before output creation.
+             * waitpid has reaped the previous process and all its threads. */
+            retried_startup = 1;
+            child = spawn_bootstrap();
+            if (child <= 0) {
+                error = errno ? errno : EIO;
+                break;
+            }
+            observation_child_start = process_start((uint32_t)child);
+            next_report = 0;
+            continue;
+        }
         if (ended > 0 || (ended < 0 && errno != EINTR)) {
             error = ended > 0 ? child_status : errno;
             break;
@@ -493,6 +560,7 @@ int r14_direct_start(const char *bootstrap, const char *tables, const char *stat
         boot_hex[i] = "0123456789abcdef"[(core.boot >> ((15u - i) * 4u)) & 0xfu];
     core.pid = (uint32_t)getpid();
     core.clock_ms = aa_ring_now_ms;
+    core.clock_ns = aa_debug_timing_now_ns;
     pthread_t thread;
     r14_focus_store(&accepting, 1u);
     if (pthread_create(&thread, NULL, supervisor, NULL)) {
@@ -507,6 +575,23 @@ int r14_direct_accepting(void)
 {
     return r14_focus_load(&accepting) != 0u;
 }
+
+#if AID10_SPEED_LIMIT
+uint32_t r14_direct_speed_generation(void)
+{
+    if (!r14_direct_accepting() || r14_focus_load(&core.disabled))
+        return 0;
+    return r14_focus_load(&core.generation);
+}
+
+void r14_direct_speed_limit(unsigned kmh, uint64_t captured_ms, uint32_t generation)
+{
+    if (generation && r14_direct_speed_generation() == generation) {
+        struct aa_ring *ring = __atomic_load_n(&speed_ring, __ATOMIC_ACQUIRE);
+        aa_ring_speed_limit_publish(ring, generation, captured_ms, kmh);
+    }
+}
+#endif
 
 const char *r14_direct_boot_hex(void)
 {

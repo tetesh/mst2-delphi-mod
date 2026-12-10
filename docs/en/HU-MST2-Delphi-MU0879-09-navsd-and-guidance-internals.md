@@ -20,7 +20,7 @@ marker. [Bytecode hook](../../src/navigation/bytecode/BootstrapPatcher.java) ·
 The event verifies its sender, receiver and task, then reuses BAP dispatcher
 target `1190001`. The lazy factory path rereads the routed target after the
 factory call and checks that it is on `hsmtask`. The startup declines
-attachment when built-in navigation, NAR or Exbox is selected, or when LCU 50
+attachment if the HMI feature configuration is incompatible or LCU 50
 already has a registered owner. The new `NavHmiUnit` binds to the provided
 `DSIBAP` service and creates a 100 ms owner timer. A later registration of a
 replacement LCU 50 revokes this unit's readiness and guidance output before the

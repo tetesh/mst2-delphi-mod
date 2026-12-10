@@ -1,9 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "bootstrap_data.h"
+#include "../../common/codec_bootstrap_exit.h"
 #include "h264_annexb_r22.h"
 #include "r16_engine.h"
-#include "r16_slate.h"
+#include "waiting_slate.h"
 #include "ring_posix.h"
 
 #include <errno.h>
@@ -31,6 +32,10 @@
 #define NS_PER_MS UINT64_C(1000000)
 #define REPORT_NS (500 * NS_PER_MS)
 #define PARENT_CHECK_NS (500 * NS_PER_MS)
+/* Each stage reports count/min/mean/max in microseconds. */
+#define CODEC_TIMING_FMT "%" PRIu32 "/%" PRIu32 "/%" PRIu64 "/%" PRIu32
+#define CODEC_TIMING_VALUES(stat) (stat).count, (stat).min_us, \
+    ((stat).count ? (stat).total_us / (stat).count : UINT64_C(0)), (stat).max_us
 
 static struct r16_engine engine;
 
@@ -70,26 +75,109 @@ static uint64_t now_ns(void)
 }
 
 static void status(const char *state, const char *boot, uint32_t generation, uint32_t reason,
-                   const struct aa_h264_snapshot *snapshot)
+                   const struct aa_h264_snapshot *snapshot, const struct r18_codec_timing *timing)
 {
     int fd = open(R14_BOOTSTRAP_STATUS, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK, 0600);
     if (fd < 0)
         return;
-    char line[384];
+#if HWVE_WORKER_DIAGNOSTICS
+    char line[2048];
+#else
+    char line[1024];
+#endif
     const char *failure = engine.first_fail_stage;
     if (!failure)
         failure = reason == AA_RING_REASON_CORRUPT ? "engine" : "none";
     int length = snprintf(line, sizeof(line),
-                          "state=%s generation=%u phone=%u reason=%u boot=%s mode=r18-1024 "
+                          "state=%s generation=%u phone=%u reason=%u boot=%s "
+#if AID_VIDEO_800X480
+                          "mode=r18-800x480 "
+#else
+                          "mode=r18-1024 "
+#endif
                           "slate=%u aa=%u dropped=%u overflow=%u resync=%u "
                           "fail_stage=%s fail_gen=%u max_output_au_bytes=%" PRIu32
-                          " last_oversize_attempt_bytes=%" PRIu32 " complete=1\n",
+                          " last_oversize_attempt_bytes=%" PRIu32,
                           state, generation, engine.phone_generation, reason, boot,
                           engine.published_slate, engine.published_phone, engine.dropped,
                           engine.overflow, engine.resync, failure, engine.first_fail_generation,
                           snapshot->max_output_au_bytes, snapshot->last_oversize_attempt_bytes);
-    if (length > 0 && (size_t)length < sizeof(line))
-        (void)write(fd, line, (size_t)length);
+    static const char tail[] = " complete=1\n";
+    if (length > 0 && (size_t)length <= sizeof(line) - sizeof(tail)) {
+        if (timing) {
+            size_t available = sizeof(line) - (size_t)length - sizeof(tail) + 1u;
+            int count = snprintf(line + length, available,
+                                 " aa_timing_epoch=%" PRIu32 " aa_timing_gen=%" PRIu32
+                                 " aa_codec_ticket=%" PRIu32 " aa_codec_last_stages=%u"
+                                 " aa_codec_decode_us=" CODEC_TIMING_FMT
+                                 " aa_codec_decode_cpu_us=" CODEC_TIMING_FMT
+                                 " aa_codec_canvas_us=" CODEC_TIMING_FMT
+                                 " aa_codec_ve_open_us=" CODEC_TIMING_FMT
+                                  " aa_codec_ve_call_us=" CODEC_TIMING_FMT
+                                  " aa_codec_ve_wait_us=" CODEC_TIMING_FMT
+                                  " aa_codec_replaced=%" PRIu32
+                                 " aa_codec_last_decode_us=%" PRIu64 " aa_codec_last_canvas_us=%" PRIu64
+                                  " aa_codec_last_ve_open_us=%" PRIu64 " aa_codec_last_ve_call_us=%" PRIu64
+                                  " aa_codec_last_ve_wait_us=%" PRIu64,
+                                 timing->selection, timing->generation, timing->ticket, timing->last_stages,
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_DECODE]),
+                                 CODEC_TIMING_VALUES(timing->decode_cpu),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_CANVAS]),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_VE_OPEN]),
+                                  CODEC_TIMING_VALUES(timing->stages[R18_TIMING_VE_CALL]),
+                                  CODEC_TIMING_VALUES(timing->stages[R18_TIMING_VE_WAIT]),
+                                  timing->replaced,
+                                 timing->last_ns[R18_TIMING_DECODE] / UINT64_C(1000),
+                                 timing->last_ns[R18_TIMING_CANVAS] / UINT64_C(1000),
+                                 timing->last_ns[R18_TIMING_VE_OPEN] / UINT64_C(1000),
+                                  timing->last_ns[R18_TIMING_VE_CALL] / UINT64_C(1000),
+                                  timing->last_ns[R18_TIMING_VE_WAIT] / UINT64_C(1000));
+            if (count > 0 && (size_t)count < available)
+                length += count;
+#if HWVE_WORKER_DIAGNOSTICS
+            if (timing->stages[R18_TIMING_HWVE_QUEUE].count) {
+                available = sizeof(line) - (size_t)length - sizeof(tail) + 1u;
+                count = snprintf(line + length, available,
+                                 " aa_hwve_priority=%d/%d/%d/%d"
+                                 " aa_hwve_queue_us=" CODEC_TIMING_FMT
+                                 " aa_hwve_service_us=" CODEC_TIMING_FMT
+                                 " aa_hwve_return_us=" CODEC_TIMING_FMT
+                                 " aa_hwve_easylink_wait_us=" CODEC_TIMING_FMT
+                                 " aa_hwve_codec_wake_us=" CODEC_TIMING_FMT
+                                 " aa_hwve_worst=%" PRIu32 "/%u/%" PRIu32 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64
+                                 " aa_hwve_worst_detail=%u/%" PRIu64 "/%" PRIu64,
+                                 timing->ve_priority_policy, timing->ve_priority_before,
+                                 timing->ve_priority_after, timing->ve_priority_error,
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_HWVE_QUEUE]),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_HWVE_SERVICE]),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_HWVE_RETURN]),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_HWVE_EASYLINK]),
+                                 CODEC_TIMING_VALUES(timing->stages[R18_TIMING_HWVE_CODEC_WAKE]),
+                                 timing->ve_worst.ticket, timing->ve_worst.idr, timing->ve_worst.bytes,
+                                 timing->ve_worst.queue_ns / UINT64_C(1000),
+                                 timing->ve_worst.service_ns / UINT64_C(1000),
+                                 timing->ve_worst.return_ns / UINT64_C(1000),
+                                 timing->ve_worst.detail_valid,
+                                 timing->ve_worst.easylink_wait_ns / UINT64_C(1000),
+                                 timing->ve_worst.codec_wake_ns / UINT64_C(1000));
+                if (count > 0 && (size_t)count < available)
+                    length += count;
+            }
+#endif
+#if R18_DECODER_TARGET_PRIORITY
+            const struct r18_thread_priority *d = &timing->decoder_priority, *c = &timing->caller_priority;
+            available = sizeof(line) - (size_t)length - sizeof(tail) + 1u;
+            count = snprintf(line + length, available,
+                             " aa_decode_priority=%d/%d/%d/%d aa_ve_caller_priority=%d/%d/%d/%d",
+                             d->policy, d->before, d->after, d->error,
+                             c->policy, c->before, c->after, c->error);
+            if (count > 0 && (size_t)count < available)
+                length += count;
+#endif
+        }
+        memcpy(line + length, tail, sizeof(tail) - 1u);
+        (void)write(fd, line, (size_t)length + sizeof(tail) - 1u);
+    }
     close(fd);
 }
 
@@ -185,8 +273,12 @@ static uint32_t run(const char *boot, const char *disable_path, uint32_t parent)
         }
         if (now >= next_report || engine.live != last_live) {
             struct aa_h264_snapshot snapshot;
+            struct r18_codec_timing timing;
+            r18_transcode_timing_select(engine.transcoder, aa_debug_timing_epoch(boot, now));
+            int timed = r18_transcode_timing_snapshot(engine.transcoder, &timing);
             r18_transcode_h264_snapshot(engine.transcoder, &snapshot);
-            status(engine.live ? "aa" : "slate", boot, R16_ENGINE_GENERATION, 0, &snapshot);
+            status(engine.live ? "aa" : "slate", boot, R16_ENGINE_GENERATION, 0,
+                   &snapshot, timed ? &timing : NULL);
             if ((snapshot.rejects != last_rejects || snapshot.compatible_updates != last_updates) &&
                 h264_status(boot, &snapshot) == 0) {
                 last_rejects = snapshot.rejects;
@@ -215,35 +307,74 @@ int main(int argc, char **argv)
     (void)h264_status(argv[4], &empty_h264);
 
     struct aa_ring_mapping input = AA_RING_MAPPING_INIT, output = AA_RING_MAPPING_INIT;
-    if (aa_ring_attach(&input, argv[2], boot, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD) ||
-        aa_ring_create(&output, R14_BOOTSTRAP_OUTPUT, boot,
-                       AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD) ||
-        r16_engine_init(&engine, input.ring, output.ring, boot, parent, r14_tables,
-                        r16_slate_au, sizeof(r16_slate_au), now_ns())) {
-        aa_ring_detach(&output);
-        aa_ring_detach(&input);
-        status("quarantined", argv[4], 0, AA_RING_REASON_CORRUPT, &empty_h264);
-        return 3;
-    }
     struct r18_transcode *transcoder = NULL;
-    if (r18_transcode_create(&transcoder,
-            "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker")) {
-        (void)r16_engine_stop(&engine, AA_RING_REASON_CORRUPT, now_ns());
+    const char *failure = "startup_input_attach";
+    int exit_code = 3;
+    if (aa_ring_attach(&input, argv[2], boot, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD))
+        goto startup_failed;
+    /* Keep the output pathname absent until the transcode threads are ready.
+     * A timed-out process must leave no output for MOST to attach to and no
+     * exclusive pathname that would block the supervised second attempt. */
+    int started = r18_transcode_create(&transcoder,
+        "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker");
+    if (started != R18_TRANSCODE_START_OK) {
+        if (started == R18_TRANSCODE_START_TIMEOUT) {
+            exit_code = AA_CODEC_PRESTREAM_TIMEOUT;
+            failure = "startup_worker_timeout";
+        } else {
+            exit_code = 4;
+            failure = "startup_worker";
+        }
+        goto startup_failed;
+    }
+    uint32_t reason = 0;
+    if (disabled(disable_path))
+        reason = AA_RING_REASON_SHUTDOWN;
+    else if ((uint32_t)getppid() != parent || aa_ring_producer_alive(parent) != 1)
+        reason = AA_RING_REASON_WRITER_LOST;
+    if (reason) {
+        r18_transcode_close(transcoder);
         aa_ring_detach(&output);
         aa_ring_detach(&input);
-        status("quarantined", argv[4], R16_ENGINE_GENERATION, AA_RING_REASON_CORRUPT, &empty_h264);
-        return 4;
+        status("terminated", argv[4], 0, reason, &empty_h264, NULL);
+        return 0;
     }
+    failure = "startup_output_create";
+    if (aa_ring_create(&output, R14_BOOTSTRAP_OUTPUT, boot,
+                       AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD))
+        goto startup_failed;
+    failure = "startup_engine";
+    if (r16_engine_init(&engine, input.ring, output.ring, boot, parent, r14_tables,
+                        r16_slate_au, sizeof(r16_slate_au), now_ns()))
+        goto startup_failed;
     engine.transcoder = transcoder;
-    uint32_t reason = run(argv[4], disable_path, parent);
-    int stopped = r16_engine_stop(&engine, reason, now_ns());
+#if AID10_SPEED_LIMIT
+    r18_transcode_set_speed_limit_source(transcoder, input.ring);
+#endif
+    reason = run(argv[4], disable_path, parent);
+    uint64_t stopped_ns = now_ns();
+    struct r18_codec_timing timing;
+    r18_transcode_timing_select(transcoder, aa_debug_timing_epoch(argv[4], stopped_ns));
+    int timed = r18_transcode_timing_snapshot(transcoder, &timing);
+    int stopped = r16_engine_stop(&engine, reason, stopped_ns);
     struct aa_h264_snapshot snapshot;
     r18_transcode_close_h264_snapshot(transcoder, &snapshot);
     (void)h264_status(argv[4], &snapshot);
     engine.transcoder = NULL;
     aa_ring_detach(&output);
     aa_ring_detach(&input);
+    if (timed && aa_debug_timing_epoch(argv[4], now_ns()) != timing.selection)
+        timed = 0;
     int clean = !stopped && (reason == AA_RING_REASON_SHUTDOWN || reason == AA_RING_REASON_WRITER_LOST);
-    status(clean ? "terminated" : "quarantined", argv[4], R16_ENGINE_GENERATION, reason, &snapshot);
+    status(clean ? "terminated" : "quarantined", argv[4], R16_ENGINE_GENERATION, reason,
+           &snapshot, timed ? &timing : NULL);
     return clean ? 0 : 4;
+
+startup_failed:
+    engine.first_fail_stage = failure;
+    r18_transcode_close(transcoder);
+    aa_ring_detach(&output);
+    aa_ring_detach(&input);
+    status("quarantined", argv[4], 0, AA_RING_REASON_CORRUPT, &empty_h264, NULL);
+    return exit_code;
 }

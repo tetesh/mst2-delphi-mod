@@ -30,7 +30,7 @@ Upgrades do not replace `base` with installed files. Full removal after several 
 1. Under locks, create the transaction-owned `runtime_guard_path` (`disabled`). Restore `deactivate_paths` to `base`, stopping new starts while dependent files remain. Result: `UNINSTALL_PENDING_REBOOT_SAME_SD`.
 2. After reboot with the same card, verify the coherent deactivated state, finish restoring/removing files, then clean owned directories/state. Result: `UNINSTALL_OK_REBOOT_WITHOUT_CARD`.
 
-Controlled retirement/cleanup paths belong to the operation, not a permanent bypass. Cleanup failures must not produce final OK. Do not delete the journal/guard manually to force reinstallation; finish the interrupted operation. [Deactivation](../../installer/install_engine.c#L2086).
+Controlled retirement/cleanup paths belong to the operation, not a permanent bypass. Cleanup failures must not produce final OK. Do not delete the journal/guard manually to force reinstallation; finish the interrupted operation. [Deactivation](../../installer/install_engine.c#L2270).
 
 ## Early NavSD preparation
 

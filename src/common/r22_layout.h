@@ -1,10 +1,33 @@
 #ifndef AA_R22_LAYOUT_H
 #define AA_R22_LAYOUT_H
 
-/* The phone renders a 302-line viewport centered at odd input y=209.
- * The VE composition copies its luma and adjusts the chroma phase. */
+#ifndef AID_VIDEO_800X480
+#define AID_VIDEO_800X480 0
+#endif
+
 #define R22_LAYOUT_INPUT_WIDTH 1280u
 #define R22_LAYOUT_INPUT_HEIGHT 720u
+#if AID_VIDEO_800X480
+#define R22_LAYOUT_MARGIN_WIDTH 480
+#define R22_LAYOUT_MARGIN_HEIGHT 240
+#define R22_LAYOUT_SOURCE_X 240u
+#define R22_LAYOUT_SOURCE_Y 120u
+#define R22_LAYOUT_CONTENT_WIDTH 800u
+#define R22_LAYOUT_CONTENT_HEIGHT 480u
+#define R22_LAYOUT_OUTPUT_WIDTH 800u
+#define R22_LAYOUT_OUTPUT_HEIGHT 480u
+#define R22_LAYOUT_CODED_WIDTH 800u
+#define R22_LAYOUT_CODED_HEIGHT 480u
+#define R22_LAYOUT_DEST_X 0u
+#define R22_LAYOUT_DEST_Y 0u
+#define R22_LAYOUT_PAD_TOP 0u
+#define R22_LAYOUT_PAD_BOTTOM 0u
+#define R22_LAYOUT_UI_SIDE_INSET 127
+#define R22_LAYOUT_UI_TOP_INSET 52
+#define R22_LAYOUT_UI_BOTTOM_INSET 82
+#else
+/* The phone renders a 302-line viewport centered at odd input y=209.
+ * The VE composition copies its luma and adjusts the chroma phase. */
 #define R22_LAYOUT_MARGIN_WIDTH 272
 #define R22_LAYOUT_MARGIN_HEIGHT 418
 #define R22_LAYOUT_SOURCE_X 136u
@@ -13,13 +36,25 @@
 #define R22_LAYOUT_CONTENT_HEIGHT 302u
 #define R22_LAYOUT_OUTPUT_WIDTH 1010u
 #define R22_LAYOUT_OUTPUT_HEIGHT 376u
+#define R22_LAYOUT_CODED_WIDTH 1024u
+#define R22_LAYOUT_CODED_HEIGHT 384u
 #define R22_LAYOUT_DEST_X 2u
 #define R22_LAYOUT_DEST_Y 34u
 #define R22_LAYOUT_PAD_TOP 34u
 #define R22_LAYOUT_PAD_BOTTOM 40u
+#define R22_LAYOUT_UI_SIDE_INSET 374
+#define R22_LAYOUT_UI_TOP_INSET 0
+#define R22_LAYOUT_UI_BOTTOM_INSET 0
+#endif
 #define R22_LAYOUT_BLACK_Y 16u
 #define R22_LAYOUT_BLACK_UV 128u
 
+#if R22_LAYOUT_DEST_X + R22_LAYOUT_CONTENT_WIDTH > R22_LAYOUT_OUTPUT_WIDTH
+#error "R22 horizontal content must fit the visible output"
+#endif
+#if R22_LAYOUT_OUTPUT_WIDTH > R22_LAYOUT_CODED_WIDTH || R22_LAYOUT_OUTPUT_HEIGHT > R22_LAYOUT_CODED_HEIGHT
+#error "R22 visible output must fit the coded raster"
+#endif
 #if R22_LAYOUT_DEST_Y != R22_LAYOUT_PAD_TOP || R22_LAYOUT_DEST_Y + R22_LAYOUT_CONTENT_HEIGHT + R22_LAYOUT_PAD_BOTTOM != R22_LAYOUT_OUTPUT_HEIGHT
 #error "R22 vertical fields must exactly fill the visible output"
 #endif

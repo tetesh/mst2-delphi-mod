@@ -326,6 +326,66 @@ class DiagnosticsTest(unittest.TestCase):
                           ("periodic", "media"), ("final", "event")])
         self.assertGreaterEqual(index["records"][3]["read_start_ms"], 5000)
 
+    def test_runtime_timing_survives_interruption_before_final(self):
+        boot = "0123456789abcdef"
+        manifest = json.loads((PROJECT / "installer/diagnostics-default.json").read_text())
+        runtime_ids = {"pes-timing", "codec", "recovery"}
+        runtime = [item for item in manifest["sources"] if item["id"] in runtime_ids]
+        self.assertEqual({item["id"] for item in runtime}, runtime_ids)
+        bindings = manifest["bindings"]
+        (self.shm / Path(bindings["boot"]["path"]).name).write_text(boot + "\n")
+        (self.shm / "fault").write_bytes(b"earlier-media-fault")
+        self.profile([source("fault", batch="event", fault_trigger=True), *runtime],
+                     ready=None, bindings=bindings)
+        env = dict(os.environ, DIAGNOSTIC_TEST_ACCELERATE="1")
+        running = subprocess.Popen(self.command(mode="debug", duration=60), env=env)
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                self.assertIsNone(running.poll(), "debug collector exited before the fault snapshot")
+                captures = list(self.output.glob("run-*/index.json"))
+                if captures and '"phase":"fault"' in captures[0].read_text():
+                    break
+                time.sleep(.02)
+            else:
+                self.fail("first fault was not recorded")
+            run = captures[0].parent
+            payloads = {id_: (f"boot={boot} generation=1 role={id_} end=1\n").encode()
+                        for id_ in runtime_ids}
+            for item in runtime:
+                name = Path(item["path"].replace("{boot}", boot)).name
+                (self.shm / name).write_bytes(payloads[item["id"]])
+
+            index = run / "index.json"
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                self.assertIsNone(running.poll(), "debug collector exited before the periodic snapshot")
+                records = []
+                for line in index.read_text().splitlines()[1:]:
+                    try:
+                        records.append(json.loads(line.rstrip(",")))
+                    except json.JSONDecodeError:
+                        continue
+                captured = {item["id"]: item for item in records
+                            if item.get("phase") == "periodic" and item["id"] in runtime_ids}
+                if captured.keys() == runtime_ids:
+                    break
+                time.sleep(.02)
+            else:
+                self.fail("runtime status records were not indexed before FINAL")
+            running.kill()
+            running.wait(timeout=5)
+        finally:
+            if running.poll() is None:
+                running.kill()
+                running.wait()
+        self.assertFalse((run / "complete.json").exists())
+        data = (run / "bundle.bin").read_bytes()
+        for id_, entry in captured.items():
+            saved = data[entry["offset"]:entry["offset"] + entry["bytes"]]
+            self.assertEqual(saved, payloads[id_])
+            self.assertEqual(entry["sha256"], hashlib.sha256(saved).hexdigest())
+
     def test_group_capacity_and_run_limit(self):
         logs = []
         for i in range(17):

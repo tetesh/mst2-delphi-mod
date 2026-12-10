@@ -1,0 +1,52 @@
+#ifndef AA_CM_OWNER_PROTOCOL_H
+#define AA_CM_OWNER_PROTOCOL_H
+
+#include "cm_owner_channel.h"
+
+#define CMOC_PAGE_FILE "cm-owner.page"
+#define CMOC_TTL_MS 1800u
+#define CMOC_WAIT_MS 5000u
+
+/* BIND/PREPARE is acknowledged before the generation submits F0A. BIND/GRAPH
+ * follows the independently accepted F0A and CM Build. No response alone
+ * authorizes TX or an allocator mutation. */
+enum cmoc_flags {
+    CMOC_PREPARE = 1u << 0,
+    CMOC_GRAPH = 1u << 1,
+    CMOC_AUTOMATIC = 1u << 2,
+    CMOC_OWN_REMOVE = 1u << 3,
+    CMOC_SOURCE_RETIRED = 1u << 4,
+    CMOC_RELEASE_CONFIRMED = 1u << 5,
+    CMOC_VALID = 1u << 6,
+    /* Request-only: a separately correlated native CM Remove terminal was
+     * received. This is not inferred from an owner reconciliation. */
+    CMOC_REMOVE_SEEN = 1u << 7
+};
+
+enum cmoc_error {
+    CMOC_ERROR_NONE = 0,
+    CMOC_ERROR_HEADER,
+    CMOC_ERROR_OWNER,
+    CMOC_ERROR_GENERATION,
+    CMOC_ERROR_EPOCH,
+    CMOC_ERROR_LEASE,
+    CMOC_ERROR_SOURCE,
+    CMOC_ERROR_OPERATION,
+    CMOC_ERROR_ROUTE,
+    CMOC_ERROR_RESET,
+    CMOC_ERROR_MUTATION,
+    CMOC_ERROR_EXHAUSTED,
+    CMOC_ERROR_NATIVE_PIN,
+    CMOC_ERROR_NATIVE_INSTALL,
+    CMOC_ERROR_NATIVE_UNSTABLE
+};
+
+/* The producer always echoes the request SERIAL and identity. EVENT_SERIAL is
+ * the native removal incarnation, not a received CD wire SenderHandle.
+ * Responses are live and revocable until the old generation publishes CLEAN.
+ * A receiver must check header, identity, SERIAL, OWNER_EPOCH, freshness,
+ * CMOC_VALID and the action-specific state/flags on every consumption.
+ * A raw CD/0102 request never authenticates the current source incarnation.
+ * D6 CCF and F0B remain separate, independently correlated obligations. */
+
+#endif

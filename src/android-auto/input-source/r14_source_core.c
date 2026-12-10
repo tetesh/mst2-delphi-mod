@@ -326,17 +326,161 @@ uint32_t r14_source_core_pending(const struct r14_source_core *s, uint32_t gen)
            pending <= AA_RING_COMPLETION_DEPTH ? pending : 0;
 }
 
+void r14_source_core_timing_epoch(struct r14_source_core *s, uint32_t epoch)
+{
+    store(&s->timing_epoch, epoch);
+}
+
+static void store_timing_word(uint32_t *word, uint32_t value)
+{
+    __atomic_store_n(word, value, __ATOMIC_RELAXED);
+}
+
+static uint32_t load_timing_word(const uint32_t *word)
+{
+    return __atomic_load_n(word, __ATOMIC_RELAXED);
+}
+
+static void publish_timing_stat(struct r14_credit_timing_stat_words *out,
+                                const struct aa_debug_timing_stat *stat)
+{
+    store_timing_word(&out->count, stat->count);
+    store_timing_word(&out->min_us, stat->min_us);
+    store_timing_word(&out->max_us, stat->max_us);
+    store_timing_word(&out->total_lo, (uint32_t)stat->total_us);
+    store_timing_word(&out->total_hi, (uint32_t)(stat->total_us >> 32));
+}
+
+static struct aa_debug_timing_stat read_timing_stat(const struct r14_credit_timing_stat_words *stat)
+{
+    return (struct aa_debug_timing_stat){
+        .count = load_timing_word(&stat->count),
+        .min_us = load_timing_word(&stat->min_us),
+        .max_us = load_timing_word(&stat->max_us),
+        .total_us = ((uint64_t)load_timing_word(&stat->total_hi) << 32) |
+                    load_timing_word(&stat->total_lo),
+    };
+}
+
+static void publish_timing(struct r14_source_core *s)
+{
+    const struct r14_credit_timing *timing = &s->timing;
+    struct r14_credit_timing_words *out = &s->timing_report;
+    uint32_t seq = load(&s->timing_sequence);
+    __atomic_store_n(&s->timing_sequence, seq + 1u, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    store_timing_word(&out->epoch, timing->epoch);
+    store_timing_word(&out->generation, timing->generation);
+    publish_timing_stat(&out->rx_ack, &timing->rx_ack);
+    publish_timing_stat(&out->ack_call, &timing->ack_call);
+    publish_timing_stat(&out->ack_next_rx, &timing->ack_next_rx);
+    store_timing_word(&out->next_overlap, timing->next_overlap);
+    store_timing_word(&out->last_ack_ticket, timing->last_ack_ticket);
+    store_timing_word(&out->last_rx_ack_us, timing->last_rx_ack_us);
+    store_timing_word(&out->last_ack_call_us, timing->last_ack_call_us);
+    store_timing_word(&out->last_next_ticket, timing->last_next_ticket);
+    store_timing_word(&out->last_next_us, timing->last_next_us);
+    store_timing_word(&out->last_next_overlap, timing->last_next_overlap);
+    store(&s->timing_sequence, seq + 2u);
+}
+
+int r14_source_core_timing(const struct r14_source_core *s, struct r14_credit_timing *out)
+{
+    uint32_t epoch = load(&s->timing_epoch);
+    uint32_t seq = load(&s->timing_sequence);
+    const struct r14_credit_timing_words *report = &s->timing_report;
+    if (!epoch || (seq & 1u) || load_timing_word(&report->epoch) != epoch)
+        return 0;
+    struct r14_credit_timing timing = {
+        .epoch = epoch,
+        .generation = load_timing_word(&report->generation),
+        .rx_ack = read_timing_stat(&report->rx_ack),
+        .ack_call = read_timing_stat(&report->ack_call),
+        .ack_next_rx = read_timing_stat(&report->ack_next_rx),
+        .next_overlap = load_timing_word(&report->next_overlap),
+        .last_ack_ticket = load_timing_word(&report->last_ack_ticket),
+        .last_rx_ack_us = load_timing_word(&report->last_rx_ack_us),
+        .last_ack_call_us = load_timing_word(&report->last_ack_call_us),
+        .last_next_ticket = load_timing_word(&report->last_next_ticket),
+        .last_next_us = load_timing_word(&report->last_next_us),
+        .last_next_overlap = load_timing_word(&report->last_next_overlap),
+    };
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (seq != load(&s->timing_sequence) || epoch != load(&s->timing_epoch) ||
+        timing.generation != load(&s->generation))
+        return 0;
+    *out = timing;
+    return 1;
+}
+
+static uint32_t add_timing(struct aa_debug_timing_stat *stat, uint64_t elapsed_ns)
+{
+    uint64_t previous_total = stat->total_us;
+    aa_debug_timing_add(stat, elapsed_ns);
+    return (uint32_t)(stat->total_us - previous_total);
+}
+
+/* The next frame is visible in the FIFO before it has a codec receipt. If
+ * it arrived during ACK queueing or in a burst, count the overlap. */
+static int record_next_receive(struct r14_source_core *s, uint32_t gen, uint32_t epoch,
+                               uint32_t ticket, uint64_t received)
+{
+    struct r14_credit_timing *timing = &s->timing;
+    if (!s->timing_ack_done_ns || timing->generation != gen || timing->epoch != epoch)
+        return 0;
+    uint64_t ack_done = s->timing_ack_done_ns;
+    s->timing_ack_done_ns = 0;
+    if (!received)
+        return 0;
+    timing->last_next_ticket = ticket;
+    timing->last_next_overlap = received < ack_done;
+    timing->last_next_us = 0;
+    if (timing->last_next_overlap) {
+        if (timing->next_overlap != UINT32_MAX)
+            ++timing->next_overlap;
+    } else {
+        timing->last_next_us = add_timing(&timing->ack_next_rx, received - ack_done);
+    }
+    return 1;
+}
+
+static int record_ack_timing(struct r14_source_core *s, uint32_t gen, uint32_t epoch,
+                             uint32_t ticket, uint64_t received, uint64_t started,
+                             uint64_t finished)
+{
+    if (started < received || finished < started ||
+        epoch != load(&s->timing_epoch) || gen != load(&s->generation))
+        return 0;
+    struct r14_credit_timing *timing = &s->timing;
+    if (timing->epoch != epoch || timing->generation != gen)
+        *timing = (struct r14_credit_timing){.epoch = epoch, .generation = gen};
+    timing->last_ack_ticket = ticket;
+    timing->last_rx_ack_us = add_timing(&timing->rx_ack, finished - received);
+    timing->last_ack_call_us = add_timing(&timing->ack_call, finished - started);
+    s->timing_ack_done_ns = finished;
+    return 1;
+}
+
 void r14_source_core_ack(struct r14_source_core *s, uint32_t binding, uint32_t now,
                          r14_ack_fn ack)
 {
     if (!binding || !ack || !claim(&s->credit_dispatching))
         return;
+    int timing_changed = 0;
     uint32_t gen = load(&s->generation);
     int session = (int32_t)load(&s->session);
     uint32_t tail = load(&s->credit_tail);
     if (!r14_source_core_pending(s, gen) || !r14_source_core_ack_owner(s, binding, gen, session))
         goto done;
-    uint32_t ticket = s->credit_tickets[tail % AA_RING_COMPLETION_DEPTH];
+    unsigned slot = tail % AA_RING_COMPLETION_DEPTH;
+    uint32_t ticket = s->credit_tickets[slot];
+    uint32_t epoch = load(&s->timing_epoch);
+    uint64_t received = 0;
+    if (epoch) {
+        if (s->credit_timing_epoch[slot] == epoch)
+            received = s->credit_received_ns[slot];
+        timing_changed = record_next_receive(s, gen, epoch, ticket, received);
+    }
     struct aa_ring_completion completion;
     int result = aa_ring_completion_find(s->ring, gen, ticket, &completion);
     if (result == AA_RING_INVALID) {
@@ -363,15 +507,21 @@ void r14_source_core_ack(struct r14_source_core *s, uint32_t binding, uint32_t n
      * may send the next frame on the same stack. On ACK failure retire the
      * generation, including any inline frame. Never retry an ambiguous ACK. */
     store(&s->credit_tail, tail + 1u);
+    uint64_t started = received && s->clock_ns ? s->clock_ns() : 0;
     int error = ack(binding, gen, session);
     if (error) {
         store(&s->credit_error, (uint32_t)error);
         count(&s->credit_failed);
         cancel(s, gen, AA_RING_REASON_INTERRUPTED);
     } else {
+        uint64_t finished = started ? s->clock_ns() : 0;
         count(&s->credit_acks);
+        if (finished)
+            timing_changed |= record_ack_timing(s, gen, epoch, ticket, received, started, finished);
     }
 done:
+    if (timing_changed)
+        publish_timing(s);
     store(&s->credit_dispatching, 0u);
 }
 
@@ -456,9 +606,14 @@ int r14_source_core_event(struct r14_source_core *s, uint32_t binding, enum seco
                     goto done;
                 }
                 uint32_t ticket;
+                uint32_t epoch = load(&s->timing_epoch);
                 result = publish(s, gen, 3, 0, bytes, size, stamp, mono, &ticket);
                 if (result) {
-                    s->credit_tickets[head % AA_RING_COMPLETION_DEPTH] = ticket;
+                    unsigned slot = head % AA_RING_COMPLETION_DEPTH;
+                    s->credit_tickets[slot] = ticket;
+                    s->credit_timing_epoch[slot] = epoch;
+                    if (epoch)
+                        s->credit_received_ns[slot] = mono;
                     store(&s->credit_head, head + 1u);
                     count(&s->frames);
                 }

@@ -10,10 +10,9 @@ typedef void (*aa_video_add_configuration_fn)(void *, int, int, int, int, int, i
 static inline void aa_r22_offer_secondary_layout(void *video,
                                                  aa_video_add_configuration_fn add_configuration)
 {
-    /* Give the phone two additional useful rows. UI insets are an optional
-     * annotation of this secondary-only serialized VideoConfig. */
+    /* UI insets annotate only the serialized secondary VideoConfig. */
     add_configuration(video, 2, 2, R22_LAYOUT_MARGIN_WIDTH,
-                      R22_LAYOUT_MARGIN_HEIGHT, AA_SECONDARY_DISPLAY_DPI, 0, 10000);
+                      R22_LAYOUT_MARGIN_HEIGHT, AA_SECONDARY_DISPLAY_DPI, 3, 10000);
 }
 
 #endif

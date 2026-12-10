@@ -1,6 +1,8 @@
-# Delphi MU0879: source builds and reproducibility
+# Delphi MU0879 and MU0883 source builds
 
-The verified full build ran on macOS arm64 with Python 3.15.0, zlib 1.2.12 and Azul Zulu 8.78.0.19 (`1.8.0_412-b08`). Start with the [input checklist](PROJECT-build-inputs.md) and the [pinned Java inputs](../../src/navigation/README.md#external-inputs). `--portable` selects the video build and its generated inputs. Full-build verification covers the host configuration above.
+Prepare a clean checkout of the source tag or commit you want to build and follow the [input checklist](PROJECT-build-inputs.md). The reference host configuration uses macOS arm64, Python 3.15.0, zlib 1.2.12 and Azul Zulu 8.78.0.19 (`1.8.0_412-b08`). The [compatibility matrix](PROJECT-compatibility-matrix.md) records vehicle and bench results by profile.
+
+The full release recipe verifies the exact macOS arm64 `java` and `javac` executables from the pinned Zulu JDK. The ARM target and host build platform are separate requirements.
 
 ## Source tree
 
@@ -23,39 +25,39 @@ This tree contains project C/C++, Java, ASM generators, shell scripts, templates
 
 ## External inputs
 
-The SDK and factory programs are not project-owned sources. Supply them explicitly from an external directory. Builders and [AA profiles](../../src/android-auto/profiles/mu0879/inputs.json) declare input pins; the [Java recipe](../../src/navigation/README.md) lists its API archives and JDK.
+Supply the SDK and factory files locally in the Git-ignored `inputs/` layout. Obtain these files under their applicable terms. The builders declare the checks for each input set. [Input checklist](PROJECT-build-inputs.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 
 - QNX 6.5 ARMv7 sysroot: headers, CRT, libc and required libraries. The reader also links `armle-v7/usr/lib/libz.a`, SHA256 `b73b04433e5de49c97d470785a1cb6d657d5ccd27f1984504e3b2e120295c77b`.
-- ARM GCC/G++ and binutils. The validated configuration uses GCC 16.2.0 and binutils 2.47. Use the ABI flags supplied by the builder.
-- Factory AndroidAuto, GAL and ClusterServices for the selected MU. Reference-libc and SDK-libc inputs have distinct roles/pins; equal filenames do not justify substitution.
-- FFmpeg 6.1.5 with the pinned configuration and project adaptations. Upstream source archives and the SDK are external inputs. The repository provides the patch, preparation scripts, offline builder and assembler wrapper. The builder compiles x264 for FFmpeg configuration. [FFmpeg preparation](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md)
-- The portable build wraps the checked-in H.264 slate in `test.ts` using the project’s MPEG-TS packetizer. Use the encoder script when regenerating the H.264 header from the PNG. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 header generator](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
-- J9/OEM Java API, DSI, ASM and JDK. No previously modified project JAR or opaque project object is required as a build input.
+- ARM GCC/G++ and Binutils. The reference build uses Homebrew `arm-none-eabi-gcc` 16.2.0 and `arm-none-eabi-binutils` 2.47 (GNU Binutils 2.47.20260726) on macOS arm64. Use the ABI flags supplied by the builder. [Reference toolchain hashes](#reference-arm-toolchain)
+- Factory AndroidAuto, GAL and ClusterServices with the exact pins for the selected MU. The MU0883 adapter also uses the MU0879 AndroidAuto as a comparison input. The early helpers and `aavideo.so` take the pinned MU0883 `libc.so.3` by default. AA/media uses the selected firmware's libc and SDK builds use the SDK libraries. [MU0879 pins](../../src/android-auto/profiles/mu0879/inputs.json) · [MU0883 pins](../../src/platform/delphi/mu0883-std2plus/aa/inputs.json)
+- FFmpeg 6.1.5 and x264 source archives. The portable 0.0.4 build applies the QNX patch and the pinned ARM NEON decoder patch series and configures FFmpeg with GPL version 3 enabled. x264 is built for FFmpeg configuration. The deployed codec uses the software H.264 decoder and HU hardware encoder. [Source archive pins](../../src/video/ffmpeg/dependency-build/upstream.json) · [NEON patch provenance](../../src/video/ffmpeg/neon/README.md)
+- The portable build wraps the checked-in H.264 slate in `test.ts` using the project’s MPEG-TS packetizer. The live codec and test clip alternate two IDR pictures with identical decoded pixels and different `idr_pic_id` values. Use the encoder script to regenerate and verify the H.264 header from the PNG. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 header generator](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
+- J9/OEM Java API, DSI, ASM and JDK. The builder generates the mod JAR from source. [Java input pins](../../src/navigation/README.md#external-inputs)
 
 Use the ignored `inputs/` layout for the full release command. The standalone component commands use a local JSON based on the [example](../../tools/build-config.example.json). Keep build results outside the source tree. Consult the [input checklist](PROJECT-build-inputs.md) for the required stock files and tools.
 
 ## Complete verification build
 
-For an individual profile, first build FFmpeg and set `video.ffmpeg` to the resulting source/build directory. From the project directory:
+The [release command](#package-a-release) prepares the pinned FFmpeg dependency and writes `profile-build-config.json`. To rebuild an individual profile using that dependency, run the following from the project root. For a build from scratch without packaging, use the [standalone FFmpeg step](PROJECT-build-inputs.md#ffmpeg-and-x264) and supply a local config with its output path.
 
 ```sh
 python3 -B tools/build.py --portable \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
-  --config /inputs/local-build-config.json \
-  --output /output/mu0879-source-build
+  --config ../mst2-delphi-mod-0.0.4-build/profile-build-config.json \
+  --output ../mu0879-source-build
 ```
 
-The output must be new and outside the project. Select a corresponding ID for MU0883. Converted NAR → EU17264 shares the EU0883 adapter/runtime bytes, while retaining separate identity admission.
+Use a new output directory outside the project. Select a corresponding ID for MU0883. The converted NAR → EU 17264 unit uses the MU0883 adapter with its own installation identity.
 
-The build produces a directory of verified HU files and the four installer helpers. By default, it compares the 35 runtime files of the example profile with the hashes recorded in the source tree. With `--reference-profile`, the report also compares bytes and modes with the supplied reference. Portable mode allows regenerated hashes for six runtime files. The other runtime files and the four installer helpers must match their pinned hashes.
+The build produces a runtime tree and four installer helpers. It verifies the pinned files and records the hashes of the files it is allowed to regenerate for the selected HU and video configuration. It updates the runtime and launcher pins for the rebuilt components. With `--reference-profile`, the build report also records byte and mode comparisons with the supplied reference.
 
-`BUILD_COMPARISON.json` records each file's source, role and hash. `pass: true` means the profile checks passed, including the permitted regenerated hashes for six runtime files in portable mode. For whole-archive identity, compare the finished ZIP's SHA-256 with the reference or use `tools/package_sd.py --reference`. For a byte and mode comparison against extracted runtime files, append the following to the profile build command:
+`BUILD_COMPARISON.json` records each file's source, role and hash. `pass: true` confirms profile verification with the permitted regenerated files. Inspect each `whole_file_equal` and `reference_mode_equal` field when comparing to a reference. For whole-archive identity, compare the ZIP's SHA-256 with the reference or use `tools/package_sd.py --reference`. To compare extracted files, append this option to the profile build command.
 
 ```sh
 --reference-profile /reference/profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263
 ```
 
-The reference is read after source compilation for comparison only; it does not supply prebuilt project components. The OEM runtime files remain external inputs.
+The build reads the reference after source compilation. The OEM runtime files come from the checked local input set.
 
 ## Comparison levels
 
@@ -69,9 +71,35 @@ FFmpeg assertions embed allocator `__FILE__` in read-only data. The public defau
 
 ## Profiles and sources
 
-`profile.json` defines installation admission; `build.json` binds sources. Current `video_profile` validates the one supported set of source constants. It is not a dynamic resolution API: editing only JSON is rejected. Another raster needs coordinated code/buffer/AA-announcement/receiver adaptation before a validated video profile can be added.
+`profile.json` defines installation admission. `build.json` binds sources and lists the supported video profiles. Each video choice is built with its own raster, buffers and Android Auto declaration. The installer selects the verified files for that choice.
 
-`src/components.json` maps HU files to build products. The other 13 files are copied from the adapter. They include `rc`, `runHMI.sh`, and `procman_core.cfg`. Use the prepared copies in the adapter's `runtime/` directory. Before compiling, the build checks their size, CRC32, and SHA-256 against `profile.json`. The profile's `mode` field sets their permissions. [File roles and verification](PROJECT-build-inputs.md#prepared-startup-files)
+| HU | Source-build binding | Packaged video choices |
+|---|---|---|
+| EU 17263 with `MST2_EU_VW_P0879D` | [MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/build.json) | `aid-10` default, `aid-12` optional |
+| EU 17263 with `MST2_EU_VW_P0883D` | [MU0883 EU](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/build.json) | `aid-10` default, `aid-12` optional |
+| NAR → EU 17264 with `MST2_EU_VW_P0883D` | [MU0883 NAR → EU](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json) | `aid-10` default, `aid-12` optional |
+
+The 0.0.4 portable build uses the pipelined decoder and hardware encoder. `aid-10` targets 20 fps at 6 Mbps and the experimental `aid-12` targets 25 fps at 5 Mbps. Each adapter supplies the Android Auto bindings for its firmware and selects its MOST recovery implementation. [AA/media internals](HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md) · [Compatibility matrix](PROJECT-compatibility-matrix.md)
+
+`src/components.json` maps HU files to build products. The adapter supplies the prepared `rc`, `runHMI.sh` and `procman_core.cfg` under `runtime/`. Before compiling, the build checks their size, CRC32 and SHA-256 against `profile.json`. The profile's `mode` field sets their permissions. [File roles and verification](PROJECT-build-inputs.md#prepared-startup-files)
+
+<a id="reference-arm-toolchain"></a>
+
+## Reference ARM toolchain for byte comparison
+
+Use the same toolchain binaries and `libgcc.a` multilibs for exact ZIP reproduction. GCC version strings alone leave differences such as library bytes and compiler build paths unresolved. The reference macOS arm64 build used these SHA-256 values.
+
+The reference Homebrew `arm64_tahoe` bottle archives were GCC `eca2997512a4b0350f937f5c8f79ad0ff7abb35c3afb68de50915f4c4892a4c7` and Binutils `9b2c0bddcc6c6f3665a06e9a8ebf3677fc220abaee18f884269a015c3677d4d8` (SHA-256).
+
+| Toolchain input | SHA-256 |
+| --- | --- |
+| `arm-none-eabi-gcc` | `df5200b0af2ddb53d520b259bd34d835580f75da1565453ef2cc756918beabe1` |
+| `arm-none-eabi-g++` | `199bfa5af301351b32d1cc98b4a381afba6be3a383d4e38ebe7b58f11f9b1921` |
+| `arm-none-eabi-ld` | `35605ce92620c93a4508db2473f5155afa652d9190d09a4db0d90a90c6df2f33` |
+| `thumb/v7-a/nofp/libgcc.a` | `9aec189b2ca05d9c21cb5eb5b0ee49f5953e67e62f4dd1dc7718eaaf67d745bd` |
+| `thumb/v7-a+fp/softfp/libgcc.a` | `44ab8a0d9ab0f19781116cde7fd41a532dcb3321039cecfc2d2a07b8a40de3c8` |
+
+`arm-none-eabi-gcc -print-libgcc-file-name` with the target flags in the component build log identifies the selected archive. Keep the toolchain receipt and the output ZIP SHA-256 with the build record.
 
 <a id="package-a-release"></a>
 
@@ -82,28 +110,41 @@ Prepare the ignored `inputs/` tree with the [input checklist](PROJECT-build-inpu
 ```sh
 python3 -B tools/build_release.py --check-inputs
 python3 -B tools/build_release.py \
-  --version 0.0.4 --zip-date 2026-12-03 \
+  --version 0.0.4 --zip-date 2026-12-10 \
   --output ../mst2-delphi-mod-0.0.4-build
 ```
 
-For custom paths, pass `--inputs-dir /path/to/inputs` or `--config /path/to/local-build-config.json`. For one explicit `--profile HU_ID`, `--video-profile VIDEO_ID` replaces that ZIP's default video. The repeatable `--with-video HU_ID VIDEO_ID` adds an allowed alternative alongside the default. The packager lists the defaults and available choices in `MANIFEST.json`.
+### Release build options
 
-Options in the same ZIP may differ in placeholder video assets. The packager rejects alternatives that change shared files. A new raster needs support in the shared video components and verification of installation with both options. [Profile schema](PROJECT-profile-schema.md)
+| Option | Effect |
+| --- | --- |
+| `--check-inputs` | Check the selected profiles' local inputs and hashes without building. |
+| `--inputs-dir PATH` or `--config FILE` | Use a different input directory or a JSON file with absolute paths. Choose one. |
+| `--profile HU_ID` | Limit the build to this HU. Repeat the flag to select more profiles. |
+| `--video-profile aid-10` or `--video-profile aid-12` | Build only the chosen video layout for one explicit `--profile`. |
+| `--with-video HU_ID VIDEO_ID` | Include the listed alternatives alongside each selected HU's default. Repeat to list more alternatives. Use this independently of `--video-profile`. |
+| `--jobs N` | Set the number of parallel dependency build jobs. Defaults to six. |
 
-By default the command builds every profile. Repeat `--profile ID` to build a subset. It compiles FFmpeg from the pinned upstream archives, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains the ZIP, dependency and profile build logs, and per-profile file comparison reports.
+The packager lists the defaults and available choices in `MANIFEST.json`.
+
+By default the command builds all three profiles and their declared alternatives in one ZIP. Repeat `--profile ID` to build a subset. The build prepares FFmpeg, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains `mst2-delphi-mod-0.0.4.zip`, dependency and profile build logs, and per-profile comparison reports. [Profile schema](PROJECT-profile-schema.md)
 
 The packager reads `PROJECT-user-guide.md` and `PROJECT-profile-schema.md` from `docs/en` and `docs/ru`. The archive contains them as `RUNBOOK_EN.md`, `RUNBOOK_RU.md`, `PROFILE_SCHEMA_EN.md` and `PROFILE_SCHEMA_RU.md`. Links between bundled documents work locally. Other project links point to the GitHub tag `v<version>`.
 
-To run the stages separately, build FFmpeg first, set `video.ffmpeg` in the local configuration and run the profile build above. Pass its verified output directory to the packager. This example packages that one profile:
+To package the output of the individual profile build above, pass its verified output directory to the packager. This example creates a ZIP for one HU and its default video option.
 
 ```sh
 python3 -B tools/package_sd.py \
-  --version 0.0.3 --zip-date 2026-12-02 \
-  --build delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 /output/mu0879-source-build \
-  --output /output/mst2-delphi-mod-0.0.3-mu0879.zip
+  --version 0.0.4 --zip-date 2026-12-10 \
+  --build delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 ../mu0879-source-build \
+  --output ../mst2-delphi-mod-0.0.4-mu0879.zip
 ```
 
-Repeat `--build PROFILE BUILD_DIR` for each included profile. For an exact comparison, use the reference archive’s profile order and add `--reference /path/to/accepted.zip`. If using archived documentation, `--docs-dir` points to the directory containing the four bundled filenames listed above. The packager copies those files as supplied. The `0.0.2` archive requires this override with its original documentation and compatible historical build outputs. The one-command portable builder supports releases `0.0.3` and later.
+Repeat `--build PROFILE BUILD_DIR` for each profile and video build to include. For an exact comparison, use the reference archive’s build order and add `--reference /path/to/accepted.zip`. If using archived documentation, `--docs-dir` points to the directory containing the four bundled filenames listed above. The packager copies those files as supplied. For historical releases, use their source snapshots and original documentation and settings.
+
+For a controlled speed-sign comparison, add `--without-speed-limit` to an AID 10 portable profile build. This disables capture of the sign from the primary display and leaves the NV12 compositor, encoder target and MOST sender identical. Build and package the control in a separate directory.
+
+For standalone component builds, `build_video.py --video-backend` selects `delphi-1010x376` or `delphi-800x480`. `--speed-limit-overlay` enables the portable AID 10 overlay. `--cm-owner-recovery cm22-r1` includes the Connection Manager recovery code. `build.py` derives these settings from the selected video profile and adapter. The portable pipeline is enabled by `--portable`. The video dependency can also be built on its own. [FFmpeg build command](PROJECT-build-inputs.md#ffmpeg-build)
 
 In the portable build, the FFmpeg configuration text uses stable labels. The test clip and its metadata are generated from the project slate and the production transport packetizer. The build reproduces the PAT/PMT bytes and updates the codec checksum in the runtime table and its hashes in the launcher builds. Packaged profiles preserve identity rules, install paths, file modes and enforced startup CRCs. The SHA-256 values for regenerated files are taken from the verified build.
 

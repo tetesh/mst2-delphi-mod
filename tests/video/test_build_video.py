@@ -3,6 +3,9 @@
 import importlib.util
 import hashlib
 from pathlib import Path
+import shlex
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -19,15 +22,40 @@ def packet(pid, counter=0):
 
 class BuildInputsTest(unittest.TestCase):
     def test_project_clip_has_the_production_tables_and_fixed_transport_rate(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'test.ts'
-            BUILD.generate_test_clip(path)
-            data = path.read_bytes()
-            self.assertEqual(len(data), 10 * 376000)
-            self.assertEqual(hashlib.sha256(BUILD.transport_tables(data)).hexdigest(),
-                             BUILD.PRODUCTION_TABLES_SHA256)
-            self.assertEqual(sum(data[i:i + 3] == b'\x47\x10\x00'
-                                 for i in range(0, len(data), 188)), 750)
+        for backend in BUILD.VIDEO_BACKEND_FLAGS:
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'test.ts'
+                BUILD.generate_test_clip(path, video_backend=backend)
+                data = path.read_bytes()
+                self.assertEqual(len(data), 10 * 376000)
+                self.assertEqual(hashlib.sha256(BUILD.transport_tables(data)).hexdigest(),
+                                 BUILD.PRODUCTION_TABLES_SHA256)
+                self.assertEqual(sum(data[i:i + 3] == b'\x47\x10\x00'
+                                     for i in range(0, len(data), 188)), 750)
+
+    def test_composes_both_geometries_without_unwanted_padding(self):
+        if not shutil.which('pkg-config'):
+            self.skipTest('requires pkg-config for host FFmpeg C libraries')
+        flags = subprocess.run(['pkg-config', '--cflags', '--libs', 'libavcodec', 'libavutil'],
+                               capture_output=True, text=True)
+        if flags.returncode:
+            self.skipTest('requires host libavcodec and libavutil development files')
+        source = Path(__file__).with_name('test_layout.c')
+        probe = BUILD.PROJECT / 'src/android-auto/probe/native'
+        cases = [(backend, defines, []) for backend, defines in BUILD.VIDEO_BACKEND_FLAGS.items()]
+        cases.append(('aid-10 overlay', ('-DAID10_SPEED_LIMIT=1',),
+                      [BUILD.CODEC / 'speed_sign.c', BUILD.SHARED / 'bounded_ring.c']))
+        for backend, defines, extra_sources in cases:
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                executable = Path(tmp) / 'layout'
+                subprocess.run([
+                    'cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *defines,
+                    '-I', BUILD.CODEC, '-I', BUILD.HARDWARE, '-I', BUILD.TS, '-I', BUILD.SHARED,
+                    '-I', probe, source, BUILD.CODEC / 'h264_annexb_r22.c', probe / 'discovery.c',
+                    *extra_sources, '-pthread',
+                    *shlex.split(flags.stdout), '-o', executable,
+                ], check=True)
+                subprocess.run([executable], check=True)
 
     def test_selects_first_payload_start_pat_and_pmt(self):
         pat, pmt = packet(0), packet(0x10)

@@ -5,6 +5,7 @@ import runpy
 import struct
 
 from aa_media_inputs import AA, COMMON, LAUNCHERS, MEDIA, RUNTIME, digest
+from build_video import DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
 
 
 NATIVE = AA / 'probe/native'
@@ -66,7 +67,7 @@ def write_pins(path, descriptors, windows, extras=(), define_count=False):
     path.write_text('\n'.join([*lines, *extras]) + '\n')
 
 
-def generate_headers(out, oem, profile_dir, reference, toolchain):
+def generate_headers(out, oem, profile_dir, reference, toolchain, speed_limit_overlay=False):
     executable = oem / 'AndroidAuto'
     descriptors = (*CONSTRUCTORS, *OWNERSHIP, *HELPERS)
     extras = []
@@ -86,6 +87,29 @@ def generate_headers(out, oem, profile_dir, reference, toolchain):
     write_pins(out / 'instruction_pins.h', CONSTRUCTORS, windows, extras, define_count=True)
     write_pins(out / 'ownership_pins.h', OWNERSHIP, windows)
     write_pins(out / 'probe_pins.h', HELPERS, windows)
+    if speed_limit_overlay:
+        # Both stock images call the imported memcpy from the same primary
+        # framebuffer routine. Validate the argument setup and the PLT slot
+        # before admitting the assembly shim's caller-stack layout.
+        primary = {
+            'display_entry': (0x11d36c, (0xe92d4010, 0xe24dd028, 0xe59f4160, 0xe08f4004,
+                                         0xe58d001c, 0xe58d1018, 0xe58d2014)),
+            'display_copy': (0x11d480, (0xe59f306c, 0xe0843003, 0xe5933000, 0xe1a00003,
+                                        0xe59d101c, 0xe59d2024, 0xebff9d29, 0xe59f3048)),
+            'memcpy_plt': (0x104944, (0xe28fc600, 0xe28cca71, 0xe5bcf85c)),
+        }
+        for label, (address, expected) in primary.items():
+            if arm_words(executable, address, len(expected), 2) != expected:
+                raise ValueError(f'AndroidAuto primary frame anchor differs: {label} at {address:#x}')
+        relocations = toolchain.run('readelf', '-Wr', executable)
+        if not any(row.split()[:1] == ['001761a8'] and 'R_ARM_JUMP_SLOT' in row and
+                   row.split()[-1] == 'memcpy' for row in relocations.splitlines()):
+            raise ValueError('AndroidAuto primary frame copy import differs')
+        pins = ['#define PRIMARY_COPY_RETURN 0x11d49c', '#define PRIMARY_COPY_SLOT 0x1761a8u']
+        for label, (address, expected) in primary.items():
+            pins.append(f'#define {label.upper()}_ADDRESS {address:#x}u')
+            pins.append(f'static const uint32_t {label}_words[] = {{ {words(expected)} }};')
+        (out / 'primary_speed_pins.h').write_text('\n'.join(pins) + '\n')
     (out / 'live_paths.h').write_text(
         f'#define AA_LIVE_CODEC_PATH {json.dumps(RUNTIME + "/aa-live-codec")}\n'
         f'#define AA_LIVE_TABLES_PATH {json.dumps(RUNTIME + "/ts-tables.bin")}\n')
@@ -104,15 +128,17 @@ def generate_headers(out, oem, profile_dir, reference, toolchain):
     (out / 'version_pins.h').write_text('\n'.join(lines) + '\n')
 
 
-def build_probe(output, oem, profile_dir, reference, toolchain):
+def build_probe(output, oem, profile_dir, reference, toolchain, video_backend=DEFAULT_VIDEO_BACKEND,
+                *, speed_limit_overlay=False, without_speed_limit=False):
     out = output / 'probe-build'
     out.mkdir()
-    generate_headers(out, oem, profile_dir, reference, toolchain)
+    generate_headers(out, oem, profile_dir, reference, toolchain, speed_limit_overlay=speed_limit_overlay)
     paths = out / 'live_paths.h'
     flags = ['-marm', '-mcpu=cortex-a8', '-mfloat-abi=soft', '-mno-unaligned-access',
              '-fshort-enums', '-fPIC', '-Os', '-Wall', '-Wextra', '-Werror', '-nostdlib',
              '-ffreestanding', '-fstack-usage', '-include', paths]
     profile_flags = ['-DAA_COMPANION_FEATURES=3', '-DAA_PROTOCOL_EXPERIMENTAL=1',
+                     *VIDEO_BACKEND_FLAGS[video_backend],
                      '-I', out, '-I', NATIVE, '-I', AA_COMMON, '-I', COMMON, '-I', GUIDANCE, '-I', MODERN,
                      '-I', LAUNCHERS, '-DAA_OEM_PROFILE=1', '-I', MEDIA]
     c_sources = [NATIVE / name for name in ('probe.c', 'discovery.c', 'marshal.c', 'callback.c', 'session.c')]
@@ -123,6 +149,11 @@ def build_probe(output, oem, profile_dir, reference, toolchain):
                    NATIVE / 'companion_hooks.c', GUIDANCE / 'companion_guidance.c',
                    GUIDANCE / 'start_channel.c', GUIDANCE / 'guidance_transport.c',
                    MEDIA / 'companion_media.c', MEDIA / 'art_consumer.c']
+    if speed_limit_overlay:
+        profile_flags += ['-DAID10_SPEED_LIMIT=1', '-I', INPUT]
+        qnx_sources += [NATIVE / 'primary_speed_capture.c', AA.parent / 'video/speed-limit/speed_limit.c']
+    if without_speed_limit:
+        profile_flags += ['-DAID10_SPEED_LIMIT_CONTROL=1']
     objects = []
     for source in qnx_sources:
         obj = out / (source.stem + '.o')

@@ -23,7 +23,7 @@ Routine new variants/regions using the same input format do not require recompil
 
 In `build.json`, `video_profile` sets the default ID. The optional `video_profiles` list names allowed IDs and includes the default. In the packaged `MANIFEST.json`, `video_profiles` lists the defaults and `video_profile_choices` lists the options shipped for each HU. HU identification remains independent.
 
-In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. Alternatives may replace the profile's existing placeholder assets `test.ts` and `test.meta` in `/extbin/aavideo`. Modes and file roles come from the base profile. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
+In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
 
 ## Backup and update
 

@@ -8,7 +8,7 @@ import shutil
 
 from aa_media_inputs import NATIVE_RECIPES, SDK_LIBRARIES
 from build_java import INPUT_PINS, JDK_PINS
-from build_video import OEM_LIBC_PIN, SDK_PINS
+from build_video import CM_OWNER_BACKEND, OEM_LIBC_PIN, SDK_PINS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +27,11 @@ def adapter_inputs(adapter, target):
     recipe = NATIVE_RECIPES.get(descriptor['native_recipe'])
     if recipe is None:
         raise ValueError(f'{adapter.name}: unsupported native recipe {descriptor["native_recipe"]!r}')
+    cm_owner = descriptor.get('cm_owner_recovery')
+    if cm_owner is not None and (cm_owner != CM_OWNER_BACKEND or
+            descriptor['native_recipe'] not in ('0879', '0883') or
+            descriptor['native_recipe'] != descriptor['mu_version']):
+        raise ValueError(f'{adapter.name}: unverified MOST recovery backend')
     aa_profile, _, reference_pin = recipe
     for key in ('oem_input_set', 'reference_oem_input_set'):
         if key in descriptor and not re.fullmatch(r'[a-z0-9][a-z0-9-]*', descriptor[key]):

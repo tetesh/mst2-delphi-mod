@@ -4,5 +4,6 @@
   "firmware_adapter": "delphi/mu0879-std2plus",
   "mu_version": "0879",
   "video_profile": "aid-10",
+  "video_profiles": ["aid-10", "aid-12"],
   "components": "../../src/components.json"
 }

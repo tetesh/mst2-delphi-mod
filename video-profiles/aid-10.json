@@ -31,7 +31,7 @@
     "top": 34,
     "bottom": 40
   },
-  "fps_target": 25,
-  "encoder_bit_rate": 5000000,
+  "fps_target": 20,
+  "encoder_bit_rate": 6000000,
   "role": "Describes the pinned source implementation. These values are verified build bindings, not a generic runtime reconfiguration API."
 }

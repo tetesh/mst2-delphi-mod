@@ -8,6 +8,10 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#if HWVE_WORKER_DIAGNOSTICS
+#include <pthread.h>
+#include <sched.h>
+#endif
 #include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -17,6 +21,34 @@
 
 static const struct ve_phys_region region = {0x86000000u, 0x02000000u};
 
+#if HWVE_WORKER_DIAGNOSTICS
+struct worker_priority {
+    int policy, before, after, error;
+};
+
+static struct worker_priority raise_worker_priority(void)
+{
+    enum { PRIORITY_CEILING = 11 };
+    struct worker_priority priority = {.policy = -1, .before = -1, .after = -1};
+    pthread_t self = pthread_self();
+    struct sched_param params;
+    priority.error = pthread_getschedparam(self, &priority.policy, &params);
+    if (priority.error)
+        return priority;
+    priority.before = priority.after = params.sched_priority;
+    if (priority.before >= PRIORITY_CEILING)
+        return priority;
+
+    ++params.sched_priority;
+    priority.error = pthread_setschedparam(self, priority.policy, &params);
+    if (!priority.error) {
+        priority.error = pthread_getschedparam(self, &priority.policy, &params);
+        priority.after = priority.error ? -1 : params.sched_priority;
+    }
+    return priority;
+}
+#endif
+
 struct worker {
     struct ve_client client;
     struct ve_easy easy;
@@ -24,7 +56,8 @@ struct worker {
     struct hwve_geometry geometry;
     struct hwve_shared *shared;
     struct ve_params params;
-    uint32_t idr_interval;
+    uint32_t idr_interval, fps_milli, bitrate;
+    int params_valid;
 };
 
 static int bind_easy(const char *path, struct ve_easy_api *api)
@@ -209,14 +242,14 @@ static int finish_after_failure(struct worker *w, const struct hwve_command *cmd
     return result;
 }
 
-static int params_match_open(const struct worker *w, const struct hwve_command *cmd)
+static int params_match_open(const struct worker *w)
 {
     const uint32_t *p = w->params.words;
     return p[VE_PARAM_HEIGHT] == w->geometry.height &&
            p[VE_PARAM_WIDTH] == w->geometry.width &&
-           p[VE_PARAM_REF_FPS] == cmd->fps_milli &&
-           p[VE_PARAM_TARGET_FPS] == cmd->fps_milli &&
-           p[VE_PARAM_BITRATE] == cmd->bitrate &&
+           p[VE_PARAM_REF_FPS] == w->fps_milli &&
+           p[VE_PARAM_TARGET_FPS] == w->fps_milli &&
+           p[VE_PARAM_BITRATE] == w->bitrate &&
            p[VE_PARAM_CAPTURE_WIDTH] == w->geometry.stride &&
            p[VE_PARAM_FORCE] == UINT32_MAX;
 }
@@ -231,6 +264,8 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
         (cmd->idr_interval && (!cmd->tuned_intra || cmd->idr_interval != HWVE_IDR_INTERVAL)))
         return VE_E_ARGUMENT;
 
+    w->fps_milli = cmd->fps_milli;
+    w->bitrate = cmd->bitrate;
     rsp->stage = HWVE_BIND;
     int result = bind_easy(path, &api);
     if (!result)
@@ -246,7 +281,7 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
     rsp->status = UINT32_MAX;
     result = ve_get_params(&w->client, &w->params, cmd->deadline, &rsp->status);
     if (!result) {
-        if (!params_match_open(w, cmd))
+        if (!params_match_open(w))
             return finish_after_failure(w, cmd, rsp, VE_E_REPLY);
         w->params.words[VE_PARAM_INTRA] = HWVE_INTRA_INTERVAL;
         rsp->stage = HWVE_SET_INTRA;
@@ -255,6 +290,7 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
     }
     if (!result) {
         rsp->intra_interval = HWVE_INTRA_INTERVAL;
+        w->params_valid = 1;
         w->idr_interval = rsp->idr_interval = cmd->idr_interval;
         return VE_OK;
     }
@@ -290,7 +326,18 @@ static int encode(struct worker *w, const struct hwve_command *cmd, struct hwve_
 {
     struct ve_frame frame = {0};
     rsp->frame = w->client.frame_number;
-    const int force = w->idr_interval && rsp->frame && rsp->frame % w->idr_interval == 0;
+    const int force = cmd->force_idr ||
+        (w->idr_interval && rsp->frame && rsp->frame % w->idr_interval == 0);
+    if (force && !w->params_valid) {
+        rsp->stage = HWVE_GET_PARAMS;
+        rsp->status = UINT32_MAX;
+        int result = ve_get_params(&w->client, &w->params, cmd->deadline, &rsp->status);
+        if (result)
+            return params_rejected(result, rsp) ? finish_after_failure(w, cmd, rsp, result) : result;
+        if (!params_match_open(w))
+            return finish_after_failure(w, cmd, rsp, VE_E_REPLY);
+        w->params_valid = 1;
+    }
     if (force) {
         int result = set_force(w, cmd, rsp, 1);
         if (result)
@@ -300,10 +347,23 @@ static int encode(struct worker *w, const struct hwve_command *cmd, struct hwve_
     rsp->stage = HWVE_ENCODE;
     rsp->status = UINT32_MAX;
     hwve_shared_barrier();
+#if HWVE_WORKER_DIAGNOSTICS
+    if (cmd->measure_timing) {
+        rsp->easylink_wait_ns = UINT64_MAX;
+        w->easy.encode_get_wait_ns = &rsp->easylink_wait_ns;
+    }
+#endif
     int result = ve_encode(&w->client, w->shared->input, w->geometry.input_bytes,
                            0, 0, HWVE_OUTPUT_POOL, cmd->deadline, &frame, &rsp->status);
+#if HWVE_WORKER_DIAGNOSTICS
+    w->easy.encode_get_wait_ns = NULL;
+#endif
     if (result)
         return result;
+#if HWVE_WORKER_DIAGNOSTICS
+    if (cmd->measure_timing)
+        rsp->ve_reply_ns = ve_now_ns();
+#endif
     media_barrier();
     memcpy(w->shared->output, frame.data, frame.bytes);
     result = ve_release(&w->client, frame.lease);
@@ -345,19 +405,31 @@ int main(int argc, char **argv)
     close(HWVE_MEMORY_FD);
     if (w.shared == MAP_FAILED)
         return 2;
+#if HWVE_WORKER_DIAGNOSTICS
+    const struct worker_priority priority = raise_worker_priority();
+#endif
 
     for (;;) {
         do {
             n = read(HWVE_CONTROL_FD, &cmd, sizeof(cmd));
         } while (n < 0 && errno == EINTR);
         if (n != (ssize_t)sizeof(cmd) || cmd.sequence != sequence + 1 ||
-            cmd.op < HWVE_START || cmd.op > HWVE_STOP || (!sequence) != (cmd.op == HWVE_START))
+            cmd.op < HWVE_START || cmd.op > HWVE_STOP || (!sequence) != (cmd.op == HWVE_START) ||
+            cmd.force_idr > 1 || (cmd.force_idr && cmd.op != HWVE_FRAME))
             break;
         sequence = cmd.sequence;
         struct hwve_completion rsp = {0};
         rsp.op = cmd.op;
         rsp.sequence = sequence;
         rsp.status = UINT32_MAX;
+#if HWVE_WORKER_DIAGNOSTICS
+        if (cmd.measure_timing)
+            rsp.worker_received_ns = ve_now_ns();
+        rsp.priority_policy = priority.policy;
+        rsp.priority_before = priority.before;
+        rsp.priority_after = priority.after;
+        rsp.priority_error = priority.error;
+#endif
         rsp.result = arm_watchdog(cmd.deadline);
         if (!rsp.result) {
             if (cmd.op == HWVE_START)
@@ -372,6 +444,10 @@ int main(int argc, char **argv)
         }
         hwve_shared_barrier();
         do {
+#if HWVE_WORKER_DIAGNOSTICS
+            if (cmd.measure_timing && rsp.result == VE_OK)
+                rsp.worker_reply_sent_ns = ve_now_ns();
+#endif
             n = write(HWVE_REPLY_FD, &rsp, sizeof(rsp));
         } while (n < 0 && errno == EINTR);
         if (n != (ssize_t)sizeof(rsp))

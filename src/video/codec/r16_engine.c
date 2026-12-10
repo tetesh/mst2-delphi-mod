@@ -1,4 +1,8 @@
 #include "r16_engine.h"
+#include "r22_layout.h"
+#if AID_VIDEO_800X480
+#include "r16_slate_800x480.h"
+#endif
 #include "stream_protocol.h"
 
 #include <string.h>
@@ -95,6 +99,7 @@ static void change_phone(struct r16_engine *s, uint32_t generation)
         return;
     fallback(s);
     s->phone_generation = generation;
+    s->recovery_pending_ns = 0;
     s->encoded_pending = 0;
     s->input_pending = 0;
     if (s->transcoder) r18_transcode_reset(s->transcoder, generation);
@@ -111,7 +116,7 @@ static int monotonic_pts(const struct r16_engine *s, uint64_t pts, uint64_t *out
 }
 
 static int publish(struct r16_engine *s, uint32_t phone, uint64_t captured, uint64_t pts,
-                   int idr, const uint8_t *au, size_t size)
+                   uint32_t flags, const uint8_t *au, size_t size)
 {
     const unsigned type = phone ? R16_SOURCE_AA : R16_SOURCE_SLATE;
     struct r16_ts_mux next_mux = s->mux;
@@ -126,7 +131,6 @@ static int publish(struct r16_engine *s, uint32_t phone, uint64_t captured, uint
     r16_put64(s->record + 16, captured);
     r16_put64(s->record + 24, pts);
     r16_put32(s->record + 32, (uint32_t)ts_bytes);
-    uint32_t flags = idr ? R16_FLAG_IDR : 0;
     if (size > R16_TS_FINITE_AU_BYTES)
         flags |= (uint32_t)size << R16_AU_BYTES_SHIFT;
     r16_put32(s->record + 36, flags);
@@ -152,8 +156,16 @@ static int publish(struct r16_engine *s, uint32_t phone, uint64_t captured, uint
 static int publish_slate(struct r16_engine *s, uint64_t now)
 {
     uint64_t pts;
+#if AID_VIDEO_800X480
+    const unsigned alternate = s->published_slate & 1u;
+    const uint8_t *slate = alternate ? r16_slate_au_idr1 : s->slate;
+    const size_t bytes = alternate ? sizeof(r16_slate_au_idr1) : s->slate_bytes;
     if (monotonic_pts(s, wall_pts(s, now), &pts) ||
-        publish(s, 0, 0, pts, 1, s->slate, s->slate_bytes) != PUBLISH_OK)
+        publish(s, 0, 0, pts, R16_FLAG_IDR, slate, bytes) != PUBLISH_OK)
+#else
+    if (monotonic_pts(s, wall_pts(s, now), &pts) ||
+        publish(s, 0, 0, pts, R16_FLAG_IDR, s->slate, s->slate_bytes) != PUBLISH_OK)
+#endif
         return -1;
     ++s->published_slate;
     s->need_slate = 0;
@@ -225,10 +237,18 @@ static void hold_input(struct r16_engine *s, const struct aa_ring_record *entry,
     s->input_completion = status;
 }
 
+static void rearm_recovery(struct r16_engine *s)
+{
+    if (s->recovery_pending_ns)
+        r18_transcode_request_idr(s->transcoder, s->recovery_pending_ns);
+}
+
 static int reject_input(struct r16_engine *s, const struct aa_ring_record *entry, const char *stage)
 {
-    if (s->phone_phase != PHONE_STOPPED)
+    if (s->phone_phase != PHONE_STOPPED) {
         r18_transcode_reset(s->transcoder, s->phone_generation);
+        rearm_recovery(s);
+    }
     s->encoded_pending = 0;
     hold_input(s, entry, AA_RING_REJECTED);
     return fault(s, stage);
@@ -237,14 +257,12 @@ static int reject_input(struct r16_engine *s, const struct aa_ring_record *entry
 /* The worker owns a copy. Only this consumer owns the record and advances
  * the ring; the producer can reclaim the slot after the tagged result. */
 static int submit_phone(struct r16_engine *s, const struct aa_ring_record *entry,
-                        const uint8_t *data, size_t size, uint64_t captured,
-                        uint32_t output_depth, uint64_t now)
+                        const uint8_t *data, size_t size, uint64_t captured, uint64_t now)
 {
     if ((now > captured && now - captured > FRAME_STALE_NS) ||
         (captured > now && captured - now > NS_PER_MS * 1000))
         return reject_input(s, entry, "capture_time");
-    int rc = r18_transcode_submit(s->transcoder, entry->generation, entry->ticket, data, size,
-                                  captured, output_depth < R16_OUTPUT_MAX_AUS);
+    int rc = r18_transcode_submit(s->transcoder, entry->generation, entry->ticket, data, size, captured, 1);
     if (rc == R18_TRANSCODE_BUSY)
         return 0;
     if (rc != R18_TRANSCODE_SUBMITTED)
@@ -267,12 +285,13 @@ static int finish_input(struct r16_engine *s)
         if (rc == R18_TRANSCODE_REJECTED) {
             s->input_completion = AA_RING_REJECTED;
             s->encoded_pending = 0;
+            rearm_recovery(s);
             fault(s, result.failure_stage ? result.failure_stage : "decode_rejected");
         } else {
             s->input_completion = AA_RING_PROCESSED;
         }
     }
-    /* STOP/revoke can arrive while the worker is inside VE. An obsolete head
+    /* STOP/revoke can arrive while the decoder is processing. An obsolete head
      * will be drained using ordinary consume on the next step. */
     struct aa_ring_snapshot current;
     int rc = input_snapshot(s, &current);
@@ -305,8 +324,12 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
         int rc = r18_transcode_poll(s->transcoder, &s->encoded);
         if (rc < 0) return -1;
         if (rc == R18_TRANSCODE_EMPTY) return 0;
-        if (rc == R18_TRANSCODE_DISCONTINUITY)
+        if (rc == R18_TRANSCODE_DISCONTINUITY) {
+            /* A fence may have cleared a queued recovery IDR before the
+             * engine accepted it. Keep the ring's request outstanding. */
+            rearm_recovery(s);
             return fault(s, s->encoded.failure_stage ? s->encoded.failure_stage : "transcode_reset");
+        }
         s->encoded_pending = 1;
     }
     struct r18_transcode_au *au = &s->encoded;
@@ -314,37 +337,49 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
         s->encoded_pending = 0;
         return 1;
     }
+    if (s->recovery_pending_ns && (!au->recovery || au->captured_ns < s->recovery_pending_ns)) {
+        s->encoded_pending = 0;
+        return 1;
+    }
+    const int recovery = s->recovery_pending_ns != 0;
     const int size_valid = au->size && au->size <= R16_TS_MAX_AU_BYTES;
     struct layout type = size_valid ? classify(au->data, au->size) : (struct layout){0};
     const int idr = au->idr != 0;
     const char *failure = NULL;
     if (!size_valid || type.bad_vcl ||
-        type.vcl != (idr ? 5u : 1u) || (idr && !type.sets_before_vcl))
+        type.vcl != (idr ? 5u : 1u) || (idr && !type.sets_before_vcl) || (recovery && !idr))
         failure = "encoded_annexb";
     else if (!au->captured_ns || (now > au->captured_ns && now - au->captured_ns > FRAME_STALE_NS))
         failure = "encoded_stale";
     else if (!s->live && !idr)
         failure = "encoded_resync";
-    if (failure) {
-        s->encoded_pending = 0;
-        r18_transcode_resync_output(s->transcoder);
-        return fault(s, failure);
-    }
     uint64_t candidate = wall_pts(s, now), pts;
     uint64_t captured_us = au->captured_ns / 1000;
-    if (s->live) {
+    if (!failure && s->live) {
         if (captured_us <= s->last_raw_us || captured_us < s->anchor_raw_us) {
-            s->encoded_pending = 0;
-            r18_transcode_resync_output(s->transcoder);
-            return fault(s, "encoded_clock");
+            failure = "encoded_clock";
+        } else {
+            uint64_t delta = captured_us - s->anchor_raw_us;
+            uint64_t ticks = delta / 100 * 9 + delta % 100 * 9 / 100;
+            if (ticks > UINT64_MAX - s->anchor_pts) return -1;
+            candidate = s->anchor_pts + ticks;
         }
-        uint64_t delta = captured_us - s->anchor_raw_us;
-        uint64_t ticks = delta / 100 * 9 + delta % 100 * 9 / 100;
-        if (ticks > UINT64_MAX - s->anchor_pts) return -1;
-        candidate = s->anchor_pts + ticks;
     }
     if (monotonic_pts(s, candidate, &pts)) return -1;
-    int rc = publish(s, au->generation, au->captured_ns, pts, idr, au->data, au->size);
+    if (!r18_transcode_lock_output(s->transcoder, au->output_epoch)) {
+        s->encoded_pending = 0;
+        return 1;
+    }
+    if (failure) {
+        r18_transcode_unlock_output(s->transcoder);
+        s->encoded_pending = 0;
+        r18_transcode_resync_output(s->transcoder);
+        rearm_recovery(s);
+        return fault(s, failure);
+    }
+    uint32_t flags = (idr ? R16_FLAG_IDR : 0) | (recovery ? R16_FLAG_RECOVERY : 0);
+    int rc = publish(s, au->generation, au->captured_ns, pts, flags, au->data, au->size);
+    r18_transcode_unlock_output(s->transcoder);
     if (rc == PUBLISH_RETRY) return 0; /* Preserve the encoded reference chain. */
     s->encoded_pending = 0;
     if (rc == PUBLISH_STALE) {
@@ -352,6 +387,8 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
         return drop(s);
     }
     if (rc != PUBLISH_OK) return -1;
+    if (recovery)
+        s->recovery_pending_ns = 0;
     if (!s->live) {
         s->anchor_raw_us = captured_us;
         s->anchor_pts = pts;
@@ -362,13 +399,13 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
     return 1;
 }
 
-static int read_record(struct r16_engine *s, const struct aa_ring_record *entry,
-                       uint32_t available, uint64_t now)
+static int read_record(struct r16_engine *s, const struct aa_ring_record *entry, uint64_t now)
 {
     if (!s->phone_generation || entry->generation != s->phone_generation)
         return 1; /* Retired records must be consumed before the producer can begin again. */
     if (entry->kind == AA_RING_STOP) {
         if (s->transcoder) r18_transcode_reset(s->transcoder, 0);
+        s->recovery_pending_ns = 0;
         s->encoded_pending = 0;
         s->phone_phase = PHONE_STOPPED;
         return drop(s);
@@ -403,13 +440,27 @@ static int read_record(struct r16_engine *s, const struct aa_ring_record *entry,
             return reject_input(s, entry, "capture_time");
         if (s->phone_phase != PHONE_DATA)
             return reject_input(s, entry, "input_phase");
-        return submit_phone(s, entry, data, length, captured, available, now);
+        return submit_phone(s, entry, data, length, captured, now);
     }
     if (s->phone_phase != PHONE_DATA)
         return drop(s);
     if (r18_transcode_config(s->transcoder, entry->generation, data, length))
         return fault(s, "transcode_config");
     return 1;
+}
+
+static void observe_recovery_request(struct r16_engine *s)
+{
+    uint32_t phone_generation;
+    uint64_t request_ns = aa_ring_recovery_read(s->output, &phone_generation);
+    if (!request_ns || request_ns <= s->recovery_seen_ns)
+        return;
+    s->recovery_seen_ns = request_ns;
+    if (!s->transcoder || !s->live || !s->phone_generation || phone_generation != s->phone_generation)
+        return;
+    s->recovery_pending_ns = request_ns;
+    s->encoded_pending = 0;
+    r18_transcode_request_idr(s->transcoder, request_ns);
 }
 
 int r16_engine_step(struct r16_engine *s, uint64_t now)
@@ -431,12 +482,24 @@ int r16_engine_step(struct r16_engine *s, uint64_t now)
         out.boot != s->boot || out.generation != R16_ENGINE_GENERATION)
         return -1;
     change_phone(s, in.state == AA_RING_ACTIVE ? in.generation : 0);
+    observe_recovery_request(s);
+    if (s->transcoder) {
+        unsigned occupied = out.available + (s->encoded_pending != 0);
+        r18_transcode_set_output_room(s->transcoder,
+                                      occupied < R16_OUTPUT_MAX_AUS ? R16_OUTPUT_MAX_AUS - occupied : 0);
+    }
     if (s->need_slate && !out.available)
         return publish_slate(s, now);
     if (s->input_pending) {
         int completed = finish_input(s);
         if (completed)
             return completed;
+        /* A previous picture can finish encoding while this AU decodes. */
+        if (!s->need_slate && s->phone_generation) {
+            int encoded = encoded_frame(s, out.available, now);
+            if (encoded)
+                return encoded;
+        }
         if (!s->live && !out.available && now >= s->next_slate_ns)
             return publish_slate(s, now);
         return 0;
@@ -453,7 +516,7 @@ int r16_engine_step(struct r16_engine *s, uint64_t now)
         /* The metadata snapshot can predate the record's newly published generation. */
         if (entry.generation > in.generation)
             return 0;
-        int rc = read_record(s, &entry, out.available, now);
+        int rc = read_record(s, &entry, now);
         if (rc <= 0 || s->input_pending)
             return rc;
         return aa_ring_consume(s->input, &entry) == AA_RING_OK ? 1 : -1;

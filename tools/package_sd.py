@@ -13,7 +13,8 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from build import ROOT, load_profile, select_video_profile, sha, source_path, with_portable_hashes
+from build import (AA_PROBE, AID12_ID, ROOT, RUNTIME, load_profile, select_video_profile, sha,
+                   source_path, with_portable_hashes)
 
 RELEASE_DOCS = {
     'RUNBOOK_EN.md': 'docs/en/PROJECT-user-guide.md',
@@ -23,6 +24,9 @@ RELEASE_DOCS = {
 }
 PROJECT_URL = 'https://github.com/tetesh/mst2-delphi-mod'
 VIDEO_ASSETS = frozenset(('/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta'))
+AID12_LAUNCHERS = frozenset(('/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most'))
+AID12_ASSETS = frozenset(('/extbin/aavideo/test.ts', RUNTIME + '/aa-live-codec',
+                          RUNTIME + '/runtime.pins.sh', AA_PROBE)) | AID12_LAUNCHERS
 INLINE_LINK = re.compile(r'\]\((?P<target><[^>\n]+>|[^\s()<>]+)')
 INSTALLER_FILES = {
     'delphi.sh': ('installer/delphi.sh', 0o755),
@@ -69,8 +73,8 @@ def release_docs(version, docs_dir):
     if docs_dir is not None:
         root = docs_dir.resolve()
         return {name: read_verified(root, name) for name in RELEASE_DOCS}
-    if version == '0.0.2':
-        raise ValueError('0.0.2 requires --docs-dir with the original release documents')
+    if tuple(map(int, version.split('.'))) < (0, 0, 3):
+        raise ValueError('a package older than the first public release requires --docs-dir with the original package documents')
 
     local_names = {source: name for name, source in RELEASE_DOCS.items()}
 
@@ -93,25 +97,39 @@ def release_docs(version, docs_dir):
     return docs
 
 
-def video_asset_overrides(profile, base, candidate):
-    if base.keys() != candidate.keys():
-        raise ValueError(f"{profile['id']}: different file sets across video builds")
-    files = {item['path']: item for item in profile['files']}
+def video_asset_overrides(profile, alternate, video):
+    candidate = {item['path']: item['sha256'] for item in alternate['files']}
+    assets = AID12_ASSETS if video == AID12_ID else VIDEO_ASSETS
+    deactivate = set(profile.get('deactivate_paths', []))
+    if video == AID12_ID:
+        deactivate -= AID12_LAUNCHERS
     changed = {}
-    for path, digest in candidate.items():
-        if digest == base[path]:
+    for item in profile['files']:
+        path = item['path']
+        digest = candidate[path]
+        if digest == item['sha256']:
             continue
-        item = files[path]
-        if (path not in VIDEO_ASSETS or 'systemmanager' in item or item.get('mutable', False)
-                or path in profile.get('deactivate_paths', []) or int(item['mode'], 8) & 0o7000):
+        if (path not in assets or 'systemmanager' in item or item.get('mutable', False)
+                or path in deactivate or int(item['mode'], 8) & 0o7000):
             raise ValueError(f"{profile['id']}: video build changes a shared file: {path}")
         changed[path] = digest
     if not changed:
         raise ValueError(f"{profile['id']}: alternate video build has no asset changes")
+    if video == AID12_ID and changed.keys() != assets:
+        raise ValueError(f"{profile['id']}: AID 12 requires the complete video asset set")
     return changed
 
 
-def verified_build(identifier, output, binding, components, profile):
+def diagnostics_manifest(identifier, profile_dir, defaults):
+    profile_file = profile_dir / 'diagnostics.json'
+    data = profile_file.read_bytes() if profile_file.is_file() else None
+    manifest = json.loads(data) if data is not None else {**defaults, 'profile_id': identifier}
+    if manifest['profile_id'] != identifier:
+        raise ValueError(f'{identifier}: mismatched diagnostics profile ID')
+    return data if data is not None else encoded(manifest)
+
+
+def verified_build(identifier, output, binding, components, profile, cm_owner=None):
     receipt = json.loads(read_verified(output, 'BUILD_COMPARISON.json'))
     if receipt.get('pass') is not True or receipt.get('profile_id') != identifier:
         raise ValueError(f'expected passing build verification for {identifier}: {output}')
@@ -119,7 +137,13 @@ def verified_build(identifier, output, binding, components, profile):
     if hashes is not None and not isinstance(receipt.get('video_profile'), str):
         raise ValueError(f'{identifier}: portable build report has no explicit video profile')
     video = select_video_profile(binding, receipt.get('video_profile'))
-    deployed = with_portable_hashes(profile, hashes) if hashes is not None else profile
+    if video == AID12_ID and hashes is None:
+        raise ValueError(f'{identifier}: AID 12 requires a portable build')
+    expected_owner = cm_owner if hashes is not None else None
+    if receipt.get('cm_owner_recovery') != expected_owner:
+        raise ValueError(f'{identifier}: build does not match the adapter MOST recovery backend')
+    deployed = (with_portable_hashes(profile, hashes, expected_owner, video_profile=video)
+                if hashes is not None else profile)
     for item in deployed['files']:
         relative = relative_path(item['path'].lstrip('/'))
         read_verified(output, f'runtime-tree/{relative}', int(item['mode'], 8), item['sha256'])
@@ -162,7 +186,8 @@ def build_entries(args):
     video_profiles = {}
     video_choices = {}
     for identifier, outputs in profiles.items():
-        profile_dir, profile, binding, _ = load_profile(identifier)
+        profile_dir, profile, binding, adapter = load_profile(identifier)
+        cm_owner = json.loads((adapter / 'adapter.json').read_text()).get('cm_owner_recovery') if adapter else None
         relative = (profile_dir / binding['components']).resolve().relative_to(ROOT)
         components = json.loads(source_path(relative).read_bytes())
         profile_helpers = components['installer']
@@ -172,7 +197,8 @@ def build_entries(args):
             raise ValueError(f'{identifier}: package profiles must use the same installer helpers')
         builds = {}
         for output in outputs:
-            video, hashes, deployed, current = verified_build(identifier, output, binding, components, profile)
+            video, hashes, deployed, current = verified_build(identifier, output, binding, components, profile,
+                                                               cm_owner)
             if video in builds:
                 raise ValueError(f'{identifier}: duplicate build for video profile {video}')
             builds[video] = (output, hashes, deployed)
@@ -200,8 +226,8 @@ def build_entries(args):
             if default != binding['video_profile']:
                 profile['video_profile_default'] = binding['video_profile']
             alternatives = {}
-            for video, (alternate, hashes, _) in sorted(builds.items()):
-                changes = video_asset_overrides(profile, portable_hashes, hashes)
+            for video, (alternate, _, alternate_profile) in sorted(builds.items()):
+                changes = video_asset_overrides(profile, alternate_profile, video)
                 alternatives[video] = changes
                 modes = {item['path']: int(item['mode'], 8) for item in profile['files']}
                 for path, digest in changes.items():
@@ -213,12 +239,7 @@ def build_entries(args):
             video_choices[identifier] = [default, *alternatives]
         profile_data = encoded(profile) if portable else (profile_dir / 'profile.json').read_bytes()
         add(f'{prefix}/profile.json', profile_data, 0o644)
-        diagnostic = profile_dir / 'diagnostics.json'
-        data = (diagnostic.read_bytes() if diagnostic.is_file()
-                else encoded({**defaults, 'profile_id': identifier}))
-        if json.loads(data)['profile_id'] != identifier:
-            raise ValueError(f'{identifier}: mismatched diagnostics profile ID')
-        add(f'{prefix}/diagnostics.json', data, 0o644)
+        add(f'{prefix}/diagnostics.json', diagnostics_manifest(identifier, profile_dir, defaults), 0o644)
         for item in profile['files']:
             dest = relative_path(item['path'].lstrip('/')).as_posix()
             payload = relative_path(item['payload'])
@@ -313,7 +334,7 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', nargs=2, action='append', required=True, metavar=('PROFILE', 'BUILD_DIR'))
     parser.add_argument('--zip-date', type=zip_date, required=True, help='fixed YYYY-MM-DD member timestamp')
-    parser.add_argument('--docs-dir', type=Path, help='override docs/en and docs/ru with four archived guides (required for 0.0.2)')
+    parser.add_argument('--docs-dir', type=Path, help='override docs/en and docs/ru with four archived guides')
     parser.add_argument('--reference', type=Path, help='require byte equality against a local accepted ZIP')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()

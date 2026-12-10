@@ -12,6 +12,7 @@ from aa_media_inputs import (AA, COMMON, LAUNCHERS, MEDIA, NATIVE_RECIPES,
                              PROJECT, RUNTIME, RUNTIME_FILES, SDK_LIBRARIES, Toolchain,
                              checked, definitions, identity)
 from aa_media_probe import build_probe
+from build_video import DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
 
 
 MEDIA_IMPORTS = set(
@@ -136,6 +137,10 @@ def build(args):
         reference = reference.resolve()
         oem['AndroidAuto_reference_0879'] = checked(reference, reference_pin)
     runtime_pins = dict(RUNTIME_FILES)
+    if args.rebuilt_aavideo_sha256 is not None:
+        if args.rebuilt_codec_sha256 is None:
+            raise ValueError('the rebuilt MOST sender requires portable runtime pins')
+        runtime_pins['aavideo.so'] = args.rebuilt_aavideo_sha256
     if args.rebuilt_codec_sha256 is not None:
         runtime_pins['aa-live-codec'] = args.rebuilt_codec_sha256
         runtime_pins['runtime.pins.sh'] = args.rebuilt_runtime_pins_sha256
@@ -145,7 +150,9 @@ def build(args):
     out.mkdir(parents=True)
     toolchain = Toolchain(args.toolchain_bin.resolve(), sdk, out)
     versions = {name: toolchain.run(name, '--version').splitlines()[0] for name in toolchain.tools}
-    probe = build_probe(out, oem_dir, aa_profile, reference, toolchain)
+    probe = build_probe(out, oem_dir, aa_profile, reference, toolchain, args.video_backend,
+                        speed_limit_overlay=args.speed_limit_overlay,
+                        without_speed_limit=args.without_speed_limit)
     probe.replace(out / 'probe.so')
     build_media(out, oem_dir / 'libc.so.3', media_profile, toolchain)
     build_launchers(out, oem, runtime, toolchain)
@@ -159,12 +166,20 @@ def build(args):
                for directory in (AA, MEDIA, LAUNCHERS, aa_profile, media_profile)
                for path in sorted(directory.rglob('*')) if path.is_file()}
     for path in (COMMON / 'bounded_ring.c', COMMON / 'bounded_ring.h', COMMON / 'r14_focus_wire.h',
-                 COMMON / 'r22_layout.h', Path(__file__).resolve(),
+                 COMMON / 'r22_layout.h', COMMON / 'codec_bootstrap_exit.h',
+                 COMMON / 'aa_debug_timing.h', COMMON / 'aa_debug_timing_stats.h', Path(__file__).resolve(),
                  PROJECT / 'tools/aa_media_probe.py', PROJECT / 'tools/aa_media_inputs.py',
                  PROJECT / 'tools/qnx_cc.sh'):
         sources[path.relative_to(PROJECT).as_posix()] = identity(path)['sha256']
-    report = {'mu': profile, 'toolchain': versions, 'sdk_library_inputs': sdk_libs, 'oem_inputs': oem,
+    if args.speed_limit_overlay:
+        for path in sorted((PROJECT / 'src/video/speed-limit').glob('speed_limit.[ch]')):
+            sources[path.relative_to(PROJECT).as_posix()] = identity(path)['sha256']
+    report = {'mu': profile, 'video_backend': args.video_backend,
+              'toolchain': versions, 'sdk_library_inputs': sdk_libs, 'oem_inputs': oem,
               'runtime_inputs': runtime, 'project_sources': sources, 'outputs': outputs}
+    if args.speed_limit_overlay:
+        report['speed_limit_overlay'] = True
+        report['speed_limit_capture'] = not args.without_speed_limit
     (out / 'BUILD.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
 
 
@@ -176,12 +191,26 @@ def main():
     parser.add_argument('--oem-dir', type=Path, required=True, help='Directory of pinned OEM and reference libc files')
     parser.add_argument('--reference-android-auto', type=Path, help='Pinned MU0879 AndroidAuto for MU0883 verification')
     parser.add_argument('--runtime-dir', type=Path, required=True, help='Directory of project-owned runtime dependencies')
+    parser.add_argument('--video-backend', choices=VIDEO_BACKEND_FLAGS, default=DEFAULT_VIDEO_BACKEND,
+                        help='select compile-time video geometry')
+    parser.add_argument('--speed-limit-overlay', action='store_true',
+                        help='sample the main AA frame for the portable AID 10 map')
+    parser.add_argument('--without-speed-limit', action='store_true',
+                        help='disable speed-limit capture in the portable AID 10 control')
     parser.add_argument('--rebuilt-codec-sha256', help='expected digest of the freshly rebuilt portable codec')
+    parser.add_argument('--rebuilt-aavideo-sha256', help='expected digest of the freshly rebuilt portable MOST sender')
     parser.add_argument('--rebuilt-runtime-pins-sha256', help='expected digest of the generated runtime pins')
     parser.add_argument('--output', type=Path, required=True, help='New directory outside the project')
     args = parser.parse_args()
     if (args.rebuilt_codec_sha256 is None) != (args.rebuilt_runtime_pins_sha256 is None):
         parser.error('rebuilt codec and runtime pin digests must be given together')
+    if args.video_backend != DEFAULT_VIDEO_BACKEND and args.rebuilt_codec_sha256 is None:
+        parser.error('alternative video geometry requires rebuilt codec and runtime pin digests')
+    if args.speed_limit_overlay and (args.video_backend != DEFAULT_VIDEO_BACKEND
+                                    or args.rebuilt_codec_sha256 is None):
+        parser.error('--speed-limit-overlay requires the portable AID 10 geometry')
+    if args.without_speed_limit and not args.speed_limit_overlay:
+        parser.error('--without-speed-limit requires the portable AID 10 overlay build')
     try:
         build(args)
     except (OSError, ValueError, KeyError) as error:

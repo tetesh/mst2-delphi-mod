@@ -2,6 +2,7 @@
 #define AA_R14_SOURCE_CORE_H
 
 #include "events.h"
+#include "../../common/aa_debug_timing_stats.h"
 #include "../../common/bounded_ring.h"
 #include "r14_focus_wire.h"
 
@@ -10,11 +11,33 @@
 enum r14_focus_mode { R14_PROJECTED = 1, R14_NATIVE = 2 };
 typedef int (*r14_ack_fn)(uint32_t binding, uint32_t generation, int session);
 
+struct r14_credit_timing {
+    uint32_t epoch, generation;
+    struct aa_debug_timing_stat rx_ack, ack_call, ack_next_rx;
+    uint32_t next_overlap;
+    uint32_t last_ack_ticket, last_rx_ack_us, last_ack_call_us;
+    uint32_t last_next_ticket, last_next_us, last_next_overlap;
+};
+
+/* The report snapshot uses lock-free words on 32-bit ARM. */
+struct r14_credit_timing_stat_words {
+    uint32_t count, min_us, max_us, total_lo, total_hi;
+};
+
+struct r14_credit_timing_words {
+    uint32_t epoch, generation;
+    struct r14_credit_timing_stat_words rx_ack, ack_call, ack_next_rx;
+    uint32_t next_overlap;
+    uint32_t last_ack_ticket, last_rx_ack_us, last_ack_call_us;
+    uint32_t last_next_ticket, last_next_us, last_next_overlap;
+};
+
 struct r14_source_core {
     struct aa_ring *ring;
     uint64_t boot;
     uint32_t pid;
     uint32_t (*clock_ms)(void);
+    uint64_t (*clock_ns)(void);
     /* The supervisor owns mappings. It publishes only a seqlocked value snapshot. */
     uint32_t controller_sequence, controller_pid, controller_sample, controller_epoch;
     uint64_t controller_start; /* Supervisor only. */
@@ -28,6 +51,13 @@ struct r14_source_core {
      * an immutable ticket after the matching payload is copied into the ring. */
     uint32_t credit_head, credit_tail, credit_dispatching;
     uint32_t credit_tickets[AA_RING_COMPLETION_DEPTH];
+    uint32_t credit_timing_epoch[AA_RING_COMPLETION_DEPTH];
+    uint64_t credit_received_ns[AA_RING_COMPLETION_DEPTH];
+    uint32_t timing_epoch, timing_sequence;
+    struct r14_credit_timing_words timing_report;
+    /* Written only by the ACK consumer under credit_dispatching. */
+    struct r14_credit_timing timing;
+    uint64_t timing_ack_done_ns;
     uint32_t preconfig_generation, preconfig_size; /* Under media_gate. */
     uint8_t preconfig[R14_CONFIG_LIMIT];
     uint32_t last_generation;
@@ -45,6 +75,8 @@ void r14_source_core_disable(struct r14_source_core *);
 void r14_source_core_dispatch(struct r14_source_core *, uint32_t binding, uint32_t now,
                               int (*set_focus)(int));
 uint32_t r14_source_core_pending(const struct r14_source_core *, uint32_t generation);
+void r14_source_core_timing_epoch(struct r14_source_core *, uint32_t epoch);
+int r14_source_core_timing(const struct r14_source_core *, struct r14_credit_timing *);
 /* A successful delegate returns zero only after observing the native queue. */
 void r14_source_core_ack(struct r14_source_core *, uint32_t binding, uint32_t now,
                          r14_ack_fn ack);

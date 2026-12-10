@@ -29,6 +29,9 @@ static unsigned nr_diag_write_gap,nr_diag_write_max;
 static unsigned nr_diag_seen,nr_diag_poll_at,nr_diag_poll_gap,nr_diag_max_gap;
 static unsigned nr_diag_reason,nr_diag_bytes,nr_diag_serial,nr_diag_reference,nr_diag_age,nr_diag_type;
 static unsigned nr_diag_counts[10];
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+static unsigned nr_diag_reported_gap;
+#endif
 static unsigned navram_diag_u32(const unsigned char*b){return ((unsigned)b[0]<<24)|((unsigned)b[1]<<16)|((unsigned)b[2]<<8)|b[3];}
 #endif
 static void navram_ready_diagnostic(unsigned now){
@@ -43,6 +46,9 @@ static void navram_ready_diagnostic(unsigned now){
  slog("SOURCE_DIAG_FLAGS",nr_state.flags,"enabled",nr_enabled);
  slog("READY_DIAG_POLL",nr_diag_max_gap,"last_gap",nr_diag_poll_gap);
  slog("READY_DIAG_TYPE",nr_diag_type,"io_errno",(unsigned)nr_ready_io.saved_errno);
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+ slog("CONTROL_LOOP_MAX_RECV",g_control_rx_max_ms,"max_outside_recv_ms",g_control_work_max_ms);
+#endif
  for(unsigned i=0;i<10;i++)if(nr_diag_counts[i])slog("READY_DIAG_COUNT",i,"count",nr_diag_counts[i]);
 #else
  (void)now;
@@ -170,6 +176,13 @@ static void navram_poll(void){
  nr_diag_poll_gap=nr_diag_seen?now-nr_diag_poll_at:0;
  if(nr_diag_poll_gap>nr_diag_max_gap)nr_diag_max_gap=nr_diag_poll_gap;
  nr_diag_poll_at=now;nr_diag_seen=1;
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+ if (g_tx_active && nr_diag_poll_gap >= 250u && nr_diag_poll_gap > nr_diag_reported_gap) {
+  nr_diag_reported_gap=nr_diag_poll_gap;
+  slog("CONTROL_LOOP_GAP",nr_diag_poll_gap,"last_recv_ms",g_control_rx_ms);
+  slog("CONTROL_LOOP_MAX_RECV",g_control_rx_max_ms,"max_outside_recv_ms",g_control_work_max_ms);
+ }
+#endif
 #endif
  if(g_clock_bad){navram_failed();return;}
  if(!nr_emitted||now-nr_last>=100){

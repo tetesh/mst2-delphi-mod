@@ -1,4 +1,4 @@
-/* Profile-driven, read-only capture of regular shared-memory files. */
+/* Profile-driven capture of regular shared-memory files. */
 #define _POSIX_C_SOURCE 200809L
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -18,6 +18,7 @@
 
 #include "json.h"
 #include "sha256.h"
+#include "../src/common/aa_debug_timing.h"
 
 enum {
     MIB = 1024 * 1024, PATH_CAP = 1024, SOURCE_PATH_CAP = 192,
@@ -1122,7 +1123,9 @@ static int capture_batch(Capture *capture, enum Phase phase, unsigned batch)
         if (!capture_source(capture, i, phase, batch))
             return 0;
     }
-    return 1;
+    /* Keep indexed records available for prefix recovery after an interrupted
+       debug run. Only a closed, synchronized run gets a completion marker. */
+    return fflush(capture->index) == 0;
 }
 
 static void budget(Capture *capture)
@@ -1188,10 +1191,45 @@ static int basic(Capture *capture, const char **reason)
     return capture_batch(capture, SNAPSHOT, 0);
 }
 
+/* Publish only during an active debug collection with its original run directory
+ * still accessible. A missed update expires in the runtime report loops. */
+static void publish_timing_lease(const Capture *capture, const struct stat *original)
+{
+    const char *boot = capture->profile->boot;
+    struct stat actual;
+    uint64_t now;
+    if (!aa_debug_timing_boot(boot) || lstat(capture->run_path, &actual) != 0 ||
+        !S_ISDIR(actual.st_mode) || !same_file(original, &actual) ||
+        !clock_ms(CLOCK_MONOTONIC, &now))
+        return;
+    char name[NAME_CAP], path[PATH_CAP];
+    snprintf(name, sizeof(name), AA_DEBUG_TIMING_LEASE_FORMAT, boot);
+    if (!join(path, capture->options->shm, name))
+        return;
+    int flags = O_WRONLY | O_NONBLOCK | O_CREAT;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    int fd = open(path, flags, 0644);
+    if (fd < 0)
+        return;
+    struct stat named, opened;
+    uint32_t epoch = (uint32_t)capture->start;
+    const struct aa_debug_timing_lease lease = {.pulse_ms = now, .epoch = epoch ? epoch : 1};
+    /* QNX shmem cannot rename entries. Refresh the fixed-size record in
+     * place so readers never depend on an empty file between updates. */
+    if (lstat(path, &named) == 0 && S_ISREG(named.st_mode) && fstat(fd, &opened) == 0 &&
+        same_file(&named, &opened) && (opened.st_size == sizeof(lease) || ftruncate(fd, 0) == 0))
+        (void)write_all(fd, &lease, sizeof(lease));
+    (void)close(fd);
+}
+
 static int debug(Capture *capture, const char **reason)
 {
     const uint64_t deadline = (uint64_t)capture->options->duration * 1000;
-    uint64_t next_status = STATUS_MS;
+    uint64_t next_status = STATUS_MS, next_timing_lease = 0;
+    struct stat run_directory;
+    int timing = lstat(capture->run_path, &run_directory) == 0 && S_ISDIR(run_directory.st_mode);
     unsigned batch = 0;
     *reason = "duration";
     if (!capture_batch(capture, INITIAL, batch++))
@@ -1215,6 +1253,10 @@ static int debug(Capture *capture, const char **reason)
             return 0;
         if (now >= deadline)
             break;
+        if (timing && now >= next_timing_lease) {
+            publish_timing_lease(capture, &run_directory);
+            next_timing_lease = now + 750;
+        }
         if (now >= next_status) {
             if (capture->records >= MAX_RECORDS - 2 * capture->enabled)
                 capture->limit_reached = 1;

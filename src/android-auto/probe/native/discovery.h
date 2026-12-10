@@ -7,7 +7,11 @@
 
 /* Extension bytes plus the largest increase in the three edited prefixes and
  * existing cluster annotations. Used to bound the marshaller's allocation. */
+#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+enum { AA_CLUSTER_UI_GROWTH = 46 };
+#else
 enum { AA_CLUSTER_UI_GROWTH = 44 };
+#endif
 
 /* Transforms a locally serialized AA discovery response (message 00 06).
  * ids: main video, cluster video, main input, cluster input.

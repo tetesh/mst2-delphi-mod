@@ -13,6 +13,12 @@ struct aa_ring {
     uint32_t sequence, generation, state, reason, heartbeat_ms, cancelled_generation;
     _Alignas(AA_RING_ALIGN) uint32_t head;
     uint32_t connection;
+    uint32_t recovery_sequence, recovery_output, recovery_phone;
+    uint32_t recovery_lo, recovery_hi;
+#if AID10_SPEED_LIMIT
+    /* Fits the existing producer cache line. Other builds keep the same ABI. */
+    uint32_t speed_sequence, speed_generation, speed_kmh, speed_time_lo, speed_time_hi;
+#endif
     _Alignas(AA_RING_ALIGN) uint32_t tail;
     uint32_t completion_sequence;
     struct aa_ring_completion completions[AA_RING_COMPLETION_DEPTH];
@@ -28,6 +34,12 @@ _Static_assert(sizeof(struct aa_ring) == 192, "fixed shared ABI header length");
 _Static_assert(AA_RING_COMPLETION_DEPTH == 4u, "four receipts fit the fixed consumer cache line");
 _Static_assert(sizeof(struct ring_slot) == 16, "fixed shared ABI record header length");
 _Static_assert(offsetof(struct aa_ring, connection) == 68, "connection belongs in producer cache line");
+_Static_assert(offsetof(struct aa_ring, recovery_sequence) == 72,
+               "keep the output recovery mailbox at its original offset");
+#if AID10_SPEED_LIMIT
+_Static_assert(offsetof(struct aa_ring, speed_sequence) == 92,
+               "speed metadata must not overlap the recovery mailbox");
+#endif
 _Static_assert(offsetof(struct aa_ring, completion_sequence) == 132,
                "completion belongs in the consumer cache line");
 _Static_assert(__atomic_always_lock_free(sizeof(uint32_t), 0),
@@ -68,6 +80,18 @@ int aa_ring_init(void *memory, size_t length, uint64_t boot, uint32_t producer_p
     __atomic_store_n(&ring->cancelled_generation, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->head, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->connection, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_sequence, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_output, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_phone, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_lo, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_hi, 0u, __ATOMIC_RELAXED);
+#if AID10_SPEED_LIMIT
+    __atomic_store_n(&ring->speed_sequence, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_generation, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_kmh, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_time_lo, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_time_hi, 0u, __ATOMIC_RELAXED);
+#endif
     __atomic_store_n(&ring->tail, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->completion_sequence, 0u, __ATOMIC_RELAXED);
     for (unsigned i = 0; i < AA_RING_COMPLETION_DEPTH; ++i) {
@@ -99,6 +123,67 @@ int aa_ring_validate(const void *memory, size_t length, uint64_t boot,
     return AA_RING_OK;
 }
 
+#if AID10_SPEED_LIMIT
+static int speed_generation_active(const struct aa_ring *ring, uint32_t generation)
+{
+    /* Heartbeats rewrite the control record but do not change its authority.
+     * Bracket the state with the monotonic generation and check async revoke
+     * last. No queue or heartbeat fields are needed for this decision. */
+    return ring && generation &&
+           __atomic_load_n(&ring->generation, __ATOMIC_SEQ_CST) == generation &&
+           __atomic_load_n(&ring->state, __ATOMIC_SEQ_CST) == AA_RING_ACTIVE &&
+           __atomic_load_n(&ring->generation, __ATOMIC_SEQ_CST) == generation &&
+           __atomic_load_n(&ring->cancelled_generation, __ATOMIC_SEQ_CST) < generation;
+}
+
+void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
+                                 uint64_t captured_ms, unsigned kmh)
+{
+    if (kmh < 5u || kmh > 160u || !speed_generation_active(ring, generation))
+        return;
+    uint32_t sequence = __atomic_load_n(&ring->speed_sequence, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_sequence, sequence + 1u, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->speed_generation, generation, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_time_lo, (uint32_t)captured_ms, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_time_hi, (uint32_t)(captured_ms >> 32), __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_kmh, kmh, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_sequence, sequence + 2u, __ATOMIC_RELEASE);
+}
+
+unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
+                                  uint64_t now_ms, struct aa_ring_speed_cache *cache)
+{
+    if (!ring || !generation)
+        goto clear;
+    uint32_t sequence = __atomic_load_n(&ring->speed_sequence, __ATOMIC_ACQUIRE);
+    if (sequence & 1u)
+        goto cached;
+    uint32_t owner = __atomic_load_n(&ring->speed_generation, __ATOMIC_RELAXED);
+    uint32_t lo = __atomic_load_n(&ring->speed_time_lo, __ATOMIC_RELAXED);
+    uint32_t hi = __atomic_load_n(&ring->speed_time_hi, __ATOMIC_RELAXED);
+    unsigned kmh = __atomic_load_n(&ring->speed_kmh, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (sequence != __atomic_load_n(&ring->speed_sequence, __ATOMIC_ACQUIRE))
+        goto cached;
+    uint64_t captured_ms = ((uint64_t)hi << 32) | lo;
+    if (owner != generation || kmh < 5u || kmh > 160u)
+        goto clear;
+    /* Publication may have happened after the consumer sampled its clock. */
+    if (captured_ms > now_ms)
+        goto cached;
+    *cache = (struct aa_ring_speed_cache){ring, captured_ms, generation, kmh};
+cached:
+    if (cache->ring == ring && cache->generation == generation &&
+        cache->captured_ms <= now_ms && now_ms - cache->captured_ms < 2000u &&
+        speed_generation_active(ring, generation))
+        return cache->kmh;
+clear:
+    *cache = (struct aa_ring_speed_cache){0};
+    return 0;
+}
+#endif
+
 /* A native owner binding changes only when the actual secondary endpoint is
  * configured for another phone connection. It grants no readiness or TX. */
 uint32_t aa_ring_connection_read(const struct aa_ring *ring)
@@ -125,6 +210,42 @@ int aa_ring_connection_publish(struct aa_ring *ring, uint32_t connection)
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
             return AA_RING_OK;
     }
+}
+
+int aa_ring_request_recovery(struct aa_ring *ring, uint32_t output_generation,
+                             uint32_t phone_generation, uint64_t requested_ns)
+{
+    struct aa_ring_snapshot live;
+    if (!phone_generation || !requested_ns || aa_ring_snapshot(ring, &live) != AA_RING_OK ||
+        live.state != AA_RING_ACTIVE || live.generation != output_generation)
+        return AA_RING_STALE;
+    uint32_t seq = __atomic_load_n(&ring->recovery_sequence, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->recovery_sequence, seq + 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->recovery_output, output_generation, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->recovery_phone, phone_generation, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->recovery_lo, (uint32_t)requested_ns, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->recovery_hi, (uint32_t)(requested_ns >> 32), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->recovery_sequence, seq + 2u, __ATOMIC_SEQ_CST);
+    return AA_RING_OK;
+}
+
+uint64_t aa_ring_recovery_read(const struct aa_ring *ring, uint32_t *phone_generation)
+{
+    if (!ring || !phone_generation) return 0;
+    uint32_t seq = __atomic_load_n(&ring->recovery_sequence, __ATOMIC_SEQ_CST);
+    if (!seq || (seq & 1u)) return 0;
+    uint32_t output = __atomic_load_n(&ring->recovery_output, __ATOMIC_SEQ_CST);
+    uint32_t phone = __atomic_load_n(&ring->recovery_phone, __ATOMIC_SEQ_CST);
+    uint32_t lo = __atomic_load_n(&ring->recovery_lo, __ATOMIC_SEQ_CST);
+    uint32_t hi = __atomic_load_n(&ring->recovery_hi, __ATOMIC_SEQ_CST);
+    if (seq != __atomic_load_n(&ring->recovery_sequence, __ATOMIC_SEQ_CST) || !phone)
+        return 0;
+    struct aa_ring_snapshot live;
+    if (aa_ring_snapshot(ring, &live) != AA_RING_OK || live.state != AA_RING_ACTIVE ||
+        live.generation != output)
+        return 0;
+    *phone_generation = phone;
+    return (uint64_t)hi << 32 | lo;
 }
 
 /* Control writes are rare. Sequential consistency also orders an odd sequence

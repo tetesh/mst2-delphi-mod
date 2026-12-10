@@ -115,9 +115,12 @@ Submit sanitized results, not raw device backups or large test/build directories
 ```text
 AID-<part-number>-<sequence>-<topic>.md
 HU-<family>-<vendor>-<factory-software>-<sequence>-<topic>.md
+HU-<family>-<vendor>-<platform-class>-<topic>.md
 ```
 
 When a Russian translation is provided, it uses the English article filename. Contributors are not required to provide a translation. Factory software versions identify applicability; internal laboratory package revisions are not article names.
+
+Use the platform class in the filename of shared articles. Put specific part numbers, memory addresses and verified file checksums under the matching firmware adapter or reference article.
 
 ## Releases and tags
 

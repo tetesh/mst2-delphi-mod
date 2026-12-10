@@ -213,7 +213,17 @@ static int exchange(void *context, const uint8_t request[VE_WIRE_BYTES],
             return fail_wire(easy, request, result, started);
     }
     payload = NULL;
+#if HWVE_WORKER_DIAGNOSTICS
+    uint64_t get_started = easy->encode_get_wait_ns && word(request) == 3 ? ve_now_ns() : 0;
+#endif
     easy->api_code = easy->api.get(easy->reader, &payload, &bytes, timeout);
+#if HWVE_WORKER_DIAGNOSTICS
+    if (get_started) {
+        uint64_t get_finished = ve_now_ns();
+        if (get_finished >= get_started)
+            *easy->encode_get_wait_ns = get_finished - get_started;
+    }
+#endif
     result = call_result(easy, deadline, &timeout);
     if (result != VE_OK)
         return fail_wire(easy, request, result, started);

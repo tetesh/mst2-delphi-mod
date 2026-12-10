@@ -16,7 +16,7 @@ A map can work without factory guidance; an arrow can work without video. Playin
 
 The phone supplies a separate `1280×720` H.264 stream. A CPU decoder on the HU reconstructs frames. The processor copies the useful region, adds black borders and encodes the result through MCP/IVA-HD hardware. H.264 is then packaged into MPEG-TS and submitted to MOST.
 
-The working profile uses a coded `1024×384` raster, visible `1010×376` area, target `25 fps` and encoder setting `5,000,000 bit/s`. These are sender settings, not measured AID maximum frame rate/bitrate. Queue and RAM-ring limits describe our software, not the receiver specification.
+In 0.0.4, `aid-10` uses a coded `1024×384` raster, visible `1010×376` area, a `20 fps` target and a `6,000,000 bit/s` encoder setting. These are sender settings, not measured AID maximum frame rate/bitrate. Queue and RAM-ring limits describe our software, not the receiver specification.
 
 `procman_core.cfg` starts ConnectMCP with `-dw 1024 -ew 1024`; both heights remain `480`. These settings provision video buffers; they neither set the HU display resolution nor equal every outgoing frame's SPS dimensions.
 

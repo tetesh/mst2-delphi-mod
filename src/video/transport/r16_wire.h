@@ -6,6 +6,7 @@
 #define R16_SOURCE_SLATE 1u
 #define R16_SOURCE_AA 2u
 #define R16_FLAG_IDR 1u
+#define R16_FLAG_RECOVERY 2u
 #define R16_FLAGS_MASK 0xffu
 #define R16_AU_BYTES_SHIFT 8u
 #define R16_OUTPUT_MAX_AUS 16u

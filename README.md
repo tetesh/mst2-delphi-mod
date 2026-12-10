@@ -9,11 +9,12 @@ Bring Android Auto navigation to the Volkswagen Active Info Display. On a compat
 > [!WARNING]
 > **Use at your own risk.** The software and documentation are provided “as is”, without warranties. The author accepts no responsibility for damage to your devices or vehicle, data loss, malfunctions, or consequences affecting vehicle safety when using this mod. The user is responsible for installation, compatibility checks, operation and recovery.
 
-![Yandex Maps between the gauges, media title and artwork on the left, maneuver and distance on the right](docs/images/aid-yandex-media.jpg)
+![Yandex Maps and a 60 km/h speed-limit sign on AID, with media artwork and turn guidance](docs/images/aid-yandex-media.jpg)
 
 ## Features
 
 - **Android Auto map on AID:** a separate map view alongside the main HU interface. Google Maps, Yandex Maps and Waze are demonstrated below.
+- **Yandex Maps speed limit on AID 10:** the mod reads the sign while the Yandex Maps speed widget is visible on the head unit's main Android Auto screen in full view or split view. This Android Auto connection carries no separate speed-limit value from the phone.
 - **Factory navigation guidance:** maneuver arrows and distance to the next turn in the cluster's own widgets.
 - **Route information:** remaining time and distance when the navigation app supplies the required data, demonstrated with Google Maps.
 - **Media information and artwork:** Android Auto track title, artist and album artwork in factory media widgets.
@@ -58,12 +59,10 @@ Find your HU profile and mod version in the matrix. Open the linked test report 
 ## Install, update or remove
 
 1. Check the combination and prerequisites above, then read the [user guide](docs/en/PROJECT-user-guide.md).
-2. Read the latest release notes for supported profiles and upgrade steps. Download the SD ZIP if it is available as a release asset, or build it from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+2. Read the notes for your release and download its SD ZIP when available. You can also build the package from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
 
 If the package offers a choice of video profiles for your HU, use the compatibility matrix to check which option has been tested with your AID. [Configuration guide](docs/en/PROJECT-user-guide.md#configuration)
-
-The reference combination passed clean installation and automatic basic diagnostics in the vehicle. Update, two-phase removal and reinstall were also tested on the stand. [Vehicle and bench test details](docs/en/PROJECT-validation-summary.md#compat-0006)
 
 ## In the vehicle
 

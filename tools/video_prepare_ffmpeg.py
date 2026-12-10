@@ -14,6 +14,13 @@ from build_video import PROJECT, digest, require_new_output
 RELEASE = "ffmpeg-6.1.5"
 ARCHIVE_SHA256 = "b8c8e926b948c14df1264cd0beac1c773df9170ac9cac97bdf1275cd3d385902"
 PATCH = PROJECT / "src/video/ffmpeg/qnx-cpu-and-neon-dispatch.patch"
+NEON_PATCH_DIR = PATCH.parent / "neon"
+NEON_PATCHES = (
+    "restore-neon-dispatch.patch",
+    "ffmpeg_qnx_aligned.patch",
+    "ffmpeg_intra_neon.patch",
+    "ffmpeg_deblock_skip.patch",
+)
 ADAPTED_SOURCES = {  # Includes the dated modification notices in the patch.
     "libavutil/arm/cpu.c": "d2a565be27722ec26f5bd7447fce69c5b051ea86ef1fafa247ffedae5da6df52",
     "libavcodec/arm/h264chroma_init_arm.c": "3f3aa67e3bd5480b0aeff8aea5518df4c135d3269c2a032dda36c9c9821d4b88",
@@ -26,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path, help=f"original {RELEASE}.tar.gz")
     parser.add_argument("--out", required=True, type=Path, help="new directory outside the project")
+    parser.add_argument("--historical", action="store_true", help="prepare the original 0.0.3 decoder sources")
     args = parser.parse_args()
     try:
         out = require_new_output(args.out, PROJECT)
@@ -39,6 +47,10 @@ def main():
         for source, expected in ADAPTED_SOURCES.items():
             if digest(tree / source) != expected:
                 raise ValueError(f"adapted source does not match the pinned tree: {source}")
+        if not args.historical:
+            for name in NEON_PATCHES:
+                subprocess.run(["patch", "-f", "-F", "0", "-p1", "-i", NEON_PATCH_DIR / name],
+                               cwd=tree, check=True)
         print(tree)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

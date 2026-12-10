@@ -35,6 +35,9 @@ typedef unsigned long UL;
 
 #include "gfx_codec.h"
 #include "gfx_reply.h"
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+#include "gfx_control_priority.h"
+#endif
 #include "../../sender/src-mapped/live_map.h"
 #include "../../sender/src-mapped/permanent_control.h"
 #include "../../../common/bounded_ring.h"
@@ -56,6 +59,15 @@ static int navsd_d6_forward_allowed(void);
 static int navsd_map_wait_allowed(void);
 static void navsd_cleanup_begin(void);
 static void navsd_cleanup_mode(void);
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+static void ns_owner_service(void);
+static int ns_owner_before_ccf(int read_only);
+static int ns_owner_ccf_unsubmitted(void);
+static int ns_owner_allocator_reply(const U8 *,unsigned);
+static void ns_owner_cm_remove_terminal(void);
+static int ns_owner_raw_deallocate(const U8 *,unsigned);
+static void ns_owner_bind_graph(void);
+#endif
 static void navram_poll(void);
 static void navram_map_observed(void);
 static void ns_permanent_playing(void);
@@ -346,6 +358,10 @@ static void result_write(int rc, unsigned matched, unsigned err) {
  * earlier session carries a dead nonce and never re-admits. */
 static int g_admitted;
 static unsigned g_tx_active;
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+static unsigned g_control_rx_ms, g_control_rx_max_ms, g_control_work_max_ms;
+static unsigned g_control_rx_returned_at;
+#endif
 static unsigned g_paused,g_pause_at,g_resumes;
 static unsigned g_tx_terminal,g_rev;
 static struct aa_perm_mapping perm_control;
@@ -1003,12 +1019,26 @@ static unsigned collect(unsigned win_ms, struct req *r) {
     for (unsigned it = 0; it < iters; it++) {
 #if defined(NAV_FULL_IMAGE)
         if (!perm_cleanup_only) navram_poll();
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+        ns_owner_service();
+#endif
         if(navsd_abort_requested()||!perm_service_playing())break;
         if(perm_enabled&&r&&r->fn==0x321&&!navsd_map_wait_allowed())break;
 #endif
         if (g_clock_bad) { slog("recv abort clock errno", (unsigned)g_clock_errno, 0, 0); break; }
         if (it && now_ms() - t0 >= win_ms) break;
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+        unsigned recv_started = now_ms();
+        if (g_control_rx_returned_at && recv_started - g_control_rx_returned_at > g_control_work_max_ms)
+            g_control_work_max_ms = recv_started - g_control_rx_returned_at;
+#endif
         void *m = g.sal_recv(100u); /* cooperative ANV1 publication at <=100ms */
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+        g_control_rx_returned_at = now_ms();
+        g_control_rx_ms = g_control_rx_returned_at - recv_started;
+        if (g_control_rx_ms > g_control_rx_max_ms)
+            g_control_rx_max_ms = g_control_rx_ms;
+#endif
         if (!m) continue;
         struct msg_view v;
         if (!msg_read(m, &v)) continue;
@@ -1432,6 +1462,9 @@ static void d6_observe_cleanup_presence(const struct gfx_view *ev, unsigned sour
                                         const U8 *packet, unsigned size)
 {
     if (!d6_close_needs_presence || !d6_close_probe.active || !g_peer_ok ||
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+        ev->inst != 1 ||
+#endif
         now_ms() - d6_close_probe_at >= PROBE_WAIT_MS ||
         ev->node != g_peer_node || ev->handle != g_peer_handle ||
         ev->operation != 12 || ev->payload_len != 1 || ev->payload[0] > 1 ||
@@ -1446,6 +1479,9 @@ static void d6_cleanup_close_step(void)
 {
     if (!perm_cleanup_route() || d6_parked[D6_CONNECT].active ||
         d6_parked[D6_DISCONNECT].active) return;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (!ns_owner_ccf_unsubmitted() || !ns_owner_before_ccf(1)) return;
+#endif
     if (d6_close_needs_presence) {
         unsigned now = now_ms();
         if (d6_close_probe_attempted && now - d6_close_probe_at < PROBE_WAIT_MS) return;
@@ -1525,6 +1561,13 @@ static void release_connection(void) {
     }
     if (perm_enabled && (d6_close_required || d6_parked[D6_CONNECT].active ||
                          d6_parked[D6_DISCONNECT].active)) return;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (perm_enabled && !ns_owner_ccf_unsubmitted()) return;
+    if (perm_enabled && !ns_owner_before_ccf(0)) {
+        d6_close_required = perm_d6_unsettled = 1;
+        return;
+    }
+#endif
 #endif
     struct req disc = { .fn = 0xccf };
     if (!d6_begin_method(&disc)) {
@@ -2130,6 +2173,13 @@ static int publish_endpoint(void){
 }
 static void fsm_trampoline(void *arg) {
     (void)arg;
+#ifdef AIDNAV_GFX_CONTROL_PRIORITY
+    if (perm_enabled) {
+        struct gfx_control_priority priority = gfx_control_raise_priority(AIDNAV_GFX_CONTROL_PRIORITY);
+        slog("CONTROL_THREAD_PRIORITY", (unsigned)priority.before, "effective", (unsigned)priority.after);
+        slog("CONTROL_THREAD_POLICY", (unsigned)priority.policy, "error", (unsigned)priority.error);
+    }
+#endif
 #if defined(NAVSOURCE_CLIENT)||defined(NAVSD_CLIENT)
     fsm_rc = nav_source_probe();
 #else

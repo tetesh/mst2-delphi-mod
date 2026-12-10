@@ -24,7 +24,7 @@ Use the part number, software version, and hardware revision when choosing codin
 | Bench test running original code | How the code under test behaved with the supplied inputs. A test of original `SW1703` code establishes behavior for that version under the conditions tested. |
 | Bench test with substitutions | How the code under test behaved with an explicit input or a replacement component. For example, if the harness injected an activation event, the test starts at that event. |
 
-The initial CarScanner screen showed the bit cleared, and the operation history recorded a change to that bit alone. The owner reported the new byte value and the appearance of the Compass menu. A full, independent module read after the write was not documented.
+The initial CarScanner screen showed the bit cleared, and the operation history recorded a change to that bit alone. The vehicle test report records the new byte value and the appearance of the Compass menu. A full, independent module read after the write was not documented.
 
 - [Enable Compass in CarScanner](AID-5NA920790D-02-coding-carscanner.md)
 - [Head-unit communication and map startup](AID-5NA920790D-03-protocol-and-map-startup.md)

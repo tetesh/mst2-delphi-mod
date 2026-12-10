@@ -18,6 +18,52 @@ import package_sd
 
 
 class ReleaseInputTests(unittest.TestCase):
+    def test_speed_limit_control_requires_portable_aid10(self):
+        profile = 'delphi-mst2-eu-vw-p0879d-std2plus-variant-17263'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            run = subprocess.run([
+                sys.executable, '-B', ROOT / 'tools/build.py', '--profile', profile,
+                '--portable', '--video-profile', 'aid-12', '--without-speed-limit',
+                '--config', path / 'config.json', '--output', path / 'output',
+            ], capture_output=True, text=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn('--without-speed-limit requires the portable AID 10 profile', run.stderr)
+            self.assertFalse((path / 'output').exists())
+
+    def test_public_profiles_offer_aid_12_with_aid_10_as_default(self):
+        profiles = sorted((ROOT / 'profiles').glob('*/build.json'))
+        self.assertEqual(len(profiles), 3)
+        for path in profiles:
+            binding = json.loads(path.read_text())
+            with self.subTest(profile=binding['profile_id']):
+                self.assertEqual(build.select_video_profile(binding), 'aid-10')
+                self.assertEqual(build.select_video_profile(binding, 'aid-12'), 'aid-12')
+
+    def test_aid_12_requires_a_complete_set_of_matching_launcher_and_video_assets(self):
+        launchers = {'/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most'}
+        assets = launchers | {
+            '/extbin/aavideo/test.ts', build.AA_PROBE,
+            build.RUNTIME + '/aa-live-codec', build.RUNTIME + '/runtime.pins.sh',
+        }
+        shared = '/extbin/aavideo/test.meta'
+        paths = sorted(assets | {shared})
+        base = {'id': 'test-hu', 'deactivate_paths': list(launchers),
+                'files': [{'path': path, 'sha256': '0' * 64, 'mode': '0755'} for path in paths]}
+
+        def candidate(changes):
+            return {**base, 'files': [{**entry, 'sha256': '1' * 64} if entry['path'] in changes
+                                      else entry for entry in base['files']]}
+
+        self.assertEqual(package_sd.video_asset_overrides(base, candidate(assets), 'aid-12').keys(), assets)
+        with self.assertRaisesRegex(ValueError, 'complete video asset set'):
+            package_sd.video_asset_overrides(base, candidate(assets - launchers), 'aid-12')
+        with self.assertRaisesRegex(ValueError, 'changes a shared file'):
+            package_sd.video_asset_overrides(base, candidate(assets | {shared}), 'aid-12')
+        base['deactivate_paths'].append(build.AA_PROBE)
+        with self.assertRaisesRegex(ValueError, 'changes a shared file'):
+            package_sd.video_asset_overrides(base, candidate(assets), 'aid-12')
+
     def test_package_groups_video_builds_under_one_hu_identity(self):
         hu = 'test-hu'
         default = 'default-aid'
@@ -36,7 +82,7 @@ class ReleaseInputTests(unittest.TestCase):
                        'video_profiles': [default, alternative]}
             videos = root / 'video-profiles'
             videos.mkdir()
-            example = json.loads(next((ROOT / 'video-profiles').glob('aid-*.json')).read_text())
+            example = json.loads((ROOT / 'video-profiles/aid-10.json').read_text())
 
             def fixture(video, changed=clip):
                 (videos / (video + '.json')).write_text(json.dumps({**example, 'id': video}))

@@ -349,6 +349,16 @@
       "max_bytes": 128,
       "required": false,
       "fault_trigger": true
+    },
+    {
+      "id": "pes-timing",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-pes-timing.status",
+      "level": "debug",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
     }
   ]
 }

@@ -13,7 +13,7 @@ import sys
 import tarfile
 
 sys.dont_write_bytecode = True
-from build_video import FFMPEG_PINS, PROJECT, digest, require_new_output
+from build_video import FFMPEG_PINS, PORTABLE_ARCHIVE_PINS, PROJECT, digest, require_new_output
 from video_prepare_ffmpeg import ARCHIVE_SHA256, RELEASE
 
 
@@ -53,21 +53,24 @@ def historical_configuration(path):
     return match[1]
 
 
-def configure_arguments(cc, assembler, binutils, prefix):
+def configure_arguments(cc, assembler, binutils, prefix, *, historical=False):
+    components = list(FFMPEG_COMPONENT_FLAGS)
+    if not historical:
+        components.insert(components.index("--enable-gpl") + 1, "--enable-version3")
     return [
         f"--cc={cc}", f"--as={assembler}", f"--ld={cc}",
         *(f"--{name}={binutils}arm-none-eabi-{name}" for name in ("ar", "nm", "ranlib", "strip")),
         *FFMPEG_TARGET_FLAGS,
         f"--extra-cflags=-I{prefix}/include", f"--extra-ldflags=-L{prefix}/lib",
-        *FFMPEG_COMPONENT_FLAGS,
+        *components,
     ]
 
 
-def record_configuration(tree, metadata):
+def record_configuration(tree, metadata, *, historical=False):
     config = tree / "config.h"
     text = config.read_text()
     required = {
-        "CONFIG_GPL": 1, "CONFIG_NONFREE": 0, "CONFIG_GPLV3": 0,
+        "CONFIG_GPL": 1, "CONFIG_NONFREE": 0, "CONFIG_GPLV3": int(not historical),
         "HAVE_NEON": 1, "HAVE_NEON_EXTERNAL": 1, "HAVE_NEON_INLINE": 0,
         "HAVE_FAST_UNALIGNED": 0,
     }
@@ -105,8 +108,12 @@ def build(args, out, upstream, reference, log):
     }
     run([env["MST2_ARM_GCC"], "--version"], out, env, log)
     run([env["AR"], "--version"], out, env, log)
-    run([sys.executable, "-B", TOOLS / "video_prepare_ffmpeg.py",
-         "--archive", args.archive.resolve(), "--out", out / "sources"], out, env, log)
+    historical = reference is not None
+    prepare = [sys.executable, "-B", TOOLS / "video_prepare_ffmpeg.py",
+               "--archive", args.archive.resolve(), "--out", out / "sources"]
+    if historical:
+        prepare.append("--historical")
+    run(prepare, out, env, log)
 
     with tarfile.open(args.x264_archive, "r:bz2") as archive:
         archive.extractall(path=out / "sources", filter="data")
@@ -135,10 +142,11 @@ def build(args, out, upstream, reference, log):
     ffmpeg = out / "sources" / RELEASE
     ffmpeg_env = {key: value for key, value in env.items() if key not in ("CC", "AR", "RANLIB")}
     ffmpeg_env.update(PKG_CONFIG_LIBDIR=str(prefix / "lib/pkgconfig"), PKG_CONFIG_PATH="")
-    options = configure_arguments(cc, assembler, f"{compiler}/", prefix)
+    options = configure_arguments(cc, assembler, f"{compiler}/", prefix, historical=historical)
     run(["./configure", *options], ffmpeg, ffmpeg_env, log)
-    neutral = shlex.join(configure_arguments("qnx_cc.sh", "qnx-neon-as.sh", "", "x264-prefix"))
-    record_configuration(ffmpeg, reference or json.dumps(neutral))
+    neutral = shlex.join(configure_arguments("qnx_cc.sh", "qnx-neon-as.sh", "", "x264-prefix",
+                                             historical=historical))
+    record_configuration(ffmpeg, reference or json.dumps(neutral), historical=historical)
     run(["make", f"-j{args.jobs}", *ARCHIVES], ffmpeg, ffmpeg_env, log)
     pins = {}
     for name, expected in FFMPEG_PINS.items():
@@ -155,8 +163,9 @@ def build(args, out, upstream, reference, log):
     (out / "BUILD.json").write_text(json.dumps(receipt, indent=2) + "\n")
     for path in ARCHIVES:
         print(f"{pins[path]['sha256']}  {path}")
-    if reference and not receipt["all_historical_ffmpeg_input_pins_match"]:
-        raise ValueError("historical FFmpeg input comparison failed; see BUILD.json")
+    expected_inputs = FFMPEG_PINS if historical else FFMPEG_PINS | PORTABLE_ARCHIVE_PINS
+    if any(pins[name]["sha256"] != expected for name, expected in expected_inputs.items()):
+        raise ValueError("FFmpeg input comparison failed; see BUILD.json")
     print(ffmpeg)
 
 

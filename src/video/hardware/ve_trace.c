@@ -29,6 +29,18 @@ int64_t ve_elapsed_ms(uint64_t started)
     return (int64_t)(now - started);
 }
 
+#if HWVE_WORKER_DIAGNOSTICS
+uint64_t ve_now_ns(void)
+{
+    const uint64_t ns_per_second = UINT64_C(1000000000);
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) || (uint64_t)ts.tv_nsec >= ns_per_second ||
+        (uint64_t)ts.tv_sec >= UINT64_MAX / ns_per_second)
+        return 0;
+    return (uint64_t)ts.tv_sec * ns_per_second + (uint64_t)ts.tv_nsec;
+}
+#endif
+
 void ve_trace(FILE *log, const char *format, ...)
 {
     uint64_t now;

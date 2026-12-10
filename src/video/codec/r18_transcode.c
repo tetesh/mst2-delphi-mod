@@ -1,13 +1,21 @@
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include "r18_transcode.h"
 
 #include "h264_annexb_r22.h"
 #include "hwve.h"
-#include "r22_layout.h"
+#include "r18_nv12.h"
+#if AID10_SPEED_LIMIT
+#include "bounded_ring.h"
+#include "speed_sign.h"
+#endif
 
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,16 +26,23 @@
 #include <libavutil/log.h>
 
 enum {
-    OUTPUT_W = R22_LAYOUT_OUTPUT_WIDTH, OUTPUT_H = R22_LAYOUT_OUTPUT_HEIGHT, OUTPUT_FPS = 25,
-    OUTPUT_CODED_W = 1024, OUTPUT_CODED_H = 384,
+    OUTPUT_W = R22_LAYOUT_OUTPUT_WIDTH, OUTPUT_H = R22_LAYOUT_OUTPUT_HEIGHT,
+    OUTPUT_CODED_W = R22_LAYOUT_CODED_WIDTH, OUTPUT_CODED_H = R22_LAYOUT_CODED_HEIGHT,
+    OUTPUT_FPS = AID_VIDEO_800X480 ? 25 : 20,
     WIDE_W = R22_LAYOUT_INPUT_WIDTH, WIDE_H = R22_LAYOUT_INPUT_HEIGHT,
     FRAME_NS = 1000000000 / OUTPUT_FPS,
     CONFIG_MAX = 16384, OUTPUT_SLOTS = 4,
-    VE_BITRATE = 5000000, VE_TIMEOUT_MS = 500, VE_LOG_SESSIONS = 4
+    VE_BITRATE = AID_VIDEO_800X480 ? 5000000 : 6000000,
+    VE_TIMEOUT_MS = 500, VE_LOG_SESSIONS = 4,
+    WORKER_START_TIMEOUT_SECONDS = 5
 };
 
 #define HWVE_LIBRARY "/extbin/apps/lib/libScreenStream.so"
 #define HWVE_LEASE "/dev/shmem/iva-hd-encoder.lease"
+
+#ifndef R18_VE_CALLER_TARGET_PRIORITY
+#define R18_VE_CALLER_TARGET_PRIORITY 0
+#endif
 
 struct input_frame {
     uint32_t ticket;
@@ -37,20 +52,52 @@ struct input_frame {
     uint8_t data[R18_TRANSCODE_INPUT_MAX];
 };
 
-struct pipeline {
+struct decoder_state {
     AVCodecContext *decoder;
-    AVFrame *decoded, *canvas;
+    AVFrame *decoded, *candidate;
+    uint64_t first_capture, last_capture, last_decoded, next_tick, recovery_ns;
+    unsigned decoded_any;
+};
+
+struct encoder_state {
     struct hwve *encoder;
     struct aa_h264_headers headers;
     struct aa_h264_au au;
-    uint64_t first_capture, last_capture, last_decoded, next_tick;
-    unsigned decoded_any, encoded;
+#if AID10_SPEED_LIMIT
+    struct speed_sign speed_sign;
+    struct aa_ring_speed_cache speed_cache;
+#endif
+    unsigned encoded;
 };
 
 struct transcode_epoch {
-    uint64_t input, output;
+    uint64_t input, output, encoder_reset, recovery_ns;
     uint32_t phone_generation;
 };
+
+struct frame_timing {
+    uint32_t selection;
+    unsigned stages;
+    uint64_t elapsed_ns[R18_TIMING_STAGES];
+    uint64_t cpu_started, cpu_decode_ns;
+    unsigned replaced;
+#if HWVE_WORKER_DIAGNOSTICS
+    struct hwve_frame_timing ve;
+    uint32_t ve_bytes;
+    unsigned ve_idr;
+#endif
+};
+
+struct encode_frame {
+    AVFrame *picture;
+    uint64_t captured_ns, queued_ns;
+    uint32_t ticket, timing_selection;
+    int ready, canceled;
+};
+
+/* The target FFmpeg build has no pthread support. Serialize the codec and
+ * parser calls (not VE calls) that can reach shared FFmpeg state. */
+static pthread_mutex_t ffmpeg_lock = PTHREAD_MUTEX_INITIALIZER;
 
 enum failure_scope { FAIL_INPUT, FAIL_OUTPUT, FAIL_UNSAFE };
 enum frame_state { FRAME_IDLE, FRAME_QUEUED, FRAME_RUNNING, FRAME_COMPLETE };
@@ -59,12 +106,22 @@ struct r18_transcode {
     pthread_mutex_t lock;
     pthread_cond_t wake;
     pthread_t thread;
+    pthread_cond_t encode_wake;
+    pthread_t encode_thread;
     char *worker_path;
 
     struct transcode_epoch epoch;
     uint32_t generation, quarantine_reported_generation;
     struct aa_h264_snapshot h264;
-    int stopping, submitted;
+    uint32_t timing_selection; /* Accessed atomically. */
+    struct r18_codec_timing timing;
+#if R18_DECODER_TARGET_PRIORITY
+    struct r18_thread_priority decoder_priority, caller_priority;
+#endif
+#if AID10_SPEED_LIMIT
+    const struct aa_ring *speed_limit_source;
+#endif
+    int ready, stopping, destroy_on_exit, submitted;
     const char *failure_stage, *quarantine_stage;
     int failure_error, quarantine_error;
 
@@ -74,13 +131,21 @@ struct r18_transcode {
     enum frame_state frame_state;
     struct r18_transcode_completion completion;
     struct r18_transcode_au output[OUTPUT_SLOTS];
-    unsigned output_head, output_count;
+    unsigned output_head, output_count, output_room;
+    uint64_t completed_recovery_ns;
 
-    /* Worker-only state. One extra prefix allows config to be prepended to a
-     * full-size phone AU without truncating it or relying on input padding. */
-    struct pipeline codec;
-    unsigned logged_sessions;
+    /* The VE thread borrows one immutable frame and returns it here. It
+     * cannot take another until the decoder has released that reference. */
+    struct encode_frame pending_encode;
+    AVFrame *returned_picture;
+
+    /* Decoder-only; the prefix allows config before a full-size phone AU. */
+    struct decoder_state decoder;
     uint8_t packet[R18_TRANSCODE_INPUT_MAX + CONFIG_MAX + AV_INPUT_BUFFER_PADDING_SIZE];
+
+    /* VE-only: one hardware input, one Annex B chain, same output FIFO. */
+    struct encoder_state codec;
+    unsigned logged_sessions;
     uint8_t inspect[R18_TRANSCODE_AU_MAX + AV_INPUT_BUFFER_PADDING_SIZE];
 };
 
@@ -119,10 +184,120 @@ static int same_epoch(struct transcode_epoch a, struct transcode_epoch b)
     return a.input == b.input && a.output == b.output;
 }
 
-static void fence_output(struct r18_transcode *worker)
+/* Thread CPU time, to separate "decoder working" from "decoder waiting for
+ * the single core". Returns 0 where the platform lacks a thread CPU clock. */
+uint64_t __attribute__((weak, noinline)) decode_cpu_ns(void)
+{
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    struct timespec ts;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 && ts.tv_nsec < 1000000000L)
+        return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
+    return 0;
+}
+
+static uint64_t timing_start(const struct frame_timing *timing)
+{
+    return timing->selection ? aa_debug_timing_now_ns() : 0;
+}
+
+static void timing_end(struct frame_timing *timing, enum r18_timing_stage stage,
+                       uint64_t started)
+{
+    if (!started)
+        return;
+    uint64_t now = aa_debug_timing_now_ns();
+    if (now < started)
+        return;
+    timing->elapsed_ns[stage] += now - started;
+    timing->stages |= 1u << stage;
+    if (stage == R18_TIMING_DECODE && timing->cpu_started) {
+        uint64_t cpu = decode_cpu_ns();
+        if (cpu >= timing->cpu_started)
+            timing->cpu_decode_ns += cpu - timing->cpu_started;
+        timing->cpu_started = 0;
+    }
+}
+
+static void timing_cpu_start(struct frame_timing *timing)
+{
+    timing->cpu_started = decode_cpu_ns();
+}
+
+#if HWVE_WORKER_DIAGNOSTICS
+static void record_ve_timing(struct r18_codec_timing *timing, uint32_t ticket,
+                             const struct frame_timing *sample)
+{
+    const struct hwve_frame_timing *ve = &sample->ve;
+    timing->ve_priority_policy = ve->priority_policy;
+    timing->ve_priority_before = ve->priority_before;
+    timing->ve_priority_after = ve->priority_after;
+    timing->ve_priority_error = ve->priority_error;
+    if (ve->queue_ns + ve->service_ns + ve->return_ns <=
+        timing->ve_worst.queue_ns + timing->ve_worst.service_ns + timing->ve_worst.return_ns)
+        return;
+    timing->ve_worst.ticket = ticket;
+    timing->ve_worst.idr = sample->ve_idr;
+    timing->ve_worst.bytes = sample->ve_bytes;
+    timing->ve_worst.queue_ns = ve->queue_ns;
+    timing->ve_worst.service_ns = ve->service_ns;
+    timing->ve_worst.return_ns = ve->return_ns;
+    timing->ve_worst.detail_valid = ve->detail_valid;
+    timing->ve_worst.easylink_wait_ns = ve->easylink_wait_ns;
+    timing->ve_worst.codec_wake_ns = ve->codec_wake_ns;
+}
+#endif
+
+/* Both workers merge into the same bounded report under the mutex. The
+ * last-stage mask describes whichever ticket reported most recently. */
+static void record_frame_timing(struct r18_transcode *worker, struct transcode_epoch epoch,
+                                uint32_t ticket, const struct frame_timing *sample)
+{
+    if ((!sample->stages && !sample->replaced) || !sample->selection ||
+        !same_epoch(worker->epoch, epoch) ||
+        sample->selection != __atomic_load_n(&worker->timing_selection, __ATOMIC_ACQUIRE))
+        return;
+    struct r18_codec_timing *timing = &worker->timing;
+    if (timing->selection != sample->selection || timing->generation != epoch.phone_generation) {
+        *timing = (struct r18_codec_timing){
+            .selection = sample->selection, .generation = epoch.phone_generation
+        };
+    }
+    if (!timing->last_stages || timing->ticket != ticket) {
+        timing->ticket = ticket;
+        timing->last_stages = 0;
+        memset(timing->last_ns, 0, sizeof(timing->last_ns));
+    }
+    timing->last_stages |= sample->stages;
+    if ((sample->stages & (1u << R18_TIMING_DECODE)) && sample->cpu_decode_ns)
+        aa_debug_timing_add(&timing->decode_cpu, sample->cpu_decode_ns);
+    for (unsigned i = 0; i < R18_TIMING_STAGES; ++i) {
+        if (sample->stages & (1u << i)) {
+            timing->last_ns[i] = sample->elapsed_ns[i];
+            aa_debug_timing_add(&timing->stages[i], sample->elapsed_ns[i]);
+        }
+    }
+#if HWVE_WORKER_DIAGNOSTICS
+    if (sample->ve.valid)
+        record_ve_timing(timing, ticket, sample);
+#endif
+    timing->replaced = sample->replaced > UINT32_MAX - timing->replaced ?
+        UINT32_MAX : timing->replaced + sample->replaced;
+}
+
+static void fence_output(struct r18_transcode *worker, uint64_t recovery_ns, int reset_encoder)
 {
     ++worker->epoch.output;
+    if (reset_encoder)
+        ++worker->epoch.encoder_reset;
+    worker->epoch.recovery_ns = recovery_ns;
+    worker->completed_recovery_ns = 0;
     worker->output_head = worker->output_count = 0;
+    if (worker->pending_encode.picture) {
+        worker->pending_encode.ready = 0;
+        worker->pending_encode.canceled = 1;
+    }
+    pthread_cond_signal(&worker->encode_wake);
     pthread_cond_signal(&worker->wake);
 }
 
@@ -130,14 +305,14 @@ static void fence_input(struct r18_transcode *worker)
 {
     ++worker->epoch.input;
     worker->submitted = 0;
-    fence_output(worker);
+    fence_output(worker, 0, 1);
 }
 
 static void discontinue(struct r18_transcode *worker, const char *stage, int error,
                          enum failure_scope scope)
 {
     if (scope == FAIL_OUTPUT)
-        fence_output(worker);
+        fence_output(worker, worker->epoch.recovery_ns, 1);
     else
         fence_input(worker);
     if (!worker->failure_stage) {
@@ -146,15 +321,15 @@ static void discontinue(struct r18_transcode *worker, const char *stage, int err
     }
 }
 
-static int codec_open(struct pipeline *codec)
+static int decoder_open(struct decoder_state *codec)
 {
     const AVCodec *decoder = avcodec_find_decoder(AV_CODEC_ID_H264);
     if (!decoder)
         return AVERROR(ENOENT);
     codec->decoder = avcodec_alloc_context3(decoder);
     codec->decoded = av_frame_alloc();
-    codec->canvas = av_frame_alloc();
-    if (!codec->decoder || !codec->decoded || !codec->canvas)
+    codec->candidate = av_frame_alloc();
+    if (!codec->decoder || !codec->decoded || !codec->candidate)
         return AVERROR(ENOMEM);
 
     /* Faults reach the engine via poll. Keep repeated malformed AUs from
@@ -169,83 +344,34 @@ static int codec_open(struct pipeline *codec)
     if (rc < 0)
         return rc;
 
-    codec->canvas->format = AV_PIX_FMT_YUV420P;
-    codec->canvas->width = OUTPUT_W;
-    codec->canvas->height = OUTPUT_H;
-    return av_frame_get_buffer(codec->canvas, 32);
+    return 0;
 }
 
-static int encoder_close(struct pipeline *codec)
+static int encoder_close(struct encoder_state *codec)
 {
     int rc = codec->encoder ? hwve_close(codec->encoder) : 0;
     codec->encoder = NULL;
     memset(&codec->headers, 0, sizeof(codec->headers));
     codec->encoded = 0;
-    codec->next_tick = 0;
     return rc;
 }
 
-static int codec_close(struct pipeline *codec)
+static void decoder_close(struct decoder_state *codec)
 {
-    int rc = encoder_close(codec);
+    pthread_mutex_lock(&ffmpeg_lock);
     av_frame_free(&codec->decoded);
-    av_frame_free(&codec->canvas);
+    av_frame_free(&codec->candidate);
     avcodec_free_context(&codec->decoder);
+    pthread_mutex_unlock(&ffmpeg_lock);
     memset(codec, 0, sizeof(*codec));
-    return rc;
 }
 
-/* Copy all source luma at its original scale. With an odd crop origin, each
- * output chroma sample lies halfway between two source samples vertically. */
-static int make_picture(struct pipeline *codec)
-{
-    AVFrame *input = codec->decoded, *output = codec->canvas;
-    int rc = av_frame_make_writable(output);
-    if (rc < 0)
-        return rc;
-    for (int plane = 0; plane < 3; ++plane) {
-        unsigned shift = plane != 0;
-        unsigned width = OUTPUT_W >> shift, height = OUTPUT_H >> shift;
-        unsigned cols = R22_LAYOUT_CONTENT_WIDTH >> shift, rows = R22_LAYOUT_CONTENT_HEIGHT >> shift;
-        unsigned half_chroma_phase = shift && (R22_LAYOUT_SOURCE_Y & 1u);
-        unsigned dst_x = R22_LAYOUT_DEST_X >> shift, dst_y = R22_LAYOUT_DEST_Y >> shift;
-        int black = plane ? R22_LAYOUT_BLACK_UV : R22_LAYOUT_BLACK_Y;
-        if (!input->data[plane] || !output->data[plane] ||
-            input->linesize[plane] < input->width >> shift ||
-            output->linesize[plane] < (int)width)
-            return AVERROR_INVALIDDATA;
-        unsigned src_stride = (unsigned)input->linesize[plane];
-        unsigned dst_stride = (unsigned)output->linesize[plane];
-        const uint8_t *src = input->data[plane] + (R22_LAYOUT_SOURCE_Y >> shift) * src_stride +
-                             (R22_LAYOUT_SOURCE_X >> shift);
-        uint8_t *dst = output->data[plane];
-        for (unsigned row = 0; row < height; ++row, dst += dst_stride) {
-            if (row < dst_y || row >= dst_y + rows) {
-                memset(dst, black, width);
-                continue;
-            }
-            memset(dst, black, dst_x);
-            uint8_t *pixels = dst + dst_x;
-            if (half_chroma_phase) {
-                const uint8_t *next = src + src_stride;
-                for (unsigned x = 0; x < cols; ++x)
-                    pixels[x] = (uint8_t)(((unsigned)src[x] + next[x] + 1u) >> 1);
-            } else {
-                memcpy(pixels, src, cols);
-            }
-            memset(dst + dst_x + cols, black, width - dst_x - cols);
-            src += src_stride;
-        }
-    }
-    return 0;
-}
-
-static int eligible(struct r18_transcode *worker, struct transcode_epoch epoch)
+static int output_current(struct r18_transcode *worker, struct transcode_epoch epoch)
 {
     pthread_mutex_lock(&worker->lock);
-    int eligible = same_epoch(worker->epoch, epoch) && worker->output_count < OUTPUT_SLOTS;
+    int current = same_epoch(worker->epoch, epoch);
     pthread_mutex_unlock(&worker->lock);
-    return eligible;
+    return current;
 }
 
 /* R13 normalization checks visible geometry. A second check on every IDR
@@ -365,11 +491,40 @@ static void record_h264_rejection(struct r18_transcode *worker, struct transcode
     pthread_mutex_unlock(&worker->lock);
 }
 
-static int encode_picture(struct r18_transcode *worker, struct transcode_epoch epoch,
-                          const char **stage, enum failure_scope *scope)
+#if AID10_SPEED_LIMIT
+static void apply_speed_sign(struct r18_transcode *worker, uint32_t generation,
+                             uint8_t *nv12, size_t stride)
 {
-    struct pipeline *codec = &worker->codec;
-    AVFrame *picture = codec->canvas;
+    const struct aa_ring *source = __atomic_load_n(&worker->speed_limit_source, __ATOMIC_ACQUIRE);
+    struct timespec time;
+    if (!source || !generation || clock_gettime(CLOCK_MONOTONIC, &time) != 0)
+        return;
+    uint64_t now_ms = (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
+    unsigned kmh = aa_ring_speed_limit_read(source, generation, now_ms,
+                                            &worker->codec.speed_cache);
+    if (!kmh)
+        return;
+    const struct speed_sign_surface surface = {
+        .width = OUTPUT_W, .height = OUTPUT_H,
+        .pixels = {nv12, nv12 + stride * OUTPUT_H, nv12 + stride * OUTPUT_H + 1},
+        .stride = {stride, stride, stride},
+        .interleaved_chroma = 1,
+    };
+    speed_sign_bake(&worker->codec.speed_sign, &surface, kmh);
+}
+
+void r18_transcode_set_speed_limit_source(struct r18_transcode *worker, const struct aa_ring *source)
+{
+    __atomic_store_n(&worker->speed_limit_source, source, __ATOMIC_RELEASE);
+}
+#endif
+
+static int encode_picture(struct r18_transcode *worker, struct transcode_epoch epoch,
+                          const AVFrame *picture,
+                          const char **stage, enum failure_scope *scope,
+                          struct frame_timing *timing, int recovery)
+{
+    struct encoder_state *codec = &worker->codec;
     struct hwve_packet packet = {0};
     *scope = FAIL_OUTPUT;
     if (!codec->encoder) {
@@ -386,20 +541,58 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
             .log = log
         };
         *stage = "ve_create";
+        uint64_t started = timing_start(timing);
         int rc = hwve_create(&codec->encoder, &config);
+        timing_end(timing, R18_TIMING_VE_OPEN, started);
         if (rc) {
             if (!access(HWVE_LEASE, F_OK) || errno != ENOENT)
                 *scope = FAIL_UNSAFE;
             return rc;
         }
     }
-    /* A generation may be fenced during the hardware open. */
-    if (!eligible(worker, epoch))
+    *stage = "ve_input";
+    size_t stride;
+    uint8_t *nv12 = hwve_input(codec->encoder, &stride);
+    if (!nv12)
+        return AVERROR(EIO);
+    const uint8_t *const planes[] = {picture->data[0], picture->data[1], picture->data[2]};
+    const size_t strides[] = {(size_t)picture->linesize[0], (size_t)picture->linesize[1],
+                              (size_t)picture->linesize[2]};
+    *stage = "make_picture";
+    uint64_t started = timing_start(timing);
+    int rc = r18_prepare_nv12(nv12, stride, planes, strides);
+    timing_end(timing, R18_TIMING_CANVAS, started);
+    if (rc < 0)
+        return rc;
+    /* A generation may be fenced during the hardware open or frame preparation. */
+    if (!output_current(worker, epoch))
         return 0;
     *stage = "ve_encode";
-    int rc = hwve_encode(codec->encoder, picture->data[0], (size_t)picture->linesize[0],
-                         picture->data[1], (size_t)picture->linesize[1],
-                         picture->data[2], (size_t)picture->linesize[2], &packet);
+    *scope = FAIL_OUTPUT;
+    started = timing_start(timing);
+#if AID10_SPEED_LIMIT
+    apply_speed_sign(worker, epoch.phone_generation, nv12, stride);
+#endif
+#if HWVE_WORKER_DIAGNOSTICS
+    rc = hwve_encode_timed(codec->encoder, recovery && codec->encoded != 0, &packet,
+                           timing->selection ? &timing->ve : NULL);
+    if (timing->ve.valid) {
+        timing->elapsed_ns[R18_TIMING_HWVE_QUEUE] = timing->ve.queue_ns;
+        timing->elapsed_ns[R18_TIMING_HWVE_SERVICE] = timing->ve.service_ns;
+        timing->elapsed_ns[R18_TIMING_HWVE_RETURN] = timing->ve.return_ns;
+        timing->stages |= (1u << R18_TIMING_HWVE_QUEUE) | (1u << R18_TIMING_HWVE_SERVICE) |
+                          (1u << R18_TIMING_HWVE_RETURN);
+        if (timing->ve.detail_valid) {
+            timing->elapsed_ns[R18_TIMING_HWVE_EASYLINK] = timing->ve.easylink_wait_ns;
+            timing->elapsed_ns[R18_TIMING_HWVE_CODEC_WAKE] = timing->ve.codec_wake_ns;
+            timing->stages |= (1u << R18_TIMING_HWVE_EASYLINK) |
+                              (1u << R18_TIMING_HWVE_CODEC_WAKE);
+        }
+    }
+#else
+    rc = hwve_encode(codec->encoder, recovery && codec->encoded != 0, &packet);
+#endif
+    timing_end(timing, R18_TIMING_VE_CALL, started);
     if (rc)
         return rc;
     *stage = "ve_frame_order";
@@ -411,17 +604,29 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
         record_h264_rejection(worker, epoch, &packet, &codec->au);
         return AVERROR_INVALIDDATA;
     }
+#if HWVE_WORKER_DIAGNOSTICS
+    if (timing->ve.valid) {
+        timing->ve_idr = codec->au.idr;
+        timing->ve_bytes = (uint32_t)packet.bytes;
+    }
+#endif
+    if (recovery && !codec->au.idr)
+        return AVERROR_INVALIDDATA;
     if (codec->au.idr) {
         memcpy(worker->inspect, codec->au.data, codec->au.size);
         memset(worker->inspect + codec->au.size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
         *stage = "ve_coded_geometry";
+        pthread_mutex_lock(&ffmpeg_lock);
         rc = check_coded_geometry(worker);
+        pthread_mutex_unlock(&ffmpeg_lock);
         if (rc)
             return rc;
     }
     if (codec->au.compatible_update) {
         *stage = "ve_annexb_contract";
+        pthread_mutex_lock(&ffmpeg_lock);
         rc = check_update_picture(worker);
+        pthread_mutex_unlock(&ffmpeg_lock);
         if (rc) {
             record_h264_rejection(worker, epoch, &packet, &codec->au);
             return rc;
@@ -431,34 +636,64 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
     return 1;
 }
 
-static void publish(struct r18_transcode *worker, struct transcode_epoch epoch, uint64_t captured_ns)
+/* Called under the mutex with a current epoch and a reserved FIFO slot. */
+static void publish(struct r18_transcode *worker, struct transcode_epoch epoch,
+                    uint64_t captured_ns, int recovery)
 {
     const struct aa_h264_au *result = &worker->codec.au;
-    pthread_mutex_lock(&worker->lock);
-    if (same_epoch(worker->epoch, epoch)) {
-        if (result->size > worker->h264.max_output_au_bytes)
-            worker->h264.max_output_au_bytes = (uint32_t)result->size;
-        if (result->compatible_update)
-            ++worker->h264.compatible_updates;
-        /* The sole encoder reserved room before work. Only poll can lower
-         * this count until the next encode. */
-        unsigned index = (worker->output_head + worker->output_count) % OUTPUT_SLOTS;
-        struct r18_transcode_au *out = &worker->output[index];
-        out->generation = worker->generation;
-        out->captured_ns = captured_ns;
-        out->size = result->size;
-        out->idr = result->idr;
-        memcpy(out->data, result->data, result->size);
-        ++worker->output_count;
+    if (result->size > worker->h264.max_output_au_bytes)
+        worker->h264.max_output_au_bytes = (uint32_t)result->size;
+    if (result->compatible_update)
+        ++worker->h264.compatible_updates;
+    unsigned index = (worker->output_head + worker->output_count) % OUTPUT_SLOTS;
+    struct r18_transcode_au *out = &worker->output[index];
+    out->generation = worker->generation;
+    out->output_epoch = epoch.output;
+    out->captured_ns = captured_ns;
+    out->size = result->size;
+    out->idr = result->idr;
+    out->recovery = recovery;
+    if (recovery) {
+        worker->completed_recovery_ns = epoch.recovery_ns;
+        worker->epoch.recovery_ns = 0;
     }
-    pthread_mutex_unlock(&worker->lock);
+    memcpy(out->data, result->data, result->size);
+    ++worker->output_count;
 }
 
-static int consume_picture(struct r18_transcode *worker, struct transcode_epoch epoch,
-                           int allow_encode, const char **stage, enum failure_scope *scope)
+/* Prepare the selected picture and its credit while holding the worker lock,
+ * so an output fence cannot split selection from the handoff. */
+static int stage_picture(struct r18_transcode *worker, uint32_t ticket, struct frame_timing *timing)
 {
-    struct pipeline *codec = &worker->codec;
-    *scope = FAIL_INPUT;
+    struct decoder_state *codec = &worker->decoder;
+    if (!codec->candidate || !codec->candidate->buf[0])
+        return 0;
+    uint64_t captured_ns = codec->first_capture + codec->last_decoded;
+    uint64_t tick = codec->last_decoded / FRAME_NS;
+    if (codec->recovery_ns ? captured_ns < codec->recovery_ns : tick < codec->next_tick)
+        return 0;
+    AVFrame *picture = av_frame_alloc();
+    if (!picture)
+        return AVERROR(ENOMEM);
+    av_frame_move_ref(picture, codec->candidate);
+    struct encode_frame *pending = &worker->pending_encode;
+    if (pending->picture) {
+        if (pending->ready && timing->selection)
+            ++timing->replaced;
+        av_frame_free(&pending->picture);
+    }
+    *pending = (struct encode_frame){
+        .picture = picture, .captured_ns = captured_ns, .ticket = ticket,
+        .timing_selection = timing->selection, .queued_ns = timing_start(timing), .ready = 1
+    };
+    codec->next_tick = tick + 1;
+    codec->recovery_ns = 0;
+    pthread_cond_signal(&worker->encode_wake);
+    return 0;
+}
+
+static int consume_picture(struct decoder_state *codec, int allow_encode, const char **stage)
+{
     int64_t pts = codec->decoded->pts;
     if (pts == AV_NOPTS_VALUE)
         pts = codec->decoded->best_effort_timestamp;
@@ -471,33 +706,29 @@ static int consume_picture(struct r18_transcode *worker, struct transcode_epoch 
     AVFrame *input = codec->decoded;
     if (input->width != WIDE_W || input->height != WIDE_H || input->format != AV_PIX_FMT_YUV420P)
         return AVERROR_INVALIDDATA;
+    for (unsigned plane = 0; plane < 3; ++plane) {
+        unsigned shift = plane != 0;
+        if (!input->data[plane] || input->linesize[plane] < (WIDE_W >> shift) ||
+            (size_t)input->linesize[plane] > (size_t)PTRDIFF_MAX / (WIDE_H >> shift))
+            return AVERROR_INVALIDDATA;
+    }
     *stage = "decoded_corrupt";
-    if ((input->flags & AV_FRAME_FLAG_CORRUPT) || input->decode_error_flags)
+    if ((input->flags & AV_FRAME_FLAG_CORRUPT) || input->decode_error_flags || !input->buf[0])
         return AVERROR_INVALIDDATA;
     codec->decoded_any = 1;
     codec->last_decoded = (uint64_t)pts;
-    uint64_t tick = (uint64_t)pts / FRAME_NS;
-    if (!allow_encode || tick < codec->next_tick || !eligible(worker, epoch))
-        return 0;
-
-    *stage = "make_picture";
-    int rc = make_picture(codec);
-    if (rc < 0)
-        return rc;
-    rc = encode_picture(worker, epoch, stage, scope);
-    if (rc > 0) {
-        codec->next_tick = tick + 1;
-        publish(worker, epoch, codec->first_capture + (uint64_t)pts);
-        return 0;
+    if (allow_encode) {
+        av_frame_unref(codec->candidate);
+        av_frame_move_ref(codec->candidate, input);
     }
-    return rc;
+    return 0;
 }
 
-static int decode(struct r18_transcode *worker, struct transcode_epoch epoch, uint64_t captured_ns,
+static int decode(struct r18_transcode *worker, uint64_t captured_ns,
                   size_t size, size_t config_size, int allow_encode,
-                  const char **stage, enum failure_scope *scope)
+                  const char **stage, struct frame_timing *timing)
 {
-    struct pipeline *codec = &worker->codec;
+    struct decoder_state *codec = &worker->decoder;
     uint8_t *data = worker->packet + config_size;
     struct nals nals = scan_nals(data, size);
     *stage = "frame_annexb";
@@ -515,7 +746,9 @@ static int decode(struct r18_transcode *worker, struct transcode_epoch epoch, ui
             size += config_size;
         }
         *stage = "codec_open";
-        int rc = codec_open(codec);
+        pthread_mutex_lock(&ffmpeg_lock);
+        int rc = decoder_open(codec);
+        pthread_mutex_unlock(&ffmpeg_lock);
         if (rc < 0)
             return rc;
         codec->first_capture = captured_ns;
@@ -533,32 +766,30 @@ static int decode(struct r18_transcode *worker, struct transcode_epoch epoch, ui
     packet.pts = packet.dts = (int64_t)relative_ns;
 
     *stage = "avcodec_send_packet";
+    pthread_mutex_lock(&ffmpeg_lock);
+    uint64_t started = timing_start(timing);
+    timing_cpu_start(timing);
     int rc = avcodec_send_packet(codec->decoder, &packet);
+    timing_end(timing, R18_TIMING_DECODE, started);
+    pthread_mutex_unlock(&ffmpeg_lock);
     if (rc < 0)
         return rc;
-    const char *output_failure = NULL;
-    int output_error = 0;
     for (;;) {
-        *scope = FAIL_INPUT;
         *stage = "avcodec_receive_frame";
+        pthread_mutex_lock(&ffmpeg_lock);
+        started = timing_start(timing);
+        timing_cpu_start(timing);
         rc = avcodec_receive_frame(codec->decoder, codec->decoded);
-        if (rc == AVERROR(EAGAIN)) {
-            if (output_failure) {
-                *scope = FAIL_OUTPUT;
-                *stage = output_failure;
-            }
-            return output_error;
-        }
+        timing_end(timing, R18_TIMING_DECODE, started);
+        pthread_mutex_unlock(&ffmpeg_lock);
+        if (rc == AVERROR(EAGAIN))
+            return 0;
         if (rc < 0)
             return rc;
-        rc = consume_picture(worker, epoch, allow_encode && !output_failure, stage, scope);
+        rc = consume_picture(codec, allow_encode, stage);
         av_frame_unref(codec->decoded);
-        if (rc && *scope != FAIL_OUTPUT)
+        if (rc)
             return rc;
-        if (rc) {
-            output_failure = *stage;
-            output_error = rc;
-        }
     }
 }
 
@@ -588,20 +819,153 @@ static void quarantine(struct r18_transcode *worker, const char *stage, int rc)
     report_quarantine(worker);
 }
 
-static void *run(void *opaque)
+/* Decoder only. VE never releases a reference into the decoder's FFmpeg
+ * pools (the target build also has no AVBufferPool mutexes). */
+static void release_decode_references(struct r18_transcode *worker)
+{
+    if (worker->pending_encode.canceled) {
+        av_frame_free(&worker->pending_encode.picture);
+        worker->pending_encode = (struct encode_frame){0};
+    }
+    if (worker->returned_picture) {
+        av_frame_free(&worker->returned_picture);
+        pthread_cond_signal(&worker->encode_wake);
+    }
+}
+
+#if R18_DECODER_TARGET_PRIORITY
+static struct r18_thread_priority thread_priority(int target)
+{
+    struct r18_thread_priority result = {.policy = -1, .before = -1, .after = -1};
+    pthread_t self = pthread_self();
+    struct sched_param params;
+    result.error = pthread_getschedparam(self, &result.policy, &params);
+    if (result.error)
+        return result;
+    result.before = result.after = params.sched_priority;
+    if (target <= result.before)
+        return result;
+    params.sched_priority = target;
+    result.error = pthread_setschedparam(self, result.policy, &params);
+    if (!result.error) {
+        result.error = pthread_getschedparam(self, &result.policy, &params);
+        result.after = result.error ? -1 : params.sched_priority;
+    }
+    return result;
+}
+#endif
+
+static void *run_encoder(void *opaque)
 {
     struct r18_transcode *worker = opaque;
     struct transcode_epoch epoch = {0};
     pthread_mutex_lock(&worker->lock);
+#if R18_DECODER_TARGET_PRIORITY
+    worker->caller_priority = thread_priority(R18_VE_CALLER_TARGET_PRIORITY);
+#endif
+    if (!worker->stopping) {
+        worker->ready = 1;
+        pthread_cond_broadcast(&worker->wake);
+    }
     while (!worker->stopping) {
         if (!same_epoch(worker->epoch, epoch)) {
+            int reset_encoder = worker->epoch.encoder_reset != epoch.encoder_reset;
+#if AID10_SPEED_LIMIT
             int input_changed = worker->epoch.input != epoch.input;
+#endif
             epoch = worker->epoch;
-            pthread_mutex_unlock(&worker->lock);
-            int rc = input_changed ? codec_close(&worker->codec) : encoder_close(&worker->codec);
-            pthread_mutex_lock(&worker->lock);
-            if (rc)
-                quarantine(worker, "ve_close", rc);
+            if (reset_encoder) {
+                pthread_mutex_unlock(&worker->lock);
+                int rc = encoder_close(&worker->codec);
+#if AID10_SPEED_LIMIT
+                if (input_changed)
+                    memset(&worker->codec.speed_sign, 0, sizeof(worker->codec.speed_sign));
+#endif
+                pthread_mutex_lock(&worker->lock);
+                if (rc)
+                    quarantine(worker, "ve_close", rc);
+            }
+            continue;
+        }
+        if (!worker->pending_encode.ready || worker->returned_picture ||
+            worker->output_count == OUTPUT_SLOTS || worker->output_count >= worker->output_room) {
+            pthread_cond_wait(&worker->encode_wake, &worker->lock);
+            continue;
+        }
+        struct encode_frame job = worker->pending_encode;
+        worker->pending_encode = (struct encode_frame){0};
+        epoch.phone_generation = worker->generation;
+        const int recovery = epoch.recovery_ns != 0;
+        pthread_mutex_unlock(&worker->lock);
+
+        struct frame_timing timing = {.selection = job.timing_selection};
+        timing_end(&timing, R18_TIMING_VE_WAIT, job.queued_ns);
+        const char *stage = "ve_encode";
+        enum failure_scope scope = FAIL_OUTPUT;
+        int rc = encode_picture(worker, epoch, job.picture, &stage, &scope, &timing, recovery);
+
+        pthread_mutex_lock(&worker->lock);
+        worker->returned_picture = job.picture;
+        pthread_cond_signal(&worker->wake);
+        record_frame_timing(worker, epoch, job.ticket, &timing);
+        if (rc > 0 && same_epoch(worker->epoch, epoch)) {
+            publish(worker, epoch, job.captured_ns, recovery);
+            epoch.recovery_ns = 0;
+        } else if (rc < 0) {
+            if (scope == FAIL_UNSAFE)
+                quarantine(worker, stage, rc);
+            else if (same_epoch(worker->epoch, epoch))
+                discontinue(worker, stage, rc, scope);
+        }
+    }
+    pthread_mutex_unlock(&worker->lock);
+    int rc = encoder_close(&worker->codec);
+    if (rc)
+        fprintf(stderr, "AA_CODEC_R18_CLOSE_ERROR rc=%d\n", rc);
+    return NULL;
+}
+
+static void destroy_worker(struct r18_transcode *worker)
+{
+    pthread_cond_destroy(&worker->encode_wake);
+    pthread_cond_destroy(&worker->wake);
+    pthread_mutex_destroy(&worker->lock);
+    free(worker->worker_path);
+    free(worker);
+}
+
+static void *run_decoder(void *opaque)
+{
+    struct r18_transcode *worker = opaque;
+    struct transcode_epoch epoch = {0};
+    pthread_mutex_lock(&worker->lock);
+    int encoder_started = !worker->stopping &&
+        pthread_create(&worker->encode_thread, NULL, run_encoder, worker) == 0;
+#if R18_DECODER_TARGET_PRIORITY
+    /* The caller must inherit the original priority, not the decoder's. */
+    if (encoder_started)
+        worker->decoder_priority = thread_priority(R18_DECODER_TARGET_PRIORITY);
+#endif
+    if (!encoder_started && !worker->stopping) {
+        worker->ready = -1;
+        pthread_cond_broadcast(&worker->wake);
+        while (!worker->stopping)
+            pthread_cond_wait(&worker->wake, &worker->lock);
+    }
+    while (!worker->stopping) {
+        release_decode_references(worker);
+        if (!same_epoch(worker->epoch, epoch)) {
+            int input_changed = worker->epoch.input != epoch.input;
+            int reset_encoder = worker->epoch.encoder_reset != epoch.encoder_reset;
+            epoch = worker->epoch;
+            if (input_changed) {
+                pthread_mutex_unlock(&worker->lock);
+                decoder_close(&worker->decoder);
+                pthread_mutex_lock(&worker->lock);
+            } else if (reset_encoder) {
+                worker->decoder.next_tick = 0;
+            }
+            worker->decoder.recovery_ns = epoch.recovery_ns;
             continue;
         }
         if (worker->frame_state != FRAME_QUEUED) {
@@ -611,57 +975,139 @@ static void *run(void *opaque)
         worker->frame_state = FRAME_RUNNING;
         epoch.phone_generation = worker->generation;
         const struct input_frame *input = &worker->input;
+        uint32_t ticket = input->ticket;
         uint64_t captured_ns = input->captured_ns;
         size_t size = input->size;
         int allow_encode = input->allow_encode;
-        size_t config_size = worker->codec.first_capture ? 0 : worker->config_size;
+        size_t config_size = worker->decoder.first_capture ? 0 : worker->config_size;
         if (config_size)
             memcpy(worker->packet, worker->config, config_size);
         memcpy(worker->packet + config_size, input->data, size);
         pthread_mutex_unlock(&worker->lock);
 
         const char *stage = "decode";
-        enum failure_scope scope = FAIL_INPUT;
-        int rc = decode(worker, epoch, captured_ns, size, config_size, allow_encode, &stage, &scope);
+        struct frame_timing timing = {
+            .selection = __atomic_load_n(&worker->timing_selection, __ATOMIC_ACQUIRE)
+        };
+        int rc = decode(worker, captured_ns, size, config_size, allow_encode, &stage, &timing);
         pthread_mutex_lock(&worker->lock);
-        if (rc && scope == FAIL_UNSAFE) {
-            quarantine(worker, stage, rc);
-        } else if (worker->epoch.input == epoch.input) {
-            int rejected = rc && scope == FAIL_INPUT;
-            if (rejected)
+        if (worker->epoch.input == epoch.input) {
+            if (!rc) {
+                if (!same_epoch(worker->epoch, epoch)) {
+                    if (worker->epoch.encoder_reset != epoch.encoder_reset)
+                        worker->decoder.next_tick = 0;
+                    epoch = worker->epoch;
+                    epoch.phone_generation = worker->generation;
+                    worker->decoder.recovery_ns = epoch.recovery_ns;
+                }
+                stage = "ve_handoff";
+                rc = stage_picture(worker, ticket, &timing);
+            }
+            record_frame_timing(worker, epoch, ticket, &timing);
+            if (rc)
                 fence_input(worker);
-            else if (rc && worker->epoch.output == epoch.output)
-                discontinue(worker, stage, rc, scope);
-            complete_frame(worker, rejected ? stage : NULL, rejected ? rc : 0);
+            complete_frame(worker, rc ? stage : NULL, rc);
         }
+        if (worker->decoder.candidate)
+            av_frame_unref(worker->decoder.candidate);
     }
+    int destroy_on_exit = worker->destroy_on_exit;
     pthread_mutex_unlock(&worker->lock);
-    int rc = codec_close(&worker->codec);
-    if (rc)
-        fprintf(stderr, "AA_CODEC_R18_CLOSE_ERROR rc=%d\n", rc);
+    if (encoder_started)
+        pthread_join(worker->encode_thread, NULL);
+    release_decode_references(worker);
+    decoder_close(&worker->decoder);
+    if (destroy_on_exit)
+        destroy_worker(worker);
     return NULL;
+}
+
+static int init_wake(pthread_cond_t *wake)
+{
+#ifdef __APPLE__
+    return pthread_cond_init(wake, NULL);
+#else
+    pthread_condattr_t attr;
+    int error = pthread_condattr_init(&attr);
+    if (error)
+        return error;
+    error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!error)
+        error = pthread_cond_init(wake, &attr);
+    pthread_condattr_destroy(&attr);
+    return error;
+#endif
+}
+
+static int wait_for_start(struct r18_transcode *worker, const struct timespec *deadline)
+{
+    while (!worker->ready) {
+#ifdef __APPLE__
+        struct timespec now, remaining;
+        if (clock_gettime(CLOCK_MONOTONIC, &now))
+            return errno;
+        remaining.tv_sec = deadline->tv_sec - now.tv_sec;
+        remaining.tv_nsec = deadline->tv_nsec - now.tv_nsec;
+        if (remaining.tv_nsec < 0) {
+            --remaining.tv_sec;
+            remaining.tv_nsec += 1000000000L;
+        }
+        if (remaining.tv_sec < 0)
+            return ETIMEDOUT;
+        int error = pthread_cond_timedwait_relative_np(&worker->wake, &worker->lock, &remaining);
+#else
+        int error = pthread_cond_timedwait(&worker->wake, &worker->lock, deadline);
+#endif
+        if (error)
+            return error;
+    }
+    return 0;
 }
 
 int r18_transcode_create(struct r18_transcode **out, const char *worker_path)
 {
     if (!out)
-        return -1;
+        return R18_TRANSCODE_START_FAILED;
     *out = NULL;
     if (!worker_path || worker_path[0] != '/')
-        return -1;
+        return R18_TRANSCODE_START_FAILED;
     struct r18_transcode *worker = calloc(1, sizeof(*worker));
     if (!worker)
-        return -1;
+        return R18_TRANSCODE_START_FAILED;
+    worker->output_room = UINT_MAX;
     worker->worker_path = strdup(worker_path);
     if (!worker->worker_path || pthread_mutex_init(&worker->lock, NULL))
         goto free_worker;
-    if (pthread_cond_init(&worker->wake, NULL))
+    if (init_wake(&worker->wake))
         goto destroy_lock;
-    if (pthread_create(&worker->thread, NULL, run, worker))
+    if (pthread_cond_init(&worker->encode_wake, NULL))
         goto destroy_wake;
-    *out = worker;
-    return 0;
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) || pthread_mutex_lock(&worker->lock))
+        goto destroy_encode_wake;
+    deadline.tv_sec += WORKER_START_TIMEOUT_SECONDS;
+    if (pthread_create(&worker->thread, NULL, run_decoder, worker)) {
+        pthread_mutex_unlock(&worker->lock);
+        goto destroy_encode_wake;
+    }
+    int error = wait_for_start(worker, &deadline);
+    if (!error && worker->ready > 0) {
+        pthread_mutex_unlock(&worker->lock);
+        *out = worker;
+        return R18_TRANSCODE_START_OK;
+    }
+    /* No work or ring has been handed to the thread. A late start owns
+     * destruction, so returning failure does not depend on it running. */
+    worker->stopping = 1;
+    worker->destroy_on_exit = 1;
+    pthread_cond_signal(&worker->encode_wake);
+    pthread_cond_signal(&worker->wake);
+    (void)pthread_detach(worker->thread);
+    pthread_mutex_unlock(&worker->lock);
+    return error == ETIMEDOUT ? R18_TRANSCODE_START_TIMEOUT : R18_TRANSCODE_START_FAILED;
 
+destroy_encode_wake:
+    pthread_cond_destroy(&worker->encode_wake);
 destroy_wake:
     pthread_cond_destroy(&worker->wake);
 destroy_lock:
@@ -669,7 +1115,7 @@ destroy_lock:
 free_worker:
     free(worker->worker_path);
     free(worker);
-    return -1;
+    return R18_TRANSCODE_START_FAILED;
 }
 
 void r18_transcode_reset(struct r18_transcode *worker, uint32_t generation)
@@ -677,8 +1123,10 @@ void r18_transcode_reset(struct r18_transcode *worker, uint32_t generation)
     if (!worker)
         return;
     pthread_mutex_lock(&worker->lock);
-    if (generation != worker->generation)
+    if (generation != worker->generation) {
         worker->config_size = 0;
+        worker->timing.selection = 0;
+    }
     worker->generation = generation;
     worker->frame_state = FRAME_IDLE;
     worker->failure_stage = NULL;
@@ -693,7 +1141,21 @@ void r18_transcode_resync_output(struct r18_transcode *worker)
     if (!worker)
         return;
     pthread_mutex_lock(&worker->lock);
-    fence_output(worker);
+    fence_output(worker, worker->epoch.recovery_ns, 1);
+    pthread_mutex_unlock(&worker->lock);
+}
+
+void r18_transcode_request_idr(struct r18_transcode *worker, uint64_t captured_at_or_after)
+{
+    if (!worker || !captured_at_or_after)
+        return;
+    pthread_mutex_lock(&worker->lock);
+    /* The engine can observe a failure after its replacement IDR is
+     * already in flight or ready. Repeating that request must keep it. */
+    if (worker->generation && !worker->quarantine_stage &&
+        captured_at_or_after != worker->epoch.recovery_ns &&
+        captured_at_or_after != worker->completed_recovery_ns)
+        fence_output(worker, captured_at_or_after, 0);
     pthread_mutex_unlock(&worker->lock);
 }
 
@@ -776,6 +1238,16 @@ int r18_transcode_completion(struct r18_transcode *worker, struct r18_transcode_
     return rc;
 }
 
+void r18_transcode_set_output_room(struct r18_transcode *worker, unsigned room)
+{
+    pthread_mutex_lock(&worker->lock);
+    if (worker->output_room != room) {
+        worker->output_room = room;
+        pthread_cond_signal(&worker->encode_wake);
+    }
+    pthread_mutex_unlock(&worker->lock);
+}
+
 int r18_transcode_poll(struct r18_transcode *worker, struct r18_transcode_au *out)
 {
     if (!worker || !out)
@@ -784,9 +1256,11 @@ int r18_transcode_poll(struct r18_transcode *worker, struct r18_transcode_au *ou
     int rc = R18_TRANSCODE_EMPTY;
     if (worker->failure_stage) {
         out->generation = worker->generation;
+        out->output_epoch = worker->epoch.output;
         out->captured_ns = 0;
         out->size = 0;
         out->idr = 0;
+        out->recovery = 0;
         out->failure_stage = worker->failure_stage;
         out->error = worker->failure_error;
         if (worker->quarantine_stage)
@@ -796,18 +1270,38 @@ int r18_transcode_poll(struct r18_transcode *worker, struct r18_transcode_au *ou
     } else if (worker->output_count) {
         const struct r18_transcode_au *result = &worker->output[worker->output_head];
         out->generation = result->generation;
+        out->output_epoch = result->output_epoch;
         out->captured_ns = result->captured_ns;
         out->size = result->size;
         out->idr = result->idr;
+        out->recovery = result->recovery;
         out->failure_stage = NULL;
         out->error = 0;
         memcpy(out->data, result->data, result->size);
         worker->output_head = (worker->output_head + 1) % OUTPUT_SLOTS;
         --worker->output_count;
+        /* The engine holds this AU and its slot until the next snapshot. */
+        if (worker->output_room != UINT_MAX)
+            --worker->output_room;
+        pthread_cond_signal(&worker->encode_wake);
         rc = R18_TRANSCODE_AU;
     }
     pthread_mutex_unlock(&worker->lock);
     return rc;
+}
+
+int r18_transcode_lock_output(struct r18_transcode *worker, uint64_t epoch)
+{
+    pthread_mutex_lock(&worker->lock);
+    if (worker->epoch.output == epoch)
+        return 1;
+    pthread_mutex_unlock(&worker->lock);
+    return 0;
+}
+
+void r18_transcode_unlock_output(struct r18_transcode *worker)
+{
+    pthread_mutex_unlock(&worker->lock);
 }
 
 void r18_transcode_h264_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out)
@@ -836,6 +1330,30 @@ void r18_transcode_h264_snapshot(struct r18_transcode *worker, struct aa_h264_sn
     pthread_mutex_unlock(&worker->lock);
 }
 
+void r18_transcode_timing_select(struct r18_transcode *worker, uint32_t selection)
+{
+    __atomic_store_n(&worker->timing_selection, selection, __ATOMIC_RELEASE);
+}
+
+int r18_transcode_timing_snapshot(struct r18_transcode *worker, struct r18_codec_timing *out)
+{
+    uint32_t selection = __atomic_load_n(&worker->timing_selection, __ATOMIC_ACQUIRE);
+    if (!selection)
+        return 0;
+    pthread_mutex_lock(&worker->lock);
+    int current = worker->timing.selection == selection &&
+                  worker->timing.generation == worker->generation;
+    if (current) {
+        *out = worker->timing;
+#if R18_DECODER_TARGET_PRIORITY
+        out->decoder_priority = worker->decoder_priority;
+        out->caller_priority = worker->caller_priority;
+#endif
+    }
+    pthread_mutex_unlock(&worker->lock);
+    return current;
+}
+
 void r18_transcode_close_h264_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out)
 {
     if (!worker)
@@ -847,10 +1365,7 @@ void r18_transcode_close_h264_snapshot(struct r18_transcode *worker, struct aa_h
     pthread_join(worker->thread, NULL);
     if (out)
         r18_transcode_h264_snapshot(worker, out);
-    pthread_cond_destroy(&worker->wake);
-    pthread_mutex_destroy(&worker->lock);
-    free(worker->worker_path);
-    free(worker);
+    destroy_worker(worker);
 }
 
 void r18_transcode_close(struct r18_transcode *worker)

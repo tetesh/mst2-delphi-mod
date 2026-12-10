@@ -5,7 +5,8 @@ Project licensor for tetesh's original contributions: **tetesh**, <https://githu
 ## FFmpeg
 
 - Dependency: **FFmpeg 6.1.5**, with project changes to QNX/ARM handling and allocation. The source archive is pinned by the build recipe.
-- The reference libraries were configured with `CONFIG_GPL=1`. The codec links selected objects from `libavcodec.a` and `libavutil.a`. Its custom registry excludes libx264; the reference configure flag alone does not establish that x264 is included in the output.
+- The 0.0.4 FFmpeg build sets `CONFIG_GPL=1` and `CONFIG_GPLV3=1`. The codec links selected objects from `libavcodec.a` and `libavutil.a` through a custom decoder/parser registry.
+- The three donor patches for QNX-aligned loads, ARM32 NEON intra deblocking and the zero-strength deblocking shortcut come from AMDFX60's `mib-cluster-map` at commit `28bf16dfe7e4871490fe4ab889d1693fd799a5b0`. The donor GPL-3.0 notice and the separate local dispatch patch are preserved. [Patch provenance and license](src/video/ffmpeg/neon/README.md)
 - The patch under `src/video/ffmpeg/` contains upstream context. The generated allocator incorporates upstream `libavutil/mem.c`. These retain the applicable FFmpeg terms, not an NC restriction.
 - The offline [dependency recipe](tools/video_build_ffmpeg.py) builds the pinned x264 snapshot from source for FFmpeg configuration. Its source notices specify GPL version 2 or later; the original source archive retains those notices and `COPYING`. The current codec's custom registry does not link the x264 encoder objects.
 - Modified FFmpeg files and the generated allocator/registry data retain upstream notices and include dated project modification notices. The [build documentation](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md#ffmpeg-dependency-configuration) describes source inputs, configuration and the distinction between neutral metadata and exact historical hashes.

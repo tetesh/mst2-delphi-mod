@@ -16,6 +16,9 @@
 #include "ownership_pins.h"
 #include "probe_pins.h"
 #include "companion_hooks.h"
+#if AID10_SPEED_LIMIT
+#include "primary_speed_capture.h"
+#endif
 
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
@@ -896,7 +899,7 @@ static int attach_pair(void *receiver)
     ((video_ctor)(uintptr_t)VIDEO_CTOR_ADDRESS)(video, VIDEO_ID, receiver, !direct);
     /* Stock primary initialization calls this pinned API with four credits.
      * Only our new secondary object is configured here. */
-    ((void (*)(void *, unsigned))(uintptr_t)VIDEO_WINDOW_ADDRESS)(video, direct ? 1u : 4u);
+    ((void (*)(void *, unsigned))(uintptr_t)VIDEO_WINDOW_ADDRESS)(video, direct ? 2u : 4u);
     ((input_ctor)(uintptr_t)INPUT_CTOR_ADDRESS)(input, INPUT_ID, receiver);
     ((void (*)(void *, int))(uintptr_t)VIDEO_CODEC_ADDRESS)(video, 3);
     aa_r22_offer_secondary_layout(video, add_configuration);
@@ -1500,6 +1503,9 @@ static void sha256_bytes(const uint8_t *data, unsigned size, uint8_t out[32])
 
 __attribute__((constructor)) static void load(void)
 {
+#if AID10_SPEED_LIMIT
+    (void)aa_primary_speed_start(0);
+#endif
     void *lib = dlopen("libautoreceiver.so.1", 2);
     if (!lib)
         return;
@@ -1585,6 +1591,10 @@ __attribute__((constructor)) static void load(void)
                                                              dispatch_secondary_ack)) :
                       aa_live_init(AA_LIVE_CODEC_PATH, AA_LIVE_TABLES_PATH, status)))
             bindings_ready = 0;
+#if AID10_SPEED_LIMIT && !AID10_SPEED_LIMIT_CONTROL
+        if (bindings_ready && direct)
+            mark(aa_primary_speed_start(1) ? "PRIMARY_SPEED_CAPTURE_ARMED" : "PRIMARY_SPEED_CAPTURE_REFUSED");
+#endif
         return;
     }
     if (start_trace())

@@ -74,7 +74,7 @@ class IdentityPolicyTest(unittest.TestCase):
         path.mkdir(parents=True)
         payload = b"fixture payload"
         (path / "payload").write_bytes(payload)
-        (path / "release.json").write_text(json.dumps({"version": "0.0.2"}))
+        (path / "release.json").write_text(json.dumps({"version": "1.0.2"}))
         value = {
             "id": name,
             "target": CONVERTED_TARGET if target is None else target,

@@ -14,7 +14,16 @@ struct aa_perm_pes {
     int startup;
 };
 
-enum { AA_PERM_TX_COMPLETE_PENDING = 2, AA_PERM_TX_CANCELLED = 3, AA_PERM_TX_EXPIRED = 4 };
+enum { AA_PERM_TX_COMPLETE_PENDING = 2, AA_PERM_TX_CANCELLED = 3, AA_PERM_TX_EXPIRED = 4,
+       AA_PERM_TX_CLOCK_FAULT = 5 };
+
+enum aa_perm_pts_phase { AA_PERM_PTS_ORDER, AA_PERM_PTS_PREPARE, AA_PERM_PTS_TX_ENTRY };
+
+struct aa_perm_pts_fault {
+    uint64_t pts90, pcr90;
+    uint32_t needed90, blocks, total, source, phone_generation;
+    enum aa_perm_pts_phase phase;
+};
 
 struct aa_perm_prepared {
     uint64_t ns, pcr, pts, entry_deadline_ns;
@@ -39,20 +48,36 @@ struct aa_perm_stream {
     struct aa_ring_record record;
     struct aa_perm_pes pes;
     uint64_t media_pts90, tx_pts90, anchor_media_pts90, anchor_tx_pts90;
-    uint64_t clock_base_ns, last_pcr27;
+    uint64_t clock_base_ns, last_pcr27, recovery_request_ns;
     uint32_t generation, owner, offset, anchor_ms, due_ms, last_submit;
     uint32_t accepted_start_ms, busy_at, busy_start_ms;
     uint32_t blocks, busy, discarded, last_source, last_phone_generation;
     uint32_t aa_runs, aa_frames, slate_frames, clock_blocks, fault;
+    uint32_t aa_stable_at_ms, aa_last_ms, aa_stable_frames;
     int have_pts, new_epoch, submitted, waiting_busy, resume_slate, discontinuity;
+    int skip_recovery_slate;
     uint8_t continuity[3];
     struct aa_perm_prepared prepared;
+    struct aa_perm_pts_fault pts_fault;
     uint8_t block[AA_PERM_BLOCK_BYTES];
 };
 
+struct aa_perm_pes_retry {
+    uint32_t last_ms, previous_ms, phone_generation, view_epoch;
+    unsigned attempts;
+    int pending;
+};
+
+/* A started attempt remains ineligible until its new AA picture is sent.
+ * Rearming requires a new consecutive run of complete AA frames. */
+int aa_perm_pes_retry_allowed(const struct aa_perm_pes_retry *,
+                             const struct aa_perm_stream *, uint32_t view, uint32_t now);
+void aa_perm_pes_retry_started(struct aa_perm_pes_retry *, uint32_t now);
+void aa_perm_pes_retry_resumed(struct aa_perm_pes_retry *, struct aa_perm_stream *, uint32_t view);
+
 enum aa_perm_stream_result {
     AA_PERM_STREAM_STOP = -2, AA_PERM_STREAM_ERROR = -1,
-    AA_PERM_STREAM_WAIT = 0, AA_PERM_STREAM_PROGRESS = 1
+    AA_PERM_STREAM_WAIT = 0, AA_PERM_STREAM_PROGRESS = 1, AA_PERM_STREAM_EXPIRED = 2
 };
 
 enum aa_perm_media_fault {
@@ -83,8 +108,19 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
  * Keep the accepted transport clock/continuity for this same connection. */
 int aa_perm_stream_flush_view(struct aa_perm_stream *stream, struct aa_ring *output, uint32_t count);
 
+/* After confirmed retirement of the input generation, discard the output
+ * snapshot (including the partially accepted AA PES) for a same-leg restart. */
+int aa_perm_stream_resume_deadline(struct aa_perm_stream *stream, struct aa_ring *output,
+                                   uint32_t count);
+
+/* Retire an expired AA head, then admit only a fresh tagged IDR. */
+int aa_perm_stream_recover_idr(struct aa_perm_stream *stream, struct aa_ring *output,
+                              uint64_t request_ns);
+
+uint32_t aa_perm_pes_timing_epoch(const char *boot, uint64_t now_ns);
+
 enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream,
-                        struct aa_ring *output, int rc, uint32_t completed_ms);
+                        struct aa_ring *output, int rc, uint32_t completed_ms, uint64_t expired_ns);
 
 enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
                         const struct aa_ring *input, struct aa_ring *output,

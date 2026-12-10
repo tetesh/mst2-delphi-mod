@@ -1,6 +1,6 @@
 # Чек-лист входов сборки перед подготовкой SD
 
-По этому списку разработчик воспроизводит поддерживаемый профиль на компьютере перед подготовкой релиза. Для установки готового SD-пакета SDK и компилятор не нужны. Текущая сборка проверяет дерево файлов для ГУ. Упаковка SD и проверки в автомобиле проходят отдельно. [Сборка из исходников](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Установка](PROJECT-user-guide.md)
+Подготовьте локальные входы для сборки 0.0.4 из исходников. Один набор каталогов подходит для MU0879 EU 17263, MU0883 EU 17263 и MU0883 NAR → EU 17264. Для установки готового SD-пакета SDK и компилятор не нужны. [Сборка из исходников](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Установка](PROJECT-user-guide.md)
 
 ## 1. Определите прошивку и локальные каталоги
 
@@ -8,7 +8,7 @@
 
 Храните резервную копию активатора с фактическими байтами и правами доступа файлов ГУ для восстановления. На ГУ уже может стоять лаунчер или локально изменённый файл. Для сравнения двух заводских версий берите файлы из разрешённых к использованию заводских образов. Файл из резервной копии подходит как точный вход сборки, если совпадает с закреплённым хешем этого входа. Для каждого подготовленного файла запишите версию исходной прошивки и SHA-256.
 
-Создайте каталоги ниже в корне проекта. `inputs/` исключён из Git. Один раз подготовьте проверенный набор файлов и используйте его для следующих сборок. Оба профиля MU0883 используют `inputs/oem/0883/`. Для такой же структуры в другом месте используйте `--inputs-dir /путь/к/inputs`. Свои абсолютные пути задаются через `--config /путь/к/config.json`. Поля описаны в [примере конфига](../../tools/build-config.example.json).
+Создайте каталоги ниже в чистой копии нужного тега или коммита. Git игнорирует `inputs/`. Храните SDK, OEM-бинарники, извлечённые файлы прошивки и классы Java локально и используйте их на применимых к ним условиях. Оба профиля MU0883 используют `inputs/oem/0883/`. Для сравнения сборщик AA и медиа также читает `inputs/oem/0879/AndroidAuto`. Для такой же структуры в другом месте используйте `--inputs-dir /путь/к/inputs`. Свои абсолютные пути задайте через `--config /путь/к/config.json`. [Пример конфига](../../tools/build-config.example.json) · [Сведения о сторонних компонентах](../../THIRD_PARTY_NOTICES.md)
 
 ```text
 inputs/
@@ -16,10 +16,11 @@ inputs/
   oem/0883/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
   java/{mibhmi-0879.jar,jdsi.jar,dsiifc.jar,classes.zip,asm-9.7.jar,jdk8/}
   qnx6/
+  toolchain/bin/  (если arm-none-eabi-* недоступны через PATH)
   video/{ffmpeg-6.1.5.tar.gz,x264-snapshot-20191217-2245-stable.tar.bz2}
 ```
 
-Перед компиляцией проверьте штатные входы, Java, QNX SDK и архивы зависимостей. Команда выдаёт список отсутствующих файлов и несовпадающих хешей за один вызов.
+Перед компиляцией проверьте штатные входы, Java, QNX SDK, исполняемые файлы инструментов ARM и архивы зависимостей. По умолчанию команда проверяет все три профиля и за один вызов перечисляет отсутствующие файлы и несовпадающие хеши.
 
 ```sh
 python3 -B tools/build_release.py --check-inputs
@@ -31,11 +32,11 @@ python3 -B tools/build_release.py --check-inputs
 
 | Вход | Что подготовить локально | Как проверить |
 | --- | --- | --- |
-| Заводские `AndroidAuto`, `ClusterServices` и GAL `libautoreceiver.so.1` | Извлеките оригиналы из заводской прошивки нужной версии. Два исполняемых файла ищите в `extbin/apps/bin`, библиотеку — в `extbin/apps/lib`. Положите файлы в `inputs/oem/<набор>/`. Имя набора и манифест хешей задаёт `adapter.json`. | Сверьте хеши по манифесту входов адаптера, а пути назначения — по его карте компонентов. [Карта файлов](../../src/components.json) · [Руководство по портированию](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) |
+| Заводские `AndroidAuto`, `ClusterServices` и GAL `libautoreceiver.so.1` | Извлеките оригиналы из заводской прошивки нужной версии. Два исполняемых файла ищите в `extbin/apps/bin`, библиотеку — в `extbin/apps/lib`. Положите файлы в `inputs/oem/<набор>/`. Перехватчики Android Auto компилируются с адаптером соответствующей прошивки и зависят от точных версий этих файлов. | Сверьте хеши входов и пути назначения. [Хеши MU0879](../../src/android-auto/profiles/mu0879/inputs.json) · [Хеши MU0883](../../src/platform/delphi/mu0883-std2plus/aa/inputs.json) · [Карта файлов](../../src/components.json) |
 | `libc.so.3` по назначению | Для AA и медиа поместите заводскую `libc.so.3` подходящей версии в каталог OEM. В `target_libc` укажите отдельно закреплённый файл для ранних вспомогательных программ и `aavideo.so`. Если сборщик запрашивает SDK, используется его собственная libc из `armle-v7/lib/`. | Сверьте пин каждого потребителя. Фиксированный `target_libc` совпадает с пином медиа MU0883. Для медиа MU0879 и libc SDK закреплены другие хеши. [Сборщик AA и медиа](../../tools/build_aa_media.py) · [Пин вспомогательных программ](../../tools/build_helpers.py) · [Пины видео](../../tools/build_video.py) |
 | Архив штатных Java-классов | В `java.oem_api` укажите архив, который требует рецепт сборки Java. Если закреплённого архива ещё нет, его можно подготовить командой ниже. | Сверьте JAR с ожидаемым хешем `--oem-api`. Для новой прошивки отдельно проверьте совместимость со штатным HMI, прежде чем использовать тот же архив. [Входы Java и хеши](../../src/navigation/README.md#external-inputs) |
-| Java API и инструменты | Подготовьте `jdsi.jar`, `dsiifc.jar`, J9 Foundation 1.1 `classes.zip` из подходящих локальных входов и `asm-9.7.jar`. В `java.jdk_home` укажите закреплённый JDK для компьютера. Проверенная сборка использовала Azul Zulu 8.78.0.19, JDK 1.8.0_412-b08 для macOS arm64. | `tools/build_java.py` проверяет архивы и файлы JDK до компиляции. [Отдельная команда сборки Java](../../src/navigation/README.md#build-and-verify) позволяет отдельно проверить `mst2-delphi-mod.jar`. |
-| QNX SDK и ARM-инструменты | В `qnx_sysroot` укажите разрешённый локальный sysroot QNX 6.5 ARMv7. Оставьте заголовки, startup-объекты CRT, системные библиотеки и `armle-v7/usr/lib/libz.a` в каталогах SDK. В `toolchain_bin` укажите каталог с `arm-none-eabi-*`. | Проверенная сборка использовала GCC/G++ 16.2.0 и GNU Binutils 2.47. Проверьте версии и пины библиотек SDK. Отчёты сборки вспомогательных программ установщика также фиксируют инструмент и хеши выходов. [Сборка из исходников](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Сборщик вспомогательных программ установщика](../../tools/build_installer.py) |
+| Java API и инструменты | Подготовьте `jdsi.jar`, `dsiifc.jar`, J9 Foundation 1.1 `classes.zip` из подходящих локальных входов и `asm-9.7.jar`. Поместите домашний каталог закреплённого JDK в `inputs/java/jdk8/`. Проверенная сборка использовала Azul Zulu 8.78.0.19, JDK 1.8.0_412-b08 для macOS arm64. | `tools/build_java.py` проверяет архивы и файлы JDK до компиляции. [Отдельная команда сборки Java](../../src/navigation/README.md#build-and-verify) позволяет отдельно проверить `mst2-delphi-mod.jar`. |
+| QNX SDK и ARM-инструменты | Поместите разрешённый к использованию sysroot QNX 6.5 ARMv7 в `inputs/qnx6/`. Оставьте заголовки, объекты CRT и системные библиотеки, включая `armle-v7/usr/lib/libz.a`, в каталогах SDK. Сделайте `arm-none-eabi-*` доступными через `PATH` или поместите в `inputs/toolchain/bin/`. Для своего конфига задайте `qnx_sysroot` и `toolchain_bin`. | Эталонная конфигурация использует GCC/G++ 16.2.0 и GNU Binutils 2.47.20260726. Проверьте версии и хеши библиотек SDK. Отчёты сборки вспомогательных программ установщика также фиксируют инструмент и хеши выходов. [Сборка из исходников](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Сборщик вспомогательных программ установщика](../../tools/build_installer.py) |
 
 ### Где искать штатные файлы и SDK
 
@@ -46,9 +47,33 @@ python3 -B tools/build_release.py --check-inputs
 
 Извлеките штатную `libc.so.3` из STDB целевой прошивки и сверьте хеш с манифестом адаптера. По умолчанию для вспомогательных программ и видео используется `inputs/oem/0883/libc.so.3`. У SDK своя копия `armle-v7/lib/libc.so.3`.
 
-Ищите `jdsi.jar` и `dsiifc.jar` в `extbin/apps/jar/`. В некоторых заводских архивах дерево называется `extbin/apps.tmp/`. Для `classes.zip` нужен архив J9 Foundation. Каталог `Contents/Home` указанной версии Zulu поместите в `inputs/java/jdk8/`. ASM 9.7 возьмите из [репозитория Maven](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). Сборщик проверит SHA-256 всех этих входов.
+Ищите `jdsi.jar` и `dsiifc.jar` в `extbin/apps/jar/`. В некоторых заводских архивах дерево называется `extbin/apps.tmp/`. Для `classes.zip` нужен архив J9 Foundation. Распакуйте [Azul Zulu JDK для macOS arm64](https://cdn.azul.com/zulu/bin/zulu8.78.0.19-ca-jdk8.0.412-macosx_aarch64.tar.gz) и поместите его каталог `Contents/Home` в `inputs/java/jdk8/`. ASM 9.7 возьмите из [репозитория Maven](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). Сборщик Java сверяет SHA-256 необходимых файлов.
 
 Три штатных файла ГУ можно также взять из `payload` нужного профиля [проверенного SD-релиза](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3). При копировании переименуйте `AndroidAuto.aa0879.orig` в `AndroidAuto`, а `ClusterServices.original` — в `ClusterServices`. Имя `libautoreceiver.so.1` сохраните. Для `libc.so.3` и Java используйте источники, указанные выше.
+
+<a id="arm-toolchain"></a>
+
+### Установите тулчейн ARM
+
+На macOS arm64 установите через Homebrew кросс-компилятор, компоновщик и `pkg-config` для компьютера сборки. [GCC](https://formulae.brew.sh/formula/arm-none-eabi-gcc) · [Binutils](https://formulae.brew.sh/formula/arm-none-eabi-binutils) · [pkgconf](https://formulae.brew.sh/formula/pkgconf)
+
+```sh
+brew install arm-none-eabi-gcc arm-none-eabi-binutils pkgconf
+arm-none-eabi-gcc --version
+arm-none-eabi-ld --version
+```
+
+Сборщик ищет `arm-none-eabi-gcc` в `PATH` и берёт остальные инструменты ARM из того же каталога. Если компилятор там не найден, используется `inputs/toolchain/bin/`. Для другой установки укажите абсолютный путь к её каталогу `bin` в поле `toolchain_bin` конфига сборки.
+
+Для побайтной сверки сравните установленный тулчейн и его библиотеки с [эталонными SHA-256](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#reference-arm-toolchain). Чтобы получить и проверить готовые архивы Homebrew для эталонной платформы, выполните:
+
+```sh
+brew fetch --bottle-tag=arm64_tahoe arm-none-eabi-gcc arm-none-eabi-binutils
+shasum -a 256 "$(brew --cache --bottle-tag=arm64_tahoe arm-none-eabi-gcc)"
+shasum -a 256 "$(brew --cache --bottle-tag=arm64_tahoe arm-none-eabi-binutils)"
+```
+
+Homebrew скачивает архивы для текущих ревизий формул. Если хеши отличаются, используйте сохранённые архивы эталонной сборки и проверьте их по тем же SHA-256. [Архивы Homebrew](https://docs.brew.sh/Bottles)
 
 ### Извлеките QNX sysroot
 
@@ -72,7 +97,7 @@ python3 -B tools/build_release.py --check-inputs
 Для проверки нативных входов перед полной сборкой передайте команде ниже манифест адаптера и соответствующий каталог с оригиналами. В примере используется MU0879. Рецепт MU0883 дополнительно требует заводской `AndroidAuto` MU0879 с закреплённым хешем как эталон для сравнения.
 
 ```sh
-python3 -B - src/android-auto/profiles/mu0879/inputs.json /inputs/oem0879 <<'PY'
+python3 -B - src/android-auto/profiles/mu0879/inputs.json inputs/oem/0879 <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -90,33 +115,44 @@ PY
 
 ### Java-вход из штатного JXE
 
-Текущий рецепт Java использует один и тот же архив классов MU0879 для сборок под MU0879 и MU0883. Если готовый JAR с нужным хешем уже есть, укажите его в `java.oem_api`. Чтобы подготовить его заново, извлеките `MIBHMI.jxe` MU0879 (`/ifs1/MIBHMI.jxe` на ГУ) и возьмите локальную копию [luka-dev/jxe2jar на коммите `9eeb45bb`](https://github.com/luka-dev/jxe2jar/tree/9eeb45bbf14bf8afe3452c7be96a4d1f0206a286). [Скрипт подготовки](../../tools/prepare_java_input.py) запускает конвертер на компьютере сборки. Для новой прошивки перед повторным использованием архива проверьте [совместимость Java-классов со штатным HMI](../../src/navigation/README.md#external-inputs).
+Текущий рецепт Java использует один и тот же архив классов MU0879 для сборок под MU0879 и MU0883. Готовый JAR с закреплённым SHA-256 поместите в `inputs/java/mibhmi-0879.jar`. Чтобы подготовить его заново, извлеките `MIBHMI.jxe` MU0879 (`/ifs1/MIBHMI.jxe` на ГУ) и возьмите локальную копию [luka-dev/jxe2jar на коммите `9eeb45bb`](https://github.com/luka-dev/jxe2jar/tree/9eeb45bbf14bf8afe3452c7be96a4d1f0206a286). [Скрипт подготовки](../../tools/prepare_java_input.py) запускает конвертер на компьютере сборки и создаёт новый файл вне дерева исходников. Для новой прошивки перед повторным использованием архива проверьте совместимость классов со штатным HMI. [Хеши входов Java](../../src/navigation/README.md#external-inputs)
 
 ```sh
-python3 -B tools/prepare_java_input.py \
-  --jxe /inputs/MIBHMI.jxe \
-  --converter /inputs/jxe2jar \
-  --output /inputs/mibhmi-0879.jar
+(
+  set -e
+  mkdir -p inputs/java
+  python3 -B tools/prepare_java_input.py \
+    --jxe inputs/MIBHMI.jxe \
+    --converter inputs/jxe2jar \
+    --output ../mibhmi-0879.jar
+  mv ../mibhmi-0879.jar inputs/java/mibhmi-0879.jar
+)
 ```
 
-Скрипт сверяет SHA-256 исходного JXE и модулей конвертера, извлекает классы без сети и нормализует метки времени ZIP. В конце он проверяет ожидаемый хеш JAR. Укажите файл в `java.oem_api` и храните исходный JXE и JAR локально. `jxe2jar` нужен на этапе подготовки входа. Установка и работа мода на ГУ от него не зависят.
+Скрипт сверяет SHA-256 исходного JXE и модулей конвертера, извлекает классы без сети и нормализует метки времени ZIP. В конце он проверяет ожидаемый хеш JAR. По умолчанию сборщик релиза читает готовый JAR из `inputs/java/mibhmi-0879.jar`. Храните JXE и JAR локально. `jxe2jar` нужен на этапе подготовки входа.
+
+<a id="ffmpeg-build"></a>
 
 ### FFmpeg и x264
 
 Скачайте архив FFmpeg и архив x264 по URL из [`upstream.json`](../../src/video/ffmpeg/dependency-build/upstream.json) и положите оба файла в `inputs/video/`. Если ссылка недоступна, возьмите те же два файла из приложения `ffmpeg-upstream-sources.tar.gz` к соответствующему выпуску. Сборщик отклонит архив с другим SHA-256, поэтому способ получения файлов не влияет на входы сборки. [Сведения об исходниках выпуска](../../THIRD_PARTY_NOTICES.md#corresponding-source-for-a-release)
 
-Офлайн-сборщик накладывает патч FFmpeg и компилирует x264 для этапа конфигурации. Нужны Python 3.12 или новее и пути без пробелов. В линковку поставляемого кодека x264 не входит. Для побайтного воспроизведения используйте исходный тег выпуска, тот же инструментарий и QNX SDK, затем сравните хеши результатов. Совпадение хешей исходных архивов подтверждает только входы. [Устройство видеотракта](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md)
+Используйте пути без пробелов. Сборщик 0.0.4 компилирует FFmpeg 6.1.5 под QNX ARMv7, применяет патчи QNX и ARM NEON из дерева проекта и включает GPL версии 3 при сборке этой зависимости. Закреплённый снимок x264 используется на этапе настройки FFmpeg. В видеотракте FFmpeg декодирует H.264, а выходное видео кодирует аппаратный энкодер ГУ. [Происхождение патчей NEON](../../src/video/ffmpeg/neon/README.md) · [Сведения о сторонних компонентах](../../THIRD_PARTY_NOTICES.md)
+
+Сборщик релиза берёт архивы из `video.ffmpeg_archive` и `video.x264_archive`. Он компилирует зависимость и сохраняет в выходном дереве её отчёт и `profile-build-config.json`. В этом конфиге есть путь к собранной зависимости в `video.ffmpeg` для отдельной сборки профиля. Для побайтной сверки используйте тот же тег исходников, инструменты и QNX SDK, затем сравните выходные хеши. [Команда сборки релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+
+Для отдельной сборки зависимости выполните команду из корня проекта. В `--toolchain-bin` укажите каталог с закреплёнными инструментами ARM. Сборщик сверяет исходные архивы и сам применяет базовый патч QNX, локальную правку диспетчеризации NEON и три донорских патча в нужном порядке. На выходе получаются `libavcodec.a`, `libavutil.a` и их SHA-256 в `BUILD.json`. [Порядок применения](../../tools/video_prepare_ffmpeg.py) · [Происхождение патчей](../../src/video/ffmpeg/neon/README.md)
 
 ```sh
 python3 -B tools/video_build_ffmpeg.py \
-  --archive /inputs/ffmpeg-6.1.5.tar.gz \
-  --x264-archive /inputs/x264-snapshot-20191217-2245-stable.tar.bz2 \
-  --sdk /inputs/qnx65-sdk \
-  --toolchain-bin /inputs/arm-toolchain/bin \
-  --out /output/ffmpeg-dependency
+  --archive inputs/video/ffmpeg-6.1.5.tar.gz \
+  --x264-archive inputs/video/x264-snapshot-20191217-2245-stable.tar.bz2 \
+  --sdk inputs/qnx6 \
+  --toolchain-bin inputs/toolchain/bin \
+  --out ../ffmpeg-dependency
 ```
 
-Сборка релиза одной командой берёт архивы из `video.ffmpeg_archive` и `video.x264_archive`. Пример выше отдельно собирает зависимость. Чтобы использовать её для одного профиля, укажите в `video.ffmpeg` путь `/output/ffmpeg-dependency/sources/ffmpeg-6.1.5` и запустите `tools/build.py --portable`. Сборка проверяет хеши переносимых архивов FFmpeg и использует стабильную метку исходника.
+В локальном конфиге для `tools/build.py --portable` укажите абсолютный путь к `../ffmpeg-dependency/sources/ffmpeg-6.1.5` в поле `video.ffmpeg`. Сохраните `BUILD.json` зависимости вместе с отчётами по профилям.
 
 ## 3. Отметьте входы, которые пока читаются из дерева проекта
 
@@ -202,7 +238,19 @@ SystemManager проверяет эти файлы в фиксированных
 
 ## 4. Проверьте поддерживаемый профиль на компьютере
 
-В корне проекта можно проверить готовые файлы запуска ещё до компиляции. Команда сверяет размер, CRC32 устанавливаемого файла и SHA-256 с выбранным профилем.
+В корне проекта можно проверить готовые файлы запуска ещё до компиляции. Команда сверяет размер, CRC32 устанавливаемого файла и SHA-256 с выбранным профилем. В дереве 0.0.4 цикл проверяет файлы из адаптеров для всех трёх профилей.
+
+```sh
+(
+  set -e
+  for binding in profiles/*/build.json; do
+    profile=${binding%/build.json}
+    python3 -B tools/build.py --profile "${profile##*/}" --check-startup
+  done
+)
+```
+
+Для переноса на новую прошивку или сверки с оригиналами можно указать отдельные локальные каталоги.
 
 ```sh
 python3 -B tools/build.py \
@@ -218,13 +266,13 @@ python3 -B tools/build.py \
 
 Оба параметра каталогов работают и при полной сборке. Она проверяет входы перед компиляцией и помещает подготовленные файлы в выходное дерево. Остальные файлы запуска, включая связанные копии `rc`, по-прежнему берутся из адаптера. При переносе убедитесь, что они согласованы. Параметр `--reference-profile /inputs/reference-profile` добавляет сравнение подготовленных файлов с локальным распакованным профилем пакета.
 
-Подготовив входы, выполните команду из корня проекта с новым выходным каталогом. В примере используется MU0879. Для другого ГУ выберите его профиль и подготовьте файлы, которые требуют его `build.json` и адаптер.
+После подготовки входов запустите [сборку релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) со стандартной структурой каталогов. Чтобы пересобрать один профиль с той же зависимостью, возьмите созданный конфиг и укажите новый выходной каталог. В примере используется MU0879. Для другого ГУ выберите ID его профиля.
 
 ```sh
 python3 -B tools/build.py --portable \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
-  --config /inputs/local-build-config.json \
-  --output /output/mu0879-source-build
+  --config ../mst2-delphi-mod-0.0.4-build/profile-build-config.json \
+  --output ../mu0879-source-build
 ```
 
 В `BUILD_COMPARISON.json` проверьте `pass: true`, результаты сверки файлов, хеши пересобранных файлов и совпадение четырёх вспомогательных программ установщика. Если есть локальная копия эталонного профиля, добавьте `--reference-profile /inputs/reference-profile` для сравнения байтов и прав. Результат — проверочное дерево и отчёты. [Как устроена проверка](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)

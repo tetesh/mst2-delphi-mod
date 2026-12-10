@@ -37,29 +37,63 @@ struct edit {
  * measure content and stable UI from the viewport. Zero top/bottom values
  * in .2 and .3 are omitted under the protobuf default. */
 enum {
-    UI_VIEWPORT_SIDE_INSET = 374,
+    UI_VIEWPORT_SIDE_INSET = R22_LAYOUT_UI_SIDE_INSET,
+    UI_VIEWPORT_TOP_INSET = R22_LAYOUT_UI_TOP_INSET,
+    UI_VIEWPORT_BOTTOM_INSET = R22_LAYOUT_UI_BOTTOM_INSET,
     UI_FRAME_VERTICAL_INSET = R22_LAYOUT_SOURCE_Y,
     UI_FRAME_SIDE_INSET = R22_LAYOUT_SOURCE_X,
+#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+    UI_FULL_RECT_BYTES = 10,
+    UI_CONTENT_RECT_BYTES = 8,
+#else
     UI_FULL_RECT_BYTES = 12,
-    UI_SIDES_RECT_BYTES = 6,
-    UI_CONFIG_BYTES = (2 + UI_FULL_RECT_BYTES) + 2 * (2 + UI_SIDES_RECT_BYTES)
+    UI_CONTENT_RECT_BYTES = 6,
+#endif
+    UI_CONFIG_BYTES = (2 + UI_FULL_RECT_BYTES) + 2 * (2 + UI_CONTENT_RECT_BYTES)
 };
 #define VARINT2(n) (((n) & 127u) | 128u), ((n) >> 7)
-_Static_assert(UI_FRAME_VERTICAL_INSET >= 128 && UI_FRAME_VERTICAL_INSET < 16384 &&
-               UI_FRAME_SIDE_INSET >= 128 && UI_FRAME_SIDE_INSET < 16384 &&
-               UI_VIEWPORT_SIDE_INSET >= 128 && UI_VIEWPORT_SIDE_INSET < 16384,
-               "UI rectangles use two-byte nonzero insets");
+_Static_assert(UI_FRAME_SIDE_INSET >= 128 && UI_FRAME_SIDE_INSET < 16384,
+               "UI frame horizontal insets use two bytes");
+#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+_Static_assert(UI_VIEWPORT_SIDE_INSET > 0 && UI_VIEWPORT_SIDE_INSET < 128 &&
+               UI_VIEWPORT_TOP_INSET > 0 && UI_VIEWPORT_TOP_INSET < 128 &&
+               UI_VIEWPORT_BOTTOM_INSET > 0 && UI_VIEWPORT_BOTTOM_INSET < 128,
+               "800x480 content insets use one byte");
+_Static_assert(UI_FRAME_VERTICAL_INSET > 0 && UI_FRAME_VERTICAL_INSET < 128,
+               "800x480 vertical insets use one byte");
+#else
+_Static_assert(UI_VIEWPORT_SIDE_INSET >= 128 && UI_VIEWPORT_SIDE_INSET < 16384 &&
+               UI_VIEWPORT_TOP_INSET == 0 && UI_VIEWPORT_BOTTOM_INSET == 0,
+               "default content has only two-byte horizontal insets");
+_Static_assert(UI_FRAME_VERTICAL_INSET >= 128 && UI_FRAME_VERTICAL_INSET < 16384,
+               "default vertical insets use two bytes");
+#endif
 _Static_assert(R22_LAYOUT_CONTENT_WIDTH > 2 * UI_VIEWPORT_SIDE_INSET,
                "UI window must be positive");
+_Static_assert(R22_LAYOUT_CONTENT_HEIGHT > UI_VIEWPORT_TOP_INSET + UI_VIEWPORT_BOTTOM_INSET,
+               "UI window height must be positive");
 static const uint8_t ui_wire[] = {
     0x5a, UI_CONFIG_BYTES,
     0x0a, UI_FULL_RECT_BYTES,
+#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+    0x08, UI_FRAME_VERTICAL_INSET, 0x10, UI_FRAME_VERTICAL_INSET,
+#else
     0x08, VARINT2(UI_FRAME_VERTICAL_INSET), 0x10, VARINT2(UI_FRAME_VERTICAL_INSET),
+#endif
     0x18, VARINT2(UI_FRAME_SIDE_INSET), 0x20, VARINT2(UI_FRAME_SIDE_INSET),
-    0x12, UI_SIDES_RECT_BYTES,
+#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+    0x12, UI_CONTENT_RECT_BYTES,
+    0x08, UI_VIEWPORT_TOP_INSET, 0x10, UI_VIEWPORT_BOTTOM_INSET,
+    0x18, UI_VIEWPORT_SIDE_INSET, 0x20, UI_VIEWPORT_SIDE_INSET,
+    0x1a, UI_CONTENT_RECT_BYTES,
+    0x08, UI_VIEWPORT_TOP_INSET, 0x10, UI_VIEWPORT_BOTTOM_INSET,
+    0x18, UI_VIEWPORT_SIDE_INSET, 0x20, UI_VIEWPORT_SIDE_INSET
+#else
+    0x12, UI_CONTENT_RECT_BYTES,
     0x18, VARINT2(UI_VIEWPORT_SIDE_INSET), 0x20, VARINT2(UI_VIEWPORT_SIDE_INSET),
-    0x1a, UI_SIDES_RECT_BYTES,
+    0x1a, UI_CONTENT_RECT_BYTES,
     0x18, VARINT2(UI_VIEWPORT_SIDE_INSET), 0x20, VARINT2(UI_VIEWPORT_SIDE_INSET)
+#endif
 };
 #undef VARINT2
 _Static_assert(sizeof(ui_wire) == 2 + UI_CONFIG_BYTES, "UI length prefix");
@@ -145,6 +179,12 @@ static void copy(uint8_t **out, const uint8_t *begin, const uint8_t *end)
 }
 
 enum ui_config_shape { UI_UNSUPPORTED, UI_NO_EXTENSION, UI_MATCH, UI_FOREIGN };
+
+/* Decoder depth (VideoConfiguration field 6) = 3: the stock serializer emits
+ * only fields 1-5, so the phone never learns the depth unless it is put on the
+ * wire here. Donor mib-cluster-map writes the same 30 03 for MediaCodec
+ * 3-frame pipelining. */
+static const uint8_t depth_wire[2] = {0x30, 0x03};
 
 static enum ui_config_shape ui_config_shape(const struct field *config)
 {
@@ -375,14 +415,14 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
             return 0;
         if (ui_applied && edit.config_count == 1 && edit.config.wire == DELIMITED &&
             ui_config_shape(&edit.config) == UI_NO_EXTENSION)
-            edit.config_size = (size_t)(edit.config.end - edit.config.value) + sizeof(ui_wire);
+            edit.config_size = (size_t)(edit.config.end - edit.config.value) + sizeof(ui_wire) + sizeof(depth_wire);
         if (!edit.addition_size && !edit.config_size)
             continue;
         size_t old_descriptor_width = (size_t)(edit.descriptor.value - edit.descriptor.length_prefix);
         size_t old_service_width = (size_t)(service.value - service.length_prefix);
         size_t growth = edit.addition_size;
         if (edit.config_size)
-            growth = growth + sizeof(ui_wire) + varint_width(edit.config_size)
+            growth = growth + sizeof(ui_wire) + sizeof(depth_wire) + varint_width(edit.config_size)
                 - (size_t)(edit.config.value - edit.config.length_prefix);
         edit.descriptor_size = (size_t)(edit.descriptor.end - edit.descriptor.value) + growth;
         edit.service_size = (size_t)(service.end - service.value) - old_descriptor_width
@@ -412,6 +452,7 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
             put_varint(&writer, edit->config_size);
             copy(&writer, edit->config.value, edit->config.end);
             copy(&writer, ui_wire, ui_wire + sizeof(ui_wire));
+            copy(&writer, depth_wire, depth_wire + sizeof(depth_wire));
             body = edit->config.end;
             *ui_applied = true;
         }

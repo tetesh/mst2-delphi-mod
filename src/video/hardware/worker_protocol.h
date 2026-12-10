@@ -31,7 +31,10 @@ enum hwve_stage {
 
 struct hwve_command {
     uint64_t deadline;
-    uint32_t op, sequence, width, height, fps_milli, bitrate, idr_interval, tuned_intra;
+    uint32_t op, sequence, width, height, fps_milli, bitrate, idr_interval, tuned_intra, force_idr;
+#if HWVE_WORKER_DIAGNOSTICS
+    uint32_t measure_timing;
+#endif
 };
 
 struct hwve_completion {
@@ -39,6 +42,10 @@ struct hwve_completion {
     int32_t result;
     uint32_t max_width, max_height, input_bytes, output_bytes, input_bus, output_bus;
     uint32_t intra_interval, idr_interval, params_fallback_status;
+#if HWVE_WORKER_DIAGNOSTICS
+    uint64_t worker_received_ns, ve_reply_ns, worker_reply_sent_ns, easylink_wait_ns;
+    int32_t priority_policy, priority_before, priority_after, priority_error;
+#endif
 };
 
 struct hwve_shared {

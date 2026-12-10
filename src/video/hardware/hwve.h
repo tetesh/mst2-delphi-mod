@@ -29,15 +29,26 @@ struct hwve_packet {
  * owned child so a blocked API call cannot stall the codec indefinitely.
  */
 int hwve_create(struct hwve **out, const struct hwve_config *config);
-/* Input planes contain exactly image_width × image_height YUV420P with stated
- * positive strides. Output is an owned private Annex B copy valid until next
- * encode/close. On failure output is zeroed, no damaged packet may be published.
- */
-int hwve_encode(struct hwve *encoder,
-                const unsigned char *y, size_t stride_y,
-                const unsigned char *u, size_t stride_u,
-                const unsigned char *v, size_t stride_v,
-                struct hwve_packet *packet);
+/* Writable NV12 input owned by this session. Fill every byte of the Y and UV
+ * rows at the returned stride before encode. Access only on the owning thread
+ * and never during or after a failed encode or after close. */
+uint8_t *hwve_input(struct hwve *encoder, size_t *stride);
+/* Output is an owned private Annex B copy valid until next encode/close.
+ * On failure output is zeroed, no damaged packet may be published. */
+int hwve_encode(struct hwve *encoder, int force_idr, struct hwve_packet *packet);
+#if HWVE_WORKER_DIAGNOSTICS
+struct hwve_frame_timing {
+    uint64_t queue_ns, service_ns, return_ns;
+    /* get() wait is part of service_ns; pipe reply delivery is part of return_ns. */
+    uint64_t easylink_wait_ns, codec_wake_ns;
+    int priority_policy, priority_before, priority_after, priority_error;
+    unsigned valid, detail_valid;
+};
+/* A null timing pointer uses the untimed path. An invalid sample does not
+ * affect the hardware result or the packet. */
+int hwve_encode_timed(struct hwve *encoder, int force_idr, struct hwve_packet *packet,
+                      struct hwve_frame_timing *timing);
+#endif
 /* Close only this known-owned session. Ambiguous IPC is quarantined rather
  * than destructively closing/deinitializing an unknown or foreign session.
  * close consumes encoder even on error. Caller must not reuse it.

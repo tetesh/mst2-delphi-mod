@@ -6,33 +6,33 @@ Bring Android Auto navigation to the Volkswagen Active Info Display. On a compat
 
 **Beta · For advanced users and developers.** Development continues; check the supported combination and release notes before installation.
 
-> [!WARNING]
-> **Use at your own risk.** The software and documentation are provided “as is”, without warranties. The author accepts no responsibility for damage to your devices or vehicle, data loss, malfunctions, or consequences affecting vehicle safety when using this mod. The user is responsible for installation, compatibility checks, operation and recovery.
+**Independent project.** This project is unaffiliated with, unendorsed by, and unsupported by Volkswagen AG or Volkswagen Group companies. Product names and trademarks identify compatible equipment and belong to their respective owners.
 
-![Yandex Maps and a 60 km/h speed-limit sign on AID, with media artwork and turn guidance](docs/images/aid-yandex-media.jpg)
+> [!WARNING]
+> **Use at your own risk.** To the extent permitted by applicable law, the software and documentation are provided “as is”, without warranties. To the same extent, the authors and contributors are not liable for damage, data loss, or malfunctions arising from installation or use of the mod.
+
+![Yandex Maps on AID with a 60 km/h speed limit, album artwork, and turn guidance](docs/images/aid-yandex-readme.png)
 
 ## Features
 
-- **Android Auto map on AID:** a separate map view alongside the main HU interface. Google Maps, Yandex Maps and Waze are demonstrated below.
-- **Yandex Maps speed limit on AID 10:** the mod reads the sign while the Yandex Maps speed widget is visible on the head unit's main Android Auto screen in full view or split view. This Android Auto connection carries no separate speed-limit value from the phone.
-- **Factory navigation guidance:** maneuver arrows and distance to the next turn in the cluster's own widgets.
-- **Route information:** remaining time and distance when the navigation app supplies the required data, demonstrated with Google Maps.
-- **Media information and artwork:** Android Auto track title, artist and album artwork in factory media widgets.
-- **Different cluster views:** full-screen map, map alongside large gauges or a map with side widgets, with UI placement adapted to the cluster.
-- **Phone connection placeholder:** a centered “Connect your phone” screen while no phone map is available.
-- **Everyday operation without SD:** automatic startup, phone reconnection and video-session recovery after AID power cycling.
+- **Android Auto maps on AID.** See Google Maps, Yandex Maps or Waze on the cluster while Android Auto remains available on the center screen. The map layout follows the selected AID view.
+- **Navigation in factory widgets.** See the next turn and distance to it. Time and distance to the destination depend on the app.
+- **Yandex Maps speed limits on 10-inch AID.** The mod reads the sign while the Yandex Maps speed widget is visible on the main Android Auto screen in full or split view. The Android Auto feed available to the mod contains no separate speed-limit value.
+- **Music on the cluster.** See the track title, artist and album artwork from Android Auto in the factory media widgets.
+- **Waiting screen.** AID displays “Connect your phone” while the phone map is unavailable.
 
-Navigation data and widget availability depend on the app and selected AID view. Recovery has been observed on the reference combination; other HU/AID combinations require their own tests. The installer supports profile-based deployment, updates, backup-based removal and optional SD diagnostics.
+<details>
+<summary>What was tested in the vehicle</summary>
 
-**Display choices:** the separate factory street-name line is deliberately omitted to avoid covering the map and its guidance. Additional route-summary integration for Yandex Maps is also deliberately omitted: Yandex already draws the remaining time and distance on the map. Factory maneuver arrows and distance to the next turn remain available.
-
-| Navigation app | Map | Factory maneuver widgets | Factory remaining time/distance |
+| Navigation app | Map | Factory maneuver widgets | Remaining time and distance |
 |---|---|---|---|
-| Google Maps | Vehicle-tested | Observed | Observed |
-| Yandex Maps | Vehicle-tested | Observed | Additional integration omitted; already drawn on the map |
-| Waze | Vehicle-tested | Observed | Not confirmed |
+| Google Maps | Vehicle-tested | Observed | In factory widgets |
+| Yandex Maps | Vehicle-tested | Observed | Shown on the map |
+| Waze | Vehicle-tested | Observed | Unconfirmed |
 
-These observations do not verify every maneuver type or every app version. CarPlay is not currently supported.
+Widget availability depends on the navigation app and selected AID view. The separate factory street-name line is omitted to keep the map and its guidance visible. CarPlay support is unavailable.
+
+</details>
 
 ## Before installation
 
@@ -66,7 +66,7 @@ If the package offers a choice of video profiles for your HU, use the compatibil
 
 ## In the vehicle
 
-Real examples from the reference combination; the photo above also shows media artwork and factory turn guidance.
+Photos from the reference combination. [Yandex Maps photo with album artwork and turn guidance](docs/images/aid-yandex-media.jpg).
 
 | Full-screen Yandex Maps | Waze with media and maneuver widgets |
 |---|---|

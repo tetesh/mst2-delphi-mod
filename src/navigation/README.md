@@ -1,5 +1,7 @@
 # Java overlay build
 
+[Русский](README.ru.md)
+
 The MU0879 and MU0883 profiles share one `mst2-delphi-mod.jar`. This recipe builds
 it from [Java sources](java/), [ASM generators](bytecode/), [sources for retained
 nested classes](reproducibility/), and [archive metadata](resources/). The

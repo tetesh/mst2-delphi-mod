@@ -1,5 +1,7 @@
 # FFmpeg H.264 decoder patches
 
+[Русский](README.ru.md)
+
 The three `ffmpeg_*.patch` files reproduce AMDFX60's changes at
 [28bf16dfe7e4871490fe4ab889d1693fd799a5b0](https://github.com/AMDFX60/mib-cluster-map/tree/28bf16dfe7e4871490fe4ab889d1693fd799a5b0/tools).
 They restore NEON routines with byte accesses, implement ARM32 intra deblocking,

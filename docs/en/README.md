@@ -41,4 +41,16 @@ The reference AID is `5NA920790D` (SW `1701`, HW `508`). Observations from the s
 4. [Video, resolutions, Android Auto insets and frame rate](AID-5NA920790D-04-video-and-aa-layout.md)
 5. [Distinguishing causes of a missing picture](AID-5NA920790D-05-troubleshooting.md)
 
+## Component build notes
+
+- [Build the Java overlay](../../src/navigation/README.md)
+- [MU0883 Java binding and validation scope](../../src/platform/delphi/mu0883-std2plus/java/README.md)
+- [FFmpeg/NEON patch provenance and order](../../src/video/ffmpeg/neon/README.md)
+
+## Licensing and provenance
+
+- [License scope](../../LICENSE.md) and [license texts](../../LICENSES/README.md)
+- [Commercial use and personal equipment transfers](../../COMMERCIAL-POLICY.md)
+- [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+
 [Русский](../ru/README.md)

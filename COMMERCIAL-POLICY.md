@@ -1,5 +1,7 @@
 # Commercial use and personal equipment transfers
 
+[Русский](COMMERCIAL-POLICY.ru.md)
+
 Licensor for the project contributions covered by this policy: **tetesh**, <https://github.com/tetesh>.
 
 This document applies only to project-owned rights offered under the PolyForm Noncommercial license through [LICENSE.md](LICENSE.md) and its scope inventory. It neither restricts GPL/LGPL rights nor licenses OEM or other third-party material.

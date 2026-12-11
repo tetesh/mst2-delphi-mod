@@ -1,5 +1,7 @@
 # License texts and scope
 
+[Русский](README.ru.md)
+
 These texts do not apply indiscriminately to every file. [LICENSE.md](../LICENSE.md), the scope inventory and existing upstream notices determine the applicable grants. No project license grants rights that belong exclusively to third parties.
 
 | Text | Source | Application |

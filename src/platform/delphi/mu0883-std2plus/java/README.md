@@ -1,5 +1,7 @@
 # MU0883 Java binding
 
+[Русский](README.ru.md)
+
 The EU 17263 and NAR-to-EU 17264 profiles use the
 [shared Java source and build](../../../../navigation/README.md). Their
 `mst2-delphi-mod.jar` is byte-identical to the MU0879 artifact. MU0879 OEM compile

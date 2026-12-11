@@ -16,11 +16,13 @@ public final class NavSource {
  // Observations only. These never participate in readiness or TX admission.
  private volatile boolean listAckSeen,nativeReadySeen;
  private volatile int stateSubmits,stateReturns;
- private long deadline,lastNow;
- private boolean startupWaitNoted;
+ private long deadline,lastNow,lastTick;
+ private boolean ackWaitNoted;
+ private String receiverLossPending;
  private boolean available,temporary,published,audioBound;
  private boolean receiverCleanupAllowed;
- private long nextAudioQuery,nextNativeQuery;
+ private long nextAudioQuery,nextNativeQuery,nextResumeQuery;
+ private boolean resumeNativePending,resumeAudioPending;
  private int nativeQueriesLeft;
  private int mapState,lastOperation,lastRg;
  private boolean lastVideo;
@@ -57,7 +59,8 @@ public final class NavSource {
  }
  private void enter(String next,long now){
   note(new StringBuffer("enter_").append(next).toString(),now);phase=next;
-  deadline=now+(next.equals("AUDIO_READY")?audioBudget:budget);startupWaitNoted=false;
+  deadline=now+(next.equals("AUDIO_READY")?audioBudget:budget);ackWaitNoted=false;
+  resumeNativePending=resumeAudioPending=false;
  }
  private boolean awaitingStartupAck(){
   return phase.equals("RESET_ACK")||phase.equals("HMI1_ACK")||phase.equals("LIST_ACK")||phase.equals("HMI2_ACK");
@@ -65,8 +68,8 @@ public final class NavSource {
  public boolean start(boolean existingOwner,long now) {
   if(existingOwner||!phase.equals("STOPPED")||now<0||now>Long.MAX_VALUE-maxBudget)return false;
   listAckSeen=false;nativeReadySeen=false;stateSubmits=0;stateReturns=0;
-  lastNow=now;audioBound=false;published=false;reason="";journal="";available=false;temporary=false;mapState=0;
-  receiverCleanupAllowed=false;
+  lastNow=lastTick=now;audioBound=false;published=false;reason="";journal="";available=false;temporary=false;mapState=0;
+  receiverCleanupAllowed=false;receiverLossPending=null;
   enter("RESET_ACK",now);
   try{port.hmi(0);}catch(RuntimeException e){fail("transport_reset",now);}
   return !phase.equals("UNCERTAIN");
@@ -79,12 +82,13 @@ public final class NavSource {
    return false;
   }
   lastNow=now;
-  if(receiverRecovery&&awaitingStartupAck()){
-   // The phase identifies the sole pending submission. Expiry says nothing
-   // about delivery, so preserve its callback route and its owner.
-   if(now>=deadline&&!startupWaitNoted){
-    note(new StringBuffer("startup_wait:sent_at=").append(deadline-budget).toString(),now);
-    startupWaitNoted=true;
+  if(receiverRecovery&&(awaitingStartupAck()||awaitingReceiverCleanup())){
+   // Keep the sole outstanding mutation while this owner is still attached.
+   // A delayed callback can arrive after the receiver and its bus wake up.
+   if(now>=deadline&&!ackWaitNoted){
+    String event=awaitingReceiverCleanup()?"receiver_cleanup_wait:sent_at=":"startup_wait:sent_at=";
+    note(new StringBuffer(event).append(deadline-budget).toString(),now);
+    ackWaitNoted=true;
    }
    return true;
   }
@@ -99,6 +103,23 @@ public final class NavSource {
  }
  public void tick(long now){
   if(!time(now))return;
+  boolean resumed=now-lastTick>=budget;
+  lastTick=now;
+  if(receiverRecovery&&phase.equals("RUNNING")){
+   if(resumed){
+    // A long gap can hide receiver changes. Readiness still comes from DSI.
+    resumeNativePending=resumeAudioPending=true;
+    nextResumeQuery=now;
+   }
+   if((resumeNativePending||resumeAudioPending)&&now>=nextResumeQuery){
+    nextResumeQuery=now+RECEIVER_RETRY_MS;
+    if(resumeNativePending)try{port.query();}
+    catch(RuntimeException failure){note("resume_native_probe_transport",now);}
+    if(resumeAudioPending)try{((AudioAttachmentPort)port).queryAudio();}
+    catch(RuntimeException failure){note("resume_audio_probe_transport",now);}
+   }
+   return;
+  }
   // Observe original VIP state from the owner loop; never issue a start command.
   // At most 60 fast queries. Keep slow, read-only discovery in permanent mode.
   // No status publication or source-ready pulse is permitted in ANNOUNCED.
@@ -125,22 +146,35 @@ public final class NavSource {
   if(!negotiateFirst||lcu!=49||!time(now))return;
   note(new StringBuffer("audio_").append(value).toString(),now);
   if(value!=0&&value!=1){fail("audio_state_invalid",now);return;}
+  resumeAudioPending=false;
   try{
    if(phase.equals("AUDIO_READY")&&value==1){audioBound=true;enter("HMI1_ACK",now);port.hmi(1);}
-   else if(audioBound&&value==0&&!phase.equals("STOP_ACK")){fail("audio_ready_lost",now);}
+   else if(audioBound&&value==0&&!phase.equals("STOP_ACK")){receiverLost("audio_ready_lost",now);}
   }catch(RuntimeException failure){fail("audio_probe_transport",now);}
  }
  public void acknowledge(int lcu,int function,int type,long now) {
   note(new StringBuffer("ack_").append(lcu).append('/').append(function).append('/').append(type).toString(),now);
   if(!time(now)||lcu!=50)return;
   try{
+   if(receiverLossPending!=null){
+    boolean list=phase.equals("LIST_ACK");
+    boolean match=list?function==3&&type==0:function==0&&type==20;
+    if(match){
+     // The startup mutation is now complete. Retire it before resetting;
+     // an outstanding HMI1 or HMI2 ACK has the same shape as the HMI0 ACK.
+     reason=receiverLossPending;receiverLossPending=null;
+     receiverCleanupAllowed=true;
+     cleanup(now);
+    }
+    return;
+   }
    if(type==20&&(!receiverRecovery||function==0)){
     if(phase.equals("RESET_ACK")){
      if(negotiateFirst){waitForAudio(now);}
      else{enter("NATIVE_READY",now);port.query();}
     }
     else if(phase.equals("HMI1_ACK")){enter("LIST_ACK",now);port.functionList();}
-    else if(phase.equals("HMI2_ACK")){phase="RUNNING";publish();}
+    else if(phase.equals("HMI2_ACK")){phase="RUNNING";lastTick=now;publish();}
     else if(phase.equals("STOP_ACK")){
      published=false;
      if(awaitingReceiverCleanup()){
@@ -162,6 +196,7 @@ public final class NavSource {
   note(new StringBuffer("native_").append(lcu).append('/').append(value).toString(),now);
   if(!time(now)||lcu!=50)return;
   if(value!=0&&value!=1){fail("native_state_invalid",now);return;}
+  resumeNativePending=false;
   if(value==1)nativeReadySeen=true;
   try{
    if(value==1&&phase.equals("NATIVE_READY")){enter("HMI1_ACK",now);port.hmi(1);}
@@ -183,7 +218,7 @@ public final class NavSource {
      * suppressed by a stale tuple. */
     enter("HMI2_ACK",now);port.initialize();port.hmi(2);published=false;
    }else if(value==0&&(phase.equals("RUNNING")||phase.equals("HMI2_ACK")||phase.equals("HMI1_ACK"))){
-    fail("native_ready_lost",now);
+    receiverLost("native_ready_lost",now);
    }
   }catch(RuntimeException e){fail("transport_native",now);}
  }
@@ -217,6 +252,16 @@ public final class NavSource {
    lastOperation=operation;lastRg=rg;lastVideo=video;published=true;
   }
  }
+ private void receiverLost(String why,long now){
+  if(receiverRecovery&&awaitingStartupAck()){
+   if(receiverLossPending==null){
+    receiverLossPending=why;
+    note(new StringBuffer("receiver_loss_waiting_for_ack:").append(why).toString(),now);
+   }
+   return;
+  }
+  fail(why,now);
+ }
  private void fail(String why,long now) {
   if(phase.equals("STOPPED")||phase.equals("UNCERTAIN"))return;
   if(receiverRecovery&&(awaitingStartupAck()||phase.equals("STOP_ACK"))){
@@ -230,12 +275,15 @@ public final class NavSource {
   reason=why;note(why,now);cleanup(now);
  }
  private void uncertain(String why,long now){
-  receiverCleanupAllowed=false;reason=why;note(why,now);phase="UNCERTAIN";
+  receiverCleanupAllowed=false;receiverLossPending=null;reason=why;note(why,now);phase="UNCERTAIN";
  }
  private void cleanup(long now) {
-  boolean wasRunning=phase.equals("RUNNING");enter("STOP_ACK",now);
-  if(wasRunning)try{port.state(3,0,false);}catch(RuntimeException ignored){}
-  try{port.hmi(0);}catch(RuntimeException e){phase="UNCERTAIN";reason="cleanup_transport";}
+  // An explicitly stopped native component can reject status writes.
+  // Stop publication on the old owner before requesting HMI0.
+  boolean canWithdraw=phase.equals("RUNNING")&&!(receiverRecovery&&"native_ready_lost".equals(reason));
+  enter("STOP_ACK",now);
+  if(canWithdraw)try{port.state(3,0,false);}catch(RuntimeException ignored){}
+  try{port.hmi(0);}catch(RuntimeException e){uncertain("cleanup_transport",now);}
  }
  public void stop(long now) {
   if(!time(now))return;

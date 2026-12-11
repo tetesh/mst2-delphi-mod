@@ -4,11 +4,11 @@ Find your HU profile by installed software train, MU, factory variant and region
 
 ## Results by mod version
 
-| HU profile | Installed software / MU | Class | Default video | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0879D` / `0879` | STD2Plus | [1010 × 376](#video-1010x376) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
+| HU profile | Installed software / MU | Class | Default video | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0879D` / `0879` | STD2Plus | [1010 × 376](#video-1010x376) | ✅ [Vehicle-tested single-profile build with `aid-10`](PROJECT-validation-summary.md#compat-0012) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0013) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0014) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
 
 - **✅** — tested in a vehicle on this version. The cell states what was tested.
 - **🧪** — host or bench results are available for this version.
@@ -20,7 +20,7 @@ Row names show the factory region and variant. `NAR → EU` denotes EU software 
 
 ## Video profiles and tested AIDs
 
-Portable builds record the video IDs offered for each HU profile in `MANIFEST.json`. The full 0.0.4 package offers experimental `aid-12` alongside the `aid-10` defaults. Use the linked results to check the AID and mod version tested together. [0.0.4 release notes](PROJECT-release-0.0.4.md)
+Portable builds record the video IDs offered for each HU profile in `MANIFEST.json`. The full 0.0.6 package offers experimental `aid-12` alongside the `aid-10` defaults. Use the linked results to check the AID and mod version tested together. [0.0.6 release notes](PROJECT-release-0.0.6.md)
 
 The numbers in the video profile IDs refer to the cluster size in inches. `aid-10` is for the 10-inch class, and `aid-12` targets the 12.3-inch `3G0920791D`. Each ID selects a fixed video layout. The head unit is identified automatically, and the video profile can be selected in `config.ini`. Consult the model and software tables below when choosing a layout. [Video selection](PROJECT-user-guide.md#configuration)
 
@@ -34,7 +34,7 @@ Video profile [`aid-10`](../../video-profiles/aid-10.json) specifies a **1024 ×
 
 | AID model | Software / HW | Tested configuration |
 |---|---|---|
-| `5NA920790D` | SW `1701` / HW `508` | EU 17263 · MU0879, [release `0.0.3`](PROJECT-validation-summary.md#compat-0006) and [release `0.0.4`](PROJECT-validation-summary.md#compat-0009) |
+| `5NA920790D` | SW `1701` / HW `508` | EU 17263 · MU0879, [release `0.0.3`](PROJECT-validation-summary.md#compat-0006), [release `0.0.4`](PROJECT-validation-summary.md#compat-0009) and the [single-profile `0.0.6` build](PROJECT-validation-summary.md#compat-0012) |
 | `17A920790D` | Unreported | NAR → EU 17264 · MU0883, [release `0.0.3`](PROJECT-validation-summary.md#compat-0005) and [development vehicle test](PROJECT-validation-summary.md#compat-0007) |
 
 The installer selects a profile using the HU identity. The AID list shows the clusters on which this video format has been tested. Open the linked report to verify a particular HU, AID and mod version.
@@ -43,7 +43,7 @@ The installer selects a profile using the HU identity. The AID list shows the cl
 
 ### 12.3-inch AID · 800 × 480 · Android Auto · experimental
 
-Video profile [`aid-12`](../../video-profiles/aid-12.json) specifies an **800 × 480** coded and visible area for the 12.3-inch `3G0920791D`, SW `4191`. Vehicle validation for this video profile in 0.0.4 is pending. [Video selection](PROJECT-user-guide.md#configuration)
+Video profile [`aid-12`](../../video-profiles/aid-12.json) specifies an **800 × 480** coded and visible area for the 12.3-inch `3G0920791D`, SW `4191`. Vehicle validation for this video profile with 0.0.6 remains open. [Video selection](PROJECT-user-guide.md#configuration)
 
 <a id="aid-geometry-candidates"></a>
 

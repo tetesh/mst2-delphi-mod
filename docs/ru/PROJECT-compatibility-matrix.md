@@ -4,11 +4,11 @@
 
 ## Результаты по версиям мода
 
-| Профиль ГУ | Установленное ПО / MU | Класс | Видео по умолчанию | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0879D` / `0879` | STD2Plus | [1010 × 376](#video-1010x376) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
+| Профиль ГУ | Установленное ПО / MU | Класс | Видео по умолчанию | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0879D` / `0879` | STD2Plus | [1010 × 376](#video-1010x376) | ✅ [Однопрофильная сборка с `aid-10` проверена в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | `MST2_EU_VW_P0883D` / `0883` | STD2Plus | [1010 × 376](#video-1010x376) | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
 
 - **✅** — испытано в автомобиле на этой версии. В ячейке указан объём проверки.
 - **🧪** — есть результаты проверок на хосте или стенде для этой версии.
@@ -20,7 +20,7 @@
 
 ## Видеопрофили и проверенные AID
 
-В переносимых сборках `MANIFEST.json` хранит доступные ID видео для каждого профиля ГУ. Полный пакет 0.0.4 предлагает экспериментальный `aid-12` в дополнение к `aid-10` по умолчанию. Модель и ПО проверенной AID и версию мода сверяйте по карточке результата. [Заметки о выпуске 0.0.4](PROJECT-release-0.0.4.md)
+В переносимых сборках `MANIFEST.json` хранит доступные ID видео для каждого профиля ГУ. Полный пакет 0.0.6 предлагает экспериментальный `aid-12` в дополнение к `aid-10` по умолчанию. Модель и ПО проверенной AID и версию мода сверяйте по карточке результата. [Заметки о выпуске 0.0.6](PROJECT-release-0.0.6.md)
 
 Числа в названиях обозначают класс диагонали приборки в дюймах. `aid-10` рассчитан на 10-дюймовый класс, `aid-12` — на 12,3-дюймовую `3G0920791D`. У каждого видеопрофиля своя фиксированная геометрия. Установщик автоматически определяет ГУ, а видеопрофиль можно выбрать в `config.ini`. Перед выбором сверяйте модель и ПО приборки с таблицами ниже. [Выбор видео](PROJECT-user-guide.md#configuration)
 
@@ -34,7 +34,7 @@
 
 | Модель AID | ПО / HW | На чём проверено |
 |---|---|---|
-| `5NA920790D` | SW `1701` / HW `508` | EU 17263 · MU0879, [выпуск `0.0.3`](PROJECT-validation-summary.md#compat-0006) и [выпуск `0.0.4`](PROJECT-validation-summary.md#compat-0009) |
+| `5NA920790D` | SW `1701` / HW `508` | EU 17263 · MU0879, [выпуск `0.0.3`](PROJECT-validation-summary.md#compat-0006), [выпуск `0.0.4`](PROJECT-validation-summary.md#compat-0009) и [однопрофильная сборка `0.0.6`](PROJECT-validation-summary.md#compat-0012) |
 | `17A920790D` | Не сообщены | NAR → EU 17264 · MU0883, [выпуск `0.0.3`](PROJECT-validation-summary.md#compat-0005) и [прогон тестовой сборки](PROJECT-validation-summary.md#compat-0007) |
 
 Установщик выбирает профиль по данным ГУ. Список AID показывает, на каких приборках уже проверяли этот формат видео. За подтверждением конкретной связки ГУ, AID и версии мода обращайтесь к карточке результата.
@@ -43,7 +43,7 @@
 
 ### AID 12,3″ · 800 × 480 · Android Auto · экспериментальный профиль
 
-Видеопрофиль [`aid-12`](../../video-profiles/aid-12.json) задаёт кодированный кадр и видимую область **800 × 480** для 12,3-дюймовой `3G0920791D`, SW `4191`. Проверка этого видеопрофиля в автомобиле с 0.0.4 предстоит. [Выбор видео](PROJECT-user-guide.md#configuration)
+Видеопрофиль [`aid-12`](../../video-profiles/aid-12.json) задаёт кодированный кадр и видимую область **800 × 480** для 12,3-дюймовой `3G0920791D`, SW `4191`. Испытание этого видеопрофиля в автомобиле с 0.0.6 ещё предстоит. [Выбор видео](PROJECT-user-guide.md#configuration)
 
 <a id="aid-geometry-candidates"></a>
 

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASE_SHA256 = "159d89c08910b4e58979a8ff1da2618550bb6d05a6cbdca138972028b5539b98"
+RELEASE_SHA256 = "b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981"
 
 
 def main():

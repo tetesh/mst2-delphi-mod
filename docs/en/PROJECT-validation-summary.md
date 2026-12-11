@@ -2,6 +2,36 @@
 
 These records define the evidence limits referenced by the compatibility matrix. Raw logs, working builds, factory images and private data are not included here.
 
+## compat-0012
+
+**0.0.6 · EU 17263 / MU0879.** On December 11, 2026, the installer reported `UPDATE_OK` on `MST2_EU_VW_P0879D` with `aid-10` and AID `5NA920790D`, SW `1701` / HW `508`. The vehicle used the single-profile ZIP with SHA-256 `2e021c1dfbb93f08209df1ed9a4b67e8e187359cb628ad7dbbdb861127af1410`, built from `624d4b15bc1401b890d19ec91339ca2f92f16e34`. On the SD card, 52 of 53 files matched that ZIP byte for byte. The only change was `config.ini` for the 120-second debug collection. For this combination, all 35 runtime files in the full 0.0.6 build match the vehicle-tested payload byte for byte and in file modes. The vehicle installation used the single-profile ZIP. [Profile](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) · [0.0.6 release notes](PROJECT-release-0.0.6.md)
+
+During 94.91 seconds of established map display, counters measured 26.60 FPS from the phone, 17.82 FPS from the codec and 17.91 FPS accepted by the local MOST driver. Its best five-second window reached 19.79 FPS. In the mixed run of an unreleased 0.0.5 development build, the corresponding averages were 22.12, 14.24 and 14.10 FPS. The runs differed in phone input rate as well as software. The data measures stages on the head unit. The display frame rate on the AID still requires direct measurement.
+
+Vehicle testing confirmed smoother map updates with no returns to the waiting screen during map operation. Counters showed one Android Auto session, no codec resynchronization, no phone stop and no MOST cleanup. The 25 startup slate frames remained the total for the whole run. A 1.808-second gap in local transmission preserved the session. The source of that pause remains open. `COLLECT_PARTIAL` resulted from truncating `guidance-data` from 65,920 to 65,536 bytes. The timing counters were available for the rates above.
+
+The ARM/QNX installer and helpers from this single-profile ZIP passed 13 transaction scenarios with synthetic install data. On the host, the same scenarios passed with both normal and restricted `PATH`, using host builds of the helpers. These tests exercise installer behavior in isolation.
+
+## compat-0013
+
+**0.0.6 · EU 17263 / MU0883.** Factory EU variant `17263`, STD2Plus VW, with installed software `MST2_EU_VW_P0883D` / MU `0883`. The full candidate includes both `aid-10` and `aid-12`. The 0.0.6 evidence for this profile is limited to host and stand checks. [Profile](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) · [0.0.6 candidate](#release-006-archive) · [Earlier bench record](#compat-0004)
+
+## compat-0014
+
+**0.0.6 · NAR → EU 17264 / MU0883.** Factory NAR variant `17264`, STD2Plus VW, with installed EU software `MST2_EU_VW_P0883D` / MU `0883`. The full candidate includes both `aid-10` and `aid-12`. The 0.0.6 evidence for this profile is limited to host and stand checks. The earlier vehicle result with `17A920790D` applies to 0.0.3. [Profile](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) · [0.0.6 candidate](#release-006-archive) · [0.0.3 vehicle record](#compat-0005)
+
+<a id="release-006-archive"></a>
+
+## 0.0.6 release candidate
+
+The full candidate `mst2-delphi-mod-0.0.6.zip` has SHA-256 `05eb3f747ab6886d3ca88d975b467c3ea6b45865fd8f562d3611fa107b2330e7`. It has 223 entries, including 145 regular files. The source build passed for all three head-unit profiles and both video choices. [Vehicle-tested single-profile build](#compat-0012)
+
+The 0.0.6 source suites completed 158 host cases with 157 passes and one skip. Host pipeline tests used FFmpeg and a simulated hardware encoder. They covered frame selection and clocks for both video profiles, recovery and transport. AddressSanitizer and UndefinedBehaviorSanitizer runs passed.
+
+The exact full ZIP passed 12 host scenarios covering all six head-unit/video combinations with normal and restricted `PATH`. Update and rollback used the published 0.0.4 ZIP with SHA-256 `f3fd2ab5e969e77b3200380f3fc01d50b6a4ee4a7799c6f379ae1dcf3b13c4ad`. The scenarios completed 212 actions and 1,680 readbacks of installed bytes and modes across four states per combination. Two-stage removal restored the original files, modes and ownership. During update, `video_profile=auto` preserved the installed video choice. Rollback restored the previous version's video choice from the transaction journal. Collection with synthetic logs produced 12 automatic `COLLECT_OK` bundles and 12 manual `COLLECT_PARTIAL` bundles, with captured bytes and hashes checked. Injected collection failures still allowed complete removal. These host checks used substituted roots and host builds of the helpers.
+
+On ARM/QNX, the exact archive passed 145 file-hash checks and syntax checks for 29 shell files, including extensionless startup scripts. Packaged helpers passed profile selection and status checks for all three synthetic identities. Packaged installer helpers passed 13 transaction cases with synthetic payloads. These checks do not execute the head unit's video runtime or collect real vehicle logs. The full ZIP has not been installed in a vehicle. The physical result remains limited to the matching EU MU0879 `aid-10` runtime described above. Vehicle tests for MU0883 and `aid-12` remain pending.
+
 <a id="compat-0008"></a>
 
 ## Development vehicle test · EU 17263 / MU0879

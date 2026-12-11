@@ -595,6 +595,7 @@ static int as_write(unsigned addr, const unsigned char *src, unsigned n) {
  * original arguments/return value. */
 #include "registry_snapshot.h"
 #include "send_probe.h"
+#include "../../common/disconnect_ack.h"
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 #define OWNER_TEXT_LO 0x100000u
@@ -716,13 +717,14 @@ static int send_read_word(unsigned long a,unsigned long *v) {return aav_mem_read
 static int send_cas_word(unsigned long a,unsigned long old,unsigned long value) {
     return __sync_bool_compare_and_swap((unsigned long*)a,old,value);
 }
-static void send_install(void) {
+static void send_install(int disconnect_only) {
     unsigned insn=0;int rc=-10;
     if(as_read(0x1e92b8u,(unsigned char*)&insn,4)==0 && insn==0xebfc7197u) {
         void *h=dlopen("libc.so.3",1);
         probe_send_fn fn=h?(probe_send_fn)dlsym(h,"MsgSendvs_r"):0;
         struct send_probe_io io={send_read_word,send_cas_word};
-        send_probe_capture_enable(0x26ddf8ul+107u*4u);
+        if (disconnect_only) send_probe_disconnect_enable();
+        else send_probe_capture_enable(0x26ddf8ul+107u*4u);
         if(fn)rc=send_probe_install(&io,0x245b88ul,fn,0x1e92bcul);
     }
     log_line("send probe install rc",(unsigned)rc,0,0);
@@ -1449,6 +1451,58 @@ static int direct_rebind_known_base(void)
  return 1;
 }
 
+static int direct_fresh_coid(int previous, unsigned channel)
+{
+ /* QNX allocates the first free side-channel coid. Reserve that value
+  * until the second attach if it could collide with a retired coid. */
+ const unsigned side_channel = 0x40000000u;
+ const int private_flags = 0x41; /* _NTO_COF_CLOEXEC | _NTO_COF_NOSHARE */
+ int coid = direct_attach(0,endpoint_client_pid,(int)channel,side_channel,private_flags);
+ if (coid < 0 || coid > previous) return coid;
+ int reserved = coid;
+ coid = direct_attach(0,endpoint_client_pid,(int)channel,side_channel,private_flags);
+ direct_detach(reserved);
+ if (coid < 0 || coid > previous) return coid;
+ direct_detach(coid);
+ return -1;
+}
+
+/* Recover only the verified private endpoint of the old cleanup client.
+ * Following detach, request a distinct coid so a cached native integer
+ * cannot submit against the new binding. */
+static int direct_recover_disconnect_route(void)
+{
+ unsigned present = rb_worker_read(0);
+ if (!direct_binding.published || direct_coid <= 0 ||
+     (unsigned)direct_coid != direct_binding.new_coid || direct_coid >= 0x7fffffff ||
+     (present && present != direct_binding.old_coid) ||
+     !direct_attach || !direct_detach || !direct_bound_endpoint.valid ||
+     !direct_base_matches(direct_binding.old_coid))
+  return RB_REFUSED;
+ int previous = direct_coid;
+ int coid = previous;
+ struct endpoint_info endpoint = endpoint_query(endpoint_fn,endpoint_self_pid(),previous);
+ if (!endpoint.valid) {
+  coid = direct_fresh_coid(previous,direct_bound_endpoint.channel);
+  if (coid < 0) return RB_LOCK_FAILED;
+  endpoint = endpoint_query(endpoint_fn,endpoint_self_pid(),coid);
+ }
+ if (!endpoint.valid || endpoint.pid != direct_bound_endpoint.pid ||
+     endpoint.channel != direct_bound_endpoint.channel || !live_owner_running(endpoint_client_pid)) {
+  if (coid != previous) direct_detach(coid);
+  return RB_REFUSED;
+ }
+ int result = rb_recover_route(&direct_binding,&direct_binding_io,(unsigned)previous,(unsigned)coid);
+ if (result != RB_BOUND) {
+  if (coid != previous) direct_detach(coid);
+  return result;
+ }
+ direct_coid = coid;
+ direct_bound_endpoint = endpoint;
+ log_line("Disconnect SAL route recovered",(unsigned)previous,"coid",(unsigned)coid);
+ return result;
+}
+
 static int direct_retire_for_retry(void)
 {
  int route=direct_retry_route();
@@ -1909,7 +1963,7 @@ static void *worker(void *arg) {
         return 0;
     }
     endpoint_start();
-    send_install();
+    send_install(0);
     eg_start();
     if (ctrl_spawn() < 0) {
         log_line("send probe remove rc",(unsigned)send_probe_remove(),0,0);

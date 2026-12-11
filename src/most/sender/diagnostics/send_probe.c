@@ -1,4 +1,5 @@
 #include "send_probe.h"
+#include "../../common/disconnect_ack.h"
 #define MAX 24u
 static struct send_probe_io io;
 static unsigned long got,caller_pin;
@@ -48,10 +49,54 @@ static int send_probe_copyable(const unsigned char *p,unsigned len){
 #endif
  return 1; /* non-F0 envelopes: unchanged legacy behaviour */
 }
+static int disconnect_only;
+static struct release_lane disconnect_scope, disconnect_observed;
+static unsigned disconnect_writer;
+
+void send_probe_disconnect_enable(void)
+{
+ if (!real_send) disconnect_only = 1;
+}
+
+void send_probe_disconnect_arm(unsigned generation, unsigned coid)
+{
+ struct release_record old;
+ if (release_read(&disconnect_scope,&old) && old.generation == generation && old.endpoint == coid)
+  return;
+ release_write(&disconnect_scope,(struct release_record){.generation=generation,.endpoint=coid});
+}
+
+int send_probe_disconnect_ack(struct release_record *ack)
+{
+ return release_read(&disconnect_observed,ack);
+}
+
+static int disconnect_forward(unsigned long caller, int coid, const struct probe_iov *v,
+                              int n, void *reply, unsigned long reply_len)
+{
+ struct release_record scope, ack;
+ int capture = caller == caller_pin && v && n == 2 && v[0].base && v[0].len == 32 &&
+               v[1].base && v[1].len == D6_DISCONNECT_ACK_BYTES &&
+               release_read(&disconnect_scope,&scope) && scope.endpoint == (unsigned)coid &&
+               disconnect_ack_decode(&ack,scope.generation,scope.endpoint,v[0].base,v[1].base,v[1].len);
+ int result = real_send(coid,v,n,reply,reply_len);
+ /* QNX MsgSendvs_r reports ESRCH as -3. Normal delivery keeps using SAL.
+  * The syscall path never waits for the worker or the other callback. */
+ if (capture && result == -3 && __sync_bool_compare_and_swap(&disconnect_writer,0u,1u)) {
+  struct release_record prior;
+  if (!release_read(&disconnect_observed,&prior) || ack.generation > prior.generation ||
+      (ack.generation == prior.generation && ack.tag >= prior.tag))
+   release_write(&disconnect_observed,ack);
+  __sync_lock_release(&disconnect_writer);
+ }
+ return result;
+}
+
 static int hook(int c,const struct probe_iov *v,int n,void *r,unsigned long rn) {
  return send_probe_call((unsigned long)__builtin_return_address(0),c,v,n,r,rn);
 }
 int send_probe_call(unsigned long caller,int c,const struct probe_iov *v,int n,void *r,unsigned long rn) {
+ if (disconnect_only) return disconnect_forward(caller,c,v,n,r,rn);
  int relevant=0;unsigned long thread=0;
  /* Only the pinned SAL construction site supplies this layout. Read while
   * its stack iov/header and original payload are live, before forwarding.

@@ -75,16 +75,16 @@
       "bytes": 2645
     },
     "LICENSING.json": {
-      "sha256": "a5dd2df4ec74b021171dffe081053dcd70038de6d765bfc90b2f2ee1d737e0b8",
-      "bytes": 205045
+      "sha256": "f3e2572ef63c20363d99ba4aaede26cc4e66a5ae7317d1be5592451ef7e3b728",
+      "bytes": 207047
     },
     "README.md": {
-      "sha256": "69705483d2c218a245442a557d00549326c90d7f12b508960b07c5221b4a3042",
-      "bytes": 10337
+      "sha256": "211b7b1f04fce663a570a563999cd508aceb9a0ca6569d5c744e73247f3dc5a8",
+      "bytes": 10256
     },
     "README.ru.md": {
-      "sha256": "715648b45d4413d25da075605fa9158cbe8cb9ca563938be2a7ac54fde955ade",
-      "bytes": 16543
+      "sha256": "0526f203a57c5cce91afa4dda865f1b42f53009a04e16c51df1c2d210dda3729",
+      "bytes": 16400
     },
     "THIRD_PARTY_NOTICES.md": {
       "sha256": "7a3f27c04c7b72329cb5fea59f0c100e0f603f5d7e3fc1c8f87110cb997e144c",
@@ -135,16 +135,16 @@
       "bytes": 4687
     },
     "docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "e2fdb28f9de7ca41afc18e468ec1577b36fa2064c304f8217634a9d1849f7465",
-      "bytes": 10501
+      "sha256": "b78f0e3d35449e742d8a2526c628ea19c53e4b1197d5826818288268b420220a",
+      "bytes": 17939
     },
     "docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "131baffeefc450700854f16737bc6dbe1211a873d249c76386a2a1ab18840bc5",
-      "bytes": 18951
+      "sha256": "a63c5590eacd0df795faade905c88aed4a5112ef57873d91494e71238b5b9967",
+      "bytes": 19698
     },
     "docs/en/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
-      "sha256": "8d0ceed51e8feb318b702f9cbe170ffc73627b9158e5daa41faf05a2a4727380",
-      "bytes": 10972
+      "sha256": "8ba53bb60d05cc70e92dd7566bb666b5d949300f9c7e099d40768123baee4b35",
+      "bytes": 11553
     },
     "docs/en/HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md": {
       "sha256": "7c1749b276e1fd4ab4525944e6fb8964c94010b536a63f1d8dcf01bd569c2b66",
@@ -175,8 +175,8 @@
       "bytes": 26211
     },
     "docs/en/PROJECT-compatibility-matrix.md": {
-      "sha256": "a6f63182cd62e41f9d92dbe83e41ce5bfe0e62ee775259ccffe1cce695cc157b",
-      "bytes": 5700
+      "sha256": "ba00a9c4f3e65ca6a5deac32b82c7ee41038e40bc015a781fd7549555a59f23c",
+      "bytes": 6046
     },
     "docs/en/PROJECT-contributing.md": {
       "sha256": "230217b4b30286c1a6fa0888f585e4b40b8098ff3b0f6130278267a8aaceae69",
@@ -190,17 +190,21 @@
       "sha256": "49b8032775e6836a53435836fc68da8a4c59f06a7c209c4cb3ab10e618291f83",
       "bytes": 11802
     },
+    "docs/en/PROJECT-release-0.0.6.md": {
+      "sha256": "38ee203afb40f59d1ccb7699a6d736ac8ca7d7fa4a82e76487f5f4ab59afcc70",
+      "bytes": 3296
+    },
     "docs/en/PROJECT-user-guide.md": {
-      "sha256": "b26fc4d81f1652636856c647a4f7403c808c2a237aba37475f2c87d16963c958",
-      "bytes": 12266
+      "sha256": "2e1e8790ee540f11ec5518fa045cdf58121363caabbb8315f941df4e2a7223e4",
+      "bytes": 12284
     },
     "docs/en/PROJECT-validation-summary.md": {
-      "sha256": "2f8bb8bd2530176f2fd7d539297932a1b46e4defb460e0c689593d4c1b04b960",
-      "bytes": 8797
+      "sha256": "3b73ecfaf3538581b3fc563f13e094a7b199746d6e1c4c95206a3291839f1a86",
+      "bytes": 14077
     },
     "docs/en/README.md": {
-      "sha256": "2e218313a43b548131d212b4b9769c54deb8a5483787385b96e161aeaa481d0a",
-      "bytes": 3442
+      "sha256": "c457d1fc8c122f3297f245321693aa3f3a9d2cab0cd02ef938dc5391180a6976",
+      "bytes": 3492
     },
     "docs/images/aid-connect-phone.jpg": {
       "sha256": "f70ee0aa1af7f0bcb0fb41c3688794e475e171df6b202cf858f6971951657e19",
@@ -271,16 +275,16 @@
       "bytes": 8315
     },
     "docs/ru/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "2b6d57db7a5620afe6594665e633ea31d0f108df2e7253c226edc96a192ad5e7",
-      "bytes": 16744
+      "sha256": "7134839e28b1b947c6348e05ade6bd71ae8dc108fa4ba48ef41db033f6d2dc67",
+      "bytes": 26737
     },
     "docs/ru/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "6dada555228e2818cd18d731cc2956252c10be1544cefe99cbd4b7a946ff0de8",
-      "bytes": 29951
+      "sha256": "6f89ac99b2c21c61f0ac1d7dd41f6978fe747492b6f128a94668b1a2aaa9a2f7",
+      "bytes": 31373
     },
     "docs/ru/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
-      "sha256": "df5dee821834f6bae64c0f76ecf8527115295bd7459a9e1848365789c173c4c8",
-      "bytes": 18350
+      "sha256": "70c3c6461ea3a74f119d534d7c7579d04e8281e602726cd38ceb9998a109e39b",
+      "bytes": 19355
     },
     "docs/ru/HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md": {
       "sha256": "93c4de94d6294b2834117ee7db7e652b58c5e2fabb3f976c0469fdd490c96727",
@@ -311,8 +315,8 @@
       "bytes": 38824
     },
     "docs/ru/PROJECT-compatibility-matrix.md": {
-      "sha256": "3508b79a4fc14042c6cfb43870a9b83678e9e7d3fbc619f097e25946e531d273",
-      "bytes": 8026
+      "sha256": "a9dde0880f39006d4ed576a4b1d61c632e94ad6e6fdd14594cf2e3a2e1f4e608",
+      "bytes": 8495
     },
     "docs/ru/PROJECT-contributing.md": {
       "sha256": "f050fb1c90eb7c014ad252877e706e2a6d21a9b764fc66a06829da8eb1eb1a92",
@@ -326,17 +330,21 @@
       "sha256": "c4d5a19e9dff8d6084bd27d0a89054a3333f6f33034bbcad0439fc0ddb443ef2",
       "bytes": 19141
     },
+    "docs/ru/PROJECT-release-0.0.6.md": {
+      "sha256": "f17f104d77b12b38403bf66edb25f74b7391a71d4582f9a0a99f4fc34146e9b2",
+      "bytes": 5216
+    },
     "docs/ru/PROJECT-user-guide.md": {
-      "sha256": "52b295334bf6c83ad39d51365fdc62ed5e8bb3e9162f9f3156270ba9ef914c25",
-      "bytes": 20188
+      "sha256": "ba2f2cd8fa477dae2483ba42171a456020f9aa3be37deeb0d8909d587ac18ba5",
+      "bytes": 20194
     },
     "docs/ru/PROJECT-validation-summary.md": {
-      "sha256": "15bcc7adb3f8825918379ecb8036115c2d8c88ec5970e131aff8886f6f845f7d",
-      "bytes": 14246
+      "sha256": "a9c9b92d33bba92ef5f242875069112af145e613d7d95d053cd888294b3338d6",
+      "bytes": 22620
     },
     "docs/ru/README.md": {
-      "sha256": "68907c824032e8141b15d40aed743028c5a4f176c9a6d072c6513203daa3db9d",
-      "bytes": 4876
+      "sha256": "8aaaa71e9bdc5f392abcdc36d77d9d59b5dbe346c86dc247449d7952b039eb49",
+      "bytes": 4934
     },
     "installer/delphi.sh": {
       "sha256": "eca9ac70ca914dc5f41a7b2cc252b0674c187d1435152b2519e64f9ea5b2e44e",
@@ -387,7 +395,7 @@
       "bytes": 273
     },
     "profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json": {
-      "sha256": "92b2e262b0ad19002d5d031a8db5d6fb2e41520b216014e81837acdb281e4d1d",
+      "sha256": "d5f02db2f93983adcd016822073ffbb798fc1cdfe6c92f42c953e00f04cb4d2c",
       "bytes": 13311
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json": {
@@ -395,7 +403,7 @@
       "bytes": 280
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json": {
-      "sha256": "90594b0bf1aabef391c749f35a84ba48c5ede42c479bfcaee2ba1c792403971d",
+      "sha256": "821dee9d82ffcde0c98a9d2b57609397b2c5f6c10c9f2bdcb4f0870378ad1e99",
       "bytes": 13413
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/build.json": {
@@ -403,7 +411,7 @@
       "bytes": 273
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json": {
-      "sha256": "9090f23d1d1f4b1cd8f16c47f6dcb18b583614f45194ded3e2ee248ff531d89c",
+      "sha256": "f32f8646de955d7f68e11f8cd0882b1d49cac962fadb6386e82a34453fb1847e",
       "bytes": 13382
     },
     "src/android-auto/common/ring_posix.c": {
@@ -455,20 +463,20 @@
       "bytes": 1091
     },
     "src/android-auto/input-source/r14_direct.c": {
-      "sha256": "8910e6ab73810620998594af54e67f59c13a194d2fce3b467ef04c14b59b23cb",
-      "bytes": 25298
+      "sha256": "385c3ed8a6421cefed141ef706894d2c441c7191bf7ab7f634503c3628d383ca",
+      "bytes": 26735
     },
     "src/android-auto/input-source/r14_direct.h": {
       "sha256": "90efff9319a1cf344355cc1ee38fe5bbd02a516eb3eec03405840aeb4803cdf4",
       "bytes": 1071
     },
     "src/android-auto/input-source/r14_source_core.c": {
-      "sha256": "2ce2923ae113607caf3f0e70caf3aa4e61686f6b0a2e6e9b5385055f6a8118a2",
-      "bytes": 25754
+      "sha256": "2af132f341a042f7a1b946439c34301c5dcfece70500e66225c40441fff5e206",
+      "bytes": 29583
     },
     "src/android-auto/input-source/r14_source_core.h": {
-      "sha256": "5e4d02d211cd226742043685c27fe3d9f5bf6b5e74d2aa582932dacddef7258d",
-      "bytes": 4288
+      "sha256": "9d9455192ea479ee0ebb02251c7840c40916dfd354b8d314d8e536db5e57428c",
+      "bytes": 5175
     },
     "src/android-auto/input-source/wake.h": {
       "sha256": "bd67ca2b1744816adea8d6bd3496d0e414fa6d5c08d183aeddbe7cf1166685fc",
@@ -615,8 +623,8 @@
       "bytes": 7673
     },
     "src/common/codec_bootstrap_exit.h": {
-      "sha256": "2f0fd8a71fcdbc82bd064e02aa0ced9e4f16bc83542d89f9f4278511bce25010",
-      "bytes": 353
+      "sha256": "9860911846b6bed1803e55747b9eafbfe262ac69a682057d60c285d2272f0746",
+      "bytes": 501
     },
     "src/common/r14_focus_wire.h": {
       "sha256": "ff4e35d7ed53c527ec6bc2a99e19cdb0f4915882783360801fc9e6bbbfce85b4",
@@ -751,8 +759,8 @@
       "bytes": 182
     },
     "src/most/client/src/gfx_client.c": {
-      "sha256": "aeeb1bb80f07389a40dc83860ed0a65d118cbe834e41ffa3785a3a5ac3c2ac63",
-      "bytes": 107305
+      "sha256": "db2c85f801e580c7f4e768ddc8fcb7cebc2ade3171e9e5188007d4dabc06b3eb",
+      "bytes": 108734
     },
     "src/most/client/src/gfx_codec.c": {
       "sha256": "d9188d0505490edb6cb5d11ba795cfc992524a98976e1ead238ecd79d42169ad",
@@ -815,8 +823,8 @@
       "bytes": 2248
     },
     "src/most/client/src/nav_sd_probe.inc": {
-      "sha256": "644b0c4ed32c61c4e74ecafcbe70e362af4775d38cbb8b694001b4f644c36b2a",
-      "bytes": 69714
+      "sha256": "884455802b3af09d56ca5174099d5371e7f62c0d60b775d0170c3d451da24e3c",
+      "bytes": 69768
     },
     "src/most/client/src/nav_source_probe.inc": {
       "sha256": "9f898298e5ef8d9e36c11bc2b6146bb6f59e95371302a6770cb9e253ad0f8b52",
@@ -831,8 +839,8 @@
       "bytes": 1269
     },
     "src/most/client/src/route_binding.h": {
-      "sha256": "72b002b00a6ddd5745205b1e156ee3afd400fa64f7843b0810a2efcb3bbaa36c",
-      "bytes": 2097
+      "sha256": "100d137b2b90073291abe1bbbd9d2c311fe09ee0182dfe5e62aa518cda280683",
+      "bytes": 2958
     },
     "src/most/client/src/source_payload.c": {
       "sha256": "dc5427e8beea02230a54db4c1cf08c858f24bfb14d0e3998f007cf4817abf9d3",
@@ -885,6 +893,10 @@
     "src/most/common/cm_owner_protocol.h": {
       "sha256": "e124113418545183af2d4246e1dfbebb5cef4b1e634d3e9767f1f2d6cef1bb02",
       "bytes": 1731
+    },
+    "src/most/common/disconnect_ack.h": {
+      "sha256": "9bdb6692f4ed992b983ff58708baaca3e8967094f90e1ef4c28d863d389181fa",
+      "bytes": 2802
     },
     "src/most/common/owner_lease.c": {
       "sha256": "3d7c0a83dc34e2a8f0ae569bc6db170ed2e79f6cd2b47d73e14c7bd854982faf",
@@ -1015,12 +1027,12 @@
       "bytes": 750
     },
     "src/most/sender/diagnostics/send_probe.c": {
-      "sha256": "492a16c9bbb1c580f8dd69ff7be1fdc4b4befdd0d2825bcfe4a1b52ec29d9189",
-      "bytes": 7164
+      "sha256": "7bd7e23a0f8d601a4e4c8d2c1442f8582b8c4f8fc0bebeae0976394150325156",
+      "bytes": 9041
     },
     "src/most/sender/diagnostics/send_probe.h": {
-      "sha256": "e7d49c0628157222b2af50fdfea76816f960594702db5f59ba422a22753a8c51",
-      "bytes": 1002
+      "sha256": "81cdd2923fa40ddd00e0561e68933bf6c2d0d333cedc1008bcfa4c6bbf51194f",
+      "bytes": 1271
     },
     "src/most/sender/diagnostics/trace_ring.c": {
       "sha256": "52982e7ed1e1312113bd47ef5b07e8f7d365a8cafb1f33e064e7e128728bd5db",
@@ -1039,8 +1051,8 @@
       "bytes": 531
     },
     "src/most/sender/src-mapped/aavideo.c": {
-      "sha256": "d11c26fe870fc56063b5cbb66ff4865617135cd0a0042f7a9218edca04dd273b",
-      "bytes": 95435
+      "sha256": "f9955dc22a79094f073d850a4490f1fdd58d9b9eb57b2a01b453e5cf8b309a32",
+      "bytes": 97798
     },
     "src/most/sender/src-mapped/cm_history.h": {
       "sha256": "2fceb666abc99868716ba04a654e3501984786a75671cf3a3dd4c3588b4b7bb4",
@@ -1095,24 +1107,24 @@
       "bytes": 1671
     },
     "src/most/sender/src-mapped/permanent_control.h": {
-      "sha256": "ebee13ec116b338f637de177dd4dc787e4f68c843bb6371ee1a18804ee8d0fd7",
-      "bytes": 8343
+      "sha256": "5970d2215b111a4ee15a19b079892e99dd6737c7ce873ddf9d56d99126149cca",
+      "bytes": 8532
     },
     "src/most/sender/src-mapped/permanent_control_posix.c": {
-      "sha256": "7e1d5c121b91c69208c822f5a1ce681d7bb8c019725cbd0037841b83dd02d159",
+      "sha256": "c0aa816edd0128c3bea9e128c105972fb13af1bb974984607d92951453b2f3cb",
       "bytes": 8272
     },
     "src/most/sender/src-mapped/permanent_media.c": {
-      "sha256": "c85f38a45d84fae08f4a240626f3e377892df7646c98201e3ee0344dd3fad59d",
-      "bytes": 29449
+      "sha256": "977faf92f46be582de4dfa278ced0438df4e22b5f0c9e04f6a2011b38f4412f1",
+      "bytes": 34689
     },
     "src/most/sender/src-mapped/permanent_media.h": {
-      "sha256": "7098bd7744a42f941cd5295e0b6be72bdc86930782837cce93a5acfec89745ff",
-      "bytes": 5340
+      "sha256": "cc62d87f260629066e1852f020930e0bbaa8528d73f68f1c8694e3d25f69ddb5",
+      "bytes": 7010
     },
     "src/most/sender/src-mapped/permanent_runtime.inc": {
-      "sha256": "ffe413dffad61f2d5e5648fba83ead17a322d7098949da8bd62248cb53e0f084",
-      "bytes": 96388
+      "sha256": "a73bea570bac4eb037812c38d3db7986958b1a54dbd8216a02c6f2ff52245f5d",
+      "bytes": 104925
     },
     "src/most/sender/src-mapped/pump_core.c": {
       "sha256": "c68cfa5cc1d4288284374f440056ab5d7ce6eb9d2d35ca92d61732a84f985d92",
@@ -1135,12 +1147,12 @@
       "bytes": 1942
     },
     "src/navigation/README.md": {
-      "sha256": "2801ec71edeeabb586c2ad656353018ae0c7627e81feecf3d93f594b5b162a76",
-      "bytes": 4817
+      "sha256": "291b652ced7ae8d0c39e4c0fce01252e92bff67c98c375a0df2113049c3977bb",
+      "bytes": 5356
     },
     "src/navigation/README.ru.md": {
-      "sha256": "3aba4da4abb1b6576708766b64036331698c24454276aae6d3f97753890625a3",
-      "bytes": 7302
+      "sha256": "134a40ea5525e3f7864e673b706d4296764ac935ff6eaaec09289e2b32273bfd",
+      "bytes": 8170
     },
     "src/navigation/bytecode/BootstrapPatcher.java": {
       "sha256": "bc76898c6451c0f4d19ef124e8add437bdd24b6fff5d8843d61dbf31d40d4d44",
@@ -1211,8 +1223,8 @@
       "bytes": 7188
     },
     "src/navigation/java/aidnav/NavSource.java": {
-      "sha256": "f39ae4771730bdbb009c8da950e8cb7cb135769fe205c996bf25dc48a0ff885e",
-      "bytes": 12901
+      "sha256": "4334141420e1fb5897149de375432235a78e16f13c579a2cfa694371e3d04b20",
+      "bytes": 14923
     },
     "src/navigation/java/aidnav/NavStallTrace.java": {
       "sha256": "12d217fbb8a12ad6e63929249bbd3228e5e906262cd39445e97ed5b835a442c3",
@@ -1411,7 +1423,7 @@
       "bytes": 9800
     },
     "src/platform/delphi/mu0879-std2plus/runtime/extbin/apps/hmi/HMI/runHMI.sh": {
-      "sha256": "23f5437a0c69832cf1b55145d4de1987d826957fd21022719418aba9887ca598",
+      "sha256": "42ad0a162266f3b53e19b12f06cef23e9d3f5570d72839abac4e85b312630971",
       "bytes": 12127
     },
     "src/platform/delphi/mu0879-std2plus/runtime/ffs/etc/navsd-cold-parent.ready": {
@@ -1519,7 +1531,7 @@
       "bytes": 9800
     },
     "src/platform/delphi/mu0883-std2plus/runtime/extbin/apps/hmi/HMI/runHMI.sh": {
-      "sha256": "1f9b53586e4763413fd1ab7a7e5033e55ae361c6d5326bd9a63c0f72f7c752be",
+      "sha256": "aac947cb319ee483c07efc60b22355a3a6ce1454cec609ef2b307d9937e2dcac",
       "bytes": 12127
     },
     "src/platform/delphi/mu0883-std2plus/runtime/ffs/etc/navsd-cold-parent.ready": {
@@ -1547,8 +1559,8 @@
       "bytes": 1303
     },
     "src/video/codec/bootstrap.c": {
-      "sha256": "3ff6424a3ff6279bc7631020f1683962205ad90b5edc17e7f594d00e178ca294",
-      "bytes": 18216
+      "sha256": "6e721bb707c9750394af901e22042c713f8589fafb4f6e321dc418d4b1616c5b",
+      "bytes": 19585
     },
     "src/video/codec/bootstrap_data.h": {
       "sha256": "ab07a5ae22b320c91e4b984346211849d4dce8c26e1afeaf489380a5257ac044",
@@ -1563,12 +1575,12 @@
       "bytes": 2598
     },
     "src/video/codec/r16_engine.c": {
-      "sha256": "9c98725cb9bae7520e9279c69e30b3047d3e9ad2134fbfd60adcd33414b5e7f6",
-      "bytes": 19429
+      "sha256": "50f7f5b43577e75d3c3a73e542304c6076c6902fb3df6802e3f9d86f5ef01afe",
+      "bytes": 19790
     },
     "src/video/codec/r16_engine.h": {
-      "sha256": "b87ab497b43574c1b5dd05eeac9083a2771ae239612a5549728324ea93214bbc",
-      "bytes": 1601
+      "sha256": "57af87b8777c7d623671afd4bc2b335006cb2018c52a2b0eb093233fa6633c46",
+      "bytes": 1603
     },
     "src/video/codec/r16_slate.h": {
       "sha256": "2c83838a44bf6943b5a037c3d85ce93501a2dcdcf234c211097d2def6c149389",
@@ -1583,12 +1595,12 @@
       "bytes": 3521
     },
     "src/video/codec/r18_transcode.c": {
-      "sha256": "51779d613e36c298008bdc289d1880db3c4e1bc56d88235b8cd532d9fa56a8ef",
-      "bytes": 50373
+      "sha256": "e84a72d6881756ee1cecd284c366c3ff7647561d91fd0bd3ad902d9d10c532db",
+      "bytes": 56987
     },
     "src/video/codec/r18_transcode.h": {
-      "sha256": "28cbfd1a5f2d8755bc6360e5ce9ce5cc12cf86f60b0dda7ca392fdf8d002d499",
-      "bytes": 6569
+      "sha256": "4f1d8d05740f7db5a8a76ec7d5898c982388935c2bfdd0dea7dafd06fde9af46",
+      "bytes": 6822
     },
     "src/video/codec/speed_sign.c": {
       "sha256": "5ad2248c6403c994e401381a7027ce759b59840cf5a22da5e91fa331ab9f1aca",
@@ -1767,8 +1779,8 @@
       "bytes": 4870
     },
     "tests/aa_media/pending_credit.c": {
-      "sha256": "9d19f614fa26b860ce206fc4eba472ecfec076b19e3b4da376e7238f4d082371",
-      "bytes": 9992
+      "sha256": "0778958a9a0aa710bca1fd331643332f50d7c3d688d092bf61ccd25affdf78a7",
+      "bytes": 12340
     },
     "tests/aa_media/run_native_checks.py": {
       "sha256": "7fab039cd9a2b5ede0c1d0db997c48efffc3e8ff7efafd864d988e68c2c70d44",
@@ -1802,8 +1814,12 @@
       "sha256": "daabcbe4552fb26253e0b655224c842aa418e64a4e13c409718ba8d8b7e403b6",
       "bytes": 22005
     },
+    "tests/navigation/NavSourceRecoveryTest.java": {
+      "sha256": "a747b8522b67695da22e94005241e40857299ab128048139e3f9fd56b46e55af",
+      "bytes": 9003
+    },
     "tests/navigation/test_java_rebuild.py": {
-      "sha256": "8b0f0b4cd0616d16a82b1451f32559f0fb329a8ee61abb48a47b45092f1974c5",
+      "sha256": "3f7358116dbc64a7cee1d01c330b99f34a4df9ec04ecfcac918c6b228975bd4f",
       "bytes": 2046
     },
     "tests/speed-limit/run.sh": {
@@ -1843,8 +1859,8 @@
       "bytes": 1422
     },
     "tests/video/run_transport.sh": {
-      "sha256": "56da94730f07c24b641a6d06114736679be8a9dd00027876d29ddbe4b5fa1fae",
-      "bytes": 3374
+      "sha256": "d408950ff3624c9f3aa7b67f0d7636f75087d40961ee62829e17e49f28354866",
+      "bytes": 3548
     },
     "tests/video/test_build_video.py": {
       "sha256": "d7d9260a1a64553b8b86e50f73016e0988c19631a78826b89934efb79d11859d",
@@ -1859,16 +1875,20 @@
       "bytes": 4417
     },
     "tests/video/test_codec_pipeline.c": {
-      "sha256": "d28f12df798fcfa11721e80b5673061d346639027afc7d36ceda9ce9985e4aa1",
-      "bytes": 23019
+      "sha256": "950208c733916dbfac38d49248523efef65b1ed50ecd83bfa2475cd6a47de2de",
+      "bytes": 30170
     },
     "tests/video/test_codec_recovery.c": {
       "sha256": "dfc3754cda186bc03859a0136f3b6102b1cd9fd8920b48c09f9850629e1689f2",
       "bytes": 5373
     },
     "tests/video/test_codec_startup.c": {
-      "sha256": "56b62e4ee1e65bfdcfd08532ad10f2c4b3e4439549d6029a7abc4964e76c1a41",
-      "bytes": 11501
+      "sha256": "d103f4827e94bcc653dee73407efb20c1877411ac5fa6568dfc635e9417a4e33",
+      "bytes": 11770
+    },
+    "tests/video/test_disconnect_ack.c": {
+      "sha256": "1612dbe9e536672dba69b329a671b659c0f6011c791c131fc99c41d19004b656",
+      "bytes": 3575
     },
     "tests/video/test_gfx_control_priority.c": {
       "sha256": "ec1c8b873496344448fa7bd121312eb3c46c7eb1e8e0088f81aadda8b640bee8",
@@ -1891,8 +1911,8 @@
       "bytes": 3790
     },
     "tests/video/test_transport.c": {
-      "sha256": "c9b1d08c1480d492d2848a572100b893b1bab235a2f83efe4f64c1590d46c040",
-      "bytes": 44267
+      "sha256": "af608e9cad5714c82c99d4f4f4c011f73bfa1e941fe14128ce9715eb90c1c82e",
+      "bytes": 49028
     },
     "tests/video/test_tx_priority.c": {
       "sha256": "e890003560920ba91df0c9a692ec12cf25292ee8c6b7e037fcdfeb920836c0da",
@@ -1977,6 +1997,10 @@
     "tools/qnx_cc.sh": {
       "sha256": "170c187f457b9778162bfe3cfb73aa52bfd17d115f1821b1bae199d73394dbbf",
       "bytes": 1097
+    },
+    "tools/runhmi_crc32_patch.py": {
+      "sha256": "987e798c30a69422eb3734354ea63dd6d1ba35d84ece0abaf5bf0a5c9a055f8e",
+      "bytes": 2532
     },
     "tools/unpack_diagnostics.py": {
       "sha256": "86a652271b62396f06fb1dce08aab9d38d173ddb60664ff6fbd4de51cb388c17",

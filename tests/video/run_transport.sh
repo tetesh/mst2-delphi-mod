@@ -34,6 +34,9 @@ common="$project/src/common"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -pthread \
     -I"$transport" -I"$common" -I"$sender" \
     "$here/test_tx_timing.c" "$sender/tx_executor.c" -o "$output/test_tx_timing"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    "$here/test_disconnect_ack.c" -o "$output/test_disconnect_ack"
+"$output/test_disconnect_ack"
 "$output/test_tx_timing"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -D_POSIX_C_SOURCE=200809L "-DAID_VIDEO_800X480=$aid12" \

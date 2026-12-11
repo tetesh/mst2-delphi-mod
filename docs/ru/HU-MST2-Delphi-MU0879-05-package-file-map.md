@@ -81,17 +81,67 @@
 
 ## Откуда берутся файлы пакета
 
-`build.json` каждого профиля выбирает адаптер ГУ и карту компонентов. Карта указывает, какие файлы собираются из исходников, какие берутся из штатной прошивки, а какие предусмотрены в `runtime/` адаптера. [Карта компонентов](../../src/components.json) · [Руководство сборки](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+`profiles/<ID>/build.json` выбирает адаптер ГУ и карту компонентов. Для MU0879 используется `src/platform/delphi/mu0879-std2plus/`, для MU0883 — `src/platform/delphi/mu0883-std2plus/`, в том числе в профиле NAR → EU. Таблицы ниже охватывают все поставляемые файлы ГУ и SD. [Карта компонентов](../../src/components.json) · [Сборщик профиля](../../tools/build.py) · [Упаковщик SD](../../tools/package_sd.py) · [Руководство сборки](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+
+### Устанавливаемые файлы ГУ
+
+В первом столбце указаны пути назначения на ГУ. В ZIP они находятся под `profiles/<ID>/payload/`, без начального `/`. Исходные текстовые файлы адаптера находятся под его `runtime/` по тем же относительным путям.
 
 | Файлы пакета | Исходники и входы сборки |
 |---|---|
-| `mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/`. Сборка использует внешний Java API штатного HMI и преобразует отдельные штатные классы. |
-| `probe.so`, `aavideo.so`, `libaa-companion-cs.so`, `aidnav-clock.so` | `src/android-auto/`, `src/most/`, `src/media/` и `src/navigation/` соответственно. |
-| `aa-live-codec`, `gfxclient` и нативные помощники | `src/video/`, `src/most/` и адаптер в `src/platform/delphi/`. Для декодера используется FFmpeg. |
-| Лаунчеры `AndroidAuto`, `Most`, `ClusterServices` | C-исходники в `src/launchers/`. Сборщик формирует конфигурацию из входов выбранного профиля. |
-| Четыре помощника установщика | C-исходники в `installer/`. |
-| `test.ts`, `test.meta`, `ts-tables.bin` | Сборщик генерирует тестовый клип из заставки проекта и извлекает таблицы MPEG-TS. |
-| `AndroidAuto.aa0879.orig`, `ClusterServices.original`, `libautoreceiver.so.1` | Сборщик копирует штатные файлы `AndroidAuto`, `ClusterServices` и `libautoreceiver.so.1` из локального каталога `oem_dirs` для выбранной версии ПО. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/`, сборка — `tools/build_java.py`. Используются внешний Java API штатного HMI и отдельные преобразованные штатные классы. |
+| `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | Исходники AA-probe в `src/android-auto/`; сборка — `tools/build_aa_media.py` и `tools/aa_media_probe.py` с входами выбранной версии ПО. |
+| `/extbin/apps/lib/aavideo.so` | Исходники отправителя в `src/most/sender/` и общие модули MOST; сборка — `tools/build_video.py`. |
+| `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C-исходники в `src/media/`; сборка — `tools/build_aa_media.py` с настройками выбранной версии ПО. |
+| `/extbin/apps/hmi/HMI/jar/aidnav-clock.so` | `src/navigation/clock/nav_clock_jni.c` и заголовки совместимости; сборка — `tools/build_helpers.py`. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec` | Исходники в `src/video/codec/`, `src/video/hardware/` и `src/video/transport/` с общими модулями. Декодер использует FFmpeg из закреплённых внешних исходников. Сборка — `tools/build_video.py`. |
+| `/extbin/apps/bin/gfxclient`<br>`/extbin/apps/bin/.aa-live-permanent-r1/gfxclient` | Исходники в `src/most/client/` с модулями отправителя и общими модулями MOST. `tools/build_video.py` создаёт один результат, который устанавливается по двум путям. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker` | C-исходники аппаратного видеопомощника в `src/video/hardware/`; сборка — `tools/build_video.py`. |
+| `/extbin/aavideo/ready-observer` | C-исходники в `src/most/observer/`; сборка — `tools/build_video.py`. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util`<br>`/extbin/apps/hmi/HMI/jar/aidnav-util` | `src/common/util/qnx_aa_util.c` и `entry.S`; сборка — `tools/build_helpers.py`. Один бинарник поставляется под двумя именами. |
+| `/ffs/sbin/navsd-cold-early` | C-исходники и ассемблер в `src/platform/delphi/common/early/`, `early/` и `overlay/` выбранного адаптера. Сборка — `tools/build_helpers.py` и `tools/build_overlay.py`. |
+| `/extbin/apps/bin/AndroidAuto`<br>`/extbin/apps/bin/Most`<br>`/extbin/apps/bin/ClusterServices` | C-исходники в `src/launchers/`; сборка — `tools/build_aa_media.py`. Заголовки конфигурации и хеши зависимостей формируются из выбранных штатных входов и результатов сборки. |
+| `/extbin/aavideo/test.ts`<br>`/extbin/aavideo/test.meta`<br>`/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin` | `tools/build_video.py` создаёт клип из заставки в `src/video/slate/` для выбранного видеопрофиля, вычисляет метаданные и извлекает таблицы MPEG-TS. |
+| `/extbin/apps/bin/AndroidAuto.aa0879.orig`<br>`/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original`<br>`/extbin/apps/lib/libautoreceiver.so.1` | Копии штатных `AndroidAuto`, `ClusterServices` и `libautoreceiver.so.1` из локального `oem_dirs` для выбранной версии ПО. Это входы из прошивки, а не результаты компиляции исходников проекта. |
+| `/extbin/apps/hmi/HMI/runHMI.sh`<br>`/ffs/etc/rc`<br>`/ffs/etc/procman_core.cfg` | Подготовленные текстовые файлы из `runtime/` выбранного адаптера, по тем же относительным путям. Штатная сборка копирует их с проверкой ожидаемых хешей, размеров и CRC там, где они заданы профилем. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/rc.early`<br>`/extbin/apps/bin/.aa-live-permanent-r1/rc.parent`<br>`/ffs/sbin/navsd-cold-state/rc.parent` | Подготовленные текстовые копии из соответствующих путей `runtime/` выбранного адаптера. Обе копии `rc.parent` поставляются явно. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/runtime.sh` | Готовый shell-скрипт из соответствующего пути `runtime/` выбранного адаптера; копируется сборщиком. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh` | Шаблон из `runtime/` выбранного адаптера. `tools/build.py` обновляет записи для пересобранных компонентов выбранного видеопрофиля. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/owner.txt`<br>`/extbin/apps/bin/.aa-live-permanent-r1/enabled`<br>`/extbin/apps/bin/.aa-live-permanent-r1/protocol.mode` | Исходные служебные данные из соответствующих путей `runtime/` выбранного адаптера; копируются в пакет. Это не сгенерированные журналы. |
+| `/ffs/etc/navsd-cold-parent.ready`<br>`/ffs/sbin/navsd-cold-state/.owner` | Подготовленные файлы состояния и идентичности из соответствующих путей `runtime/` выбранного адаптера; входят в исходный payload. |
+
+### Общие файлы SD и описания профилей
+
+Пути в этой таблице отсчитываются от корня `mst2-delphi-mod-<версия>/` внутри ZIP. Все перечисленные здесь файлы создаются или копируются `tools/package_sd.py`; четыре нативных помощника предварительно компилируются.
+
+| Файлы пакета | Исходники и входы сборки |
+|---|---|
+| `delphi.sh`<br>`installer/entry.sh` | Копии `installer/delphi.sh` и `installer/entry.sh` из репозитория. |
+| `installer/installer-engine` | C-исходники `installer/install_engine.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
+| `installer/identity-reader` | `installer/identity_reader.c`, заголовки установщика и zlib из QNX SDK; сборка — `tools/build_installer.py`. |
+| `installer/package-io` | `installer/package_io.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
+| `installer/diag-collector` | `installer/diagnostics.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
+| `installer/diagnostics-default.json` | Копия `installer/diagnostics-default.json` из репозитория. |
+| `installer/unpack_diagnostics.py` | Копия `tools/unpack_diagnostics.py` из репозитория, переименованная только по пути назначения. |
+| `config.ini` | `tools/package_sd.py` создаёт файл из встроенного шаблона параметров. В пакетах с выбором видео добавляется `video_profile=auto`. |
+| `release.json` | `tools/package_sd.py` записывает версию, переданную параметром `--version`. |
+| `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` формирует опись из фактических файлов и выбранных профилей. `SHA256SUMS` включает хеш `MANIFEST.json`, но не самого себя. |
+| `profiles/<ID>/profile.json` | Основа — `profiles/<ID>/profile.json` из репозитория. Сборщик подставляет хеши пересобранных компонентов. Упаковщик добавляет выбранное видео и хеши альтернативных файлов. |
+| `profiles/<ID>/diagnostics.json` | Копия `profiles/<ID>/diagnostics.json`, если такой исходный файл задан. Иначе `tools/package_sd.py` создаёт его из `installer/diagnostics-default.json`, добавляя идентификатор профиля. |
+| `docs/RUNBOOK_RU.md`<br>`docs/RUNBOOK_EN.md` | `tools/package_sd.py` берёт `docs/ru/PROJECT-user-guide.md` и `docs/en/PROJECT-user-guide.md`. Ссылки на вложенные документы сохраняются локальными, остальные переносятся на тег выпуска. |
+| `docs/PROFILE_SCHEMA_RU.md`<br>`docs/PROFILE_SCHEMA_EN.md` | Аналогично формируются из `docs/ru/PROJECT-profile-schema.md` и `docs/en/PROJECT-profile-schema.md` с переносом ссылок. |
+
+### Дополнительные файлы AID 12
+
+Для каждого профиля ГУ полный пакет содержит шесть альтернативных файлов под `profiles/<ID>/payload/video/aid-12/`. Пути в таблице отсчитываются от этого каталога. Это результаты отдельной сборки с настройками `video-profiles/aid-12.json`. Остальные файлы общие с основным видеопрофилем. `profile.json` содержит хеши замен, по которым установщик выбирает нужные байты.
+
+| Файлы пакета | Исходники и входы сборки |
+|---|---|
+| `extbin/aavideo/test.ts` | Отдельный клип из той же заставки, созданный `tools/build_video.py` для геометрии `aid-12`. |
+| `extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec` | Те же исходники кодека и FFmpeg, собранные с настройками `video-profiles/aid-12.json`. |
+| `extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh` | Тот же шаблон адаптера с контрольными суммами компонентов сборки `aid-12`. |
+| `extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | Те же исходники AA-probe, пересобранные с параметрами `aid-12`. |
+| `extbin/apps/bin/AndroidAuto`<br>`extbin/apps/bin/Most` | Те же C-исходники лаунчеров, пересобранные с хешами зависимостей `aid-12`. |
 
 Штатные файлы извлекаются из прошивки нужной версии. Точные места и проверки входов перечислены в чек-листе. Условия распространения сторонних материалов описаны отдельно. [Чек-лист входов](PROJECT-build-inputs.md) · [Сведения о сторонних материалах](../../THIRD_PARTY_NOTICES.md)
 

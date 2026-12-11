@@ -40,6 +40,7 @@ typedef unsigned long UL;
 #endif
 #include "../../sender/src-mapped/live_map.h"
 #include "../../sender/src-mapped/permanent_control.h"
+#include "../../common/disconnect_ack.h"
 #include "../../../common/bounded_ring.h"
 extern int getpid(void);
 extern int getppid(void);
@@ -791,6 +792,8 @@ static int ns_mutating_send(unsigned app, unsigned tid, unsigned event, const U8
     } else if ((fn == 0xcce || fn == 0xccf) && length >= 24) {
         slot = fn == 0xcce ? MUT_CONNECT : MUT_DISCONNECT;
         record.tag = ((unsigned)p[21] << 8) | p[22];
+        if (fn == D6_DISCONNECT_FUNCTION && g_peer_ok)
+            record.endpoint = (uint32_t)g_peer_node << 16 | g_peer_handle;
     } else if ((fn == 0xf0a && length == 26) || (fn == 0xf0b && length == 27)) {
         const U8 *tag = p + (fn == 0xf0a ? 22 : 23);
         slot = fn == 0xf0a ? MUT_ALLOCATE : MUT_RELEASE;
@@ -988,6 +991,30 @@ static int d6_resolve_old(const struct gfx_view *ev,unsigned source,const U8 *by
     }
     return 0;
 }
+/* Only the original parked request can consume this terminal observation.
+ * It enters the same teardown matcher as a live SAL reply. */
+static void d6_resolve_saved_ack(void)
+{
+    struct gfx_pending *old=&d6_parked[D6_DISCONNECT];
+    struct release_record ack, pending;
+    if (!old->active || !perm_control.page || !g_peer_ok || g_dst_app != 34 ||
+        !release_read(&perm_control.page->disconnect_ack,&ack) ||
+        !release_read(&perm_control.page->mutation[MUT_DISCONNECT],&pending) ||
+        !disconnect_ack_matches(&ack,&pending,perm_generation,ack.endpoint) ||
+        ack.tag != old->sender_handle || pending.context != old->context ||
+        ack.resource != ((uint32_t)g_peer_node << 16 | g_peer_handle))
+        return;
+    U8 packet[D6_DISCONNECT_ACK_BYTES] = {
+        21, ack.resource >> 24, ack.resource >> 16, 0xd6, 1, 0x0c, 0xcf,
+        D6_DISCONNECT_ACK, 0, 2, ack.resource >> 8, ack.resource,
+        0, 0, 0, 0, ack.context >> 24, ack.context >> 16, ack.context >> 8, ack.context,
+        0, ack.tag >> 8, ack.tag
+    };
+    struct gfx_view view;
+    if (gfx_view(packet,sizeof packet,&view) && d6_resolve_old(&view,g_dst_app,packet,sizeof packet))
+        slog("OLD_D6_SAVED_DISCONNECT_ACK",perm_generation,"tag",ack.tag);
+}
+
 #endif
 
 /* The local registration completion carries a notification instance.

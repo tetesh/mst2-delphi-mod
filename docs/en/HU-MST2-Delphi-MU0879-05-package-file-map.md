@@ -81,17 +81,67 @@ Video rings and volatile statuses use `/dev/shmem` and do not survive reboot. Ad
 
 ## Where the package files come from
 
-Each profile's `build.json` selects the HU adapter and component map. The map identifies build outputs, factory firmware inputs and files supplied by the adapter's `runtime/` tree. [Component map](../../src/components.json) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+`profiles/<ID>/build.json` selects the HU adapter and component map. MU0879 uses `src/platform/delphi/mu0879-std2plus/`. MU0883 uses `src/platform/delphi/mu0883-std2plus/`, including the NAR → EU profile. The tables below cover all shipped HU and SD files. [Component map](../../src/components.json) · [Profile builder](../../tools/build.py) · [SD packager](../../tools/package_sd.py) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+
+### Installed HU files
+
+The first column gives destination paths on the HU. Inside the ZIP they are under `profiles/<ID>/payload/`, without the leading `/`. Adapter text sources live under its `runtime/` at the same relative paths.
 
 | Package files | Source and build inputs |
 |---|---|
-| `mst2-delphi-mod.jar` | Java source and generators in `src/navigation/`. The build uses the external factory HMI Java API and transforms selected factory classes. |
-| `probe.so`, `aavideo.so`, `libaa-companion-cs.so`, `aidnav-clock.so` | `src/android-auto/`, `src/most/`, `src/media/` and `src/navigation/`, respectively. |
-| `aa-live-codec`, `gfxclient` and native helpers | `src/video/`, `src/most/` and the adapter under `src/platform/delphi/`. The decoder uses FFmpeg. |
-| `AndroidAuto`, `Most` and `ClusterServices` launchers | C source in `src/launchers/`. The build generates the configuration from the selected profile's inputs. |
-| Four installer helpers | C source in `installer/`. |
-| `test.ts`, `test.meta`, `ts-tables.bin` | The build generates a test clip from the project slate and extracts the MPEG-TS tables. |
-| `AndroidAuto.aa0879.orig`, `ClusterServices.original`, `libautoreceiver.so.1` | The build copies the factory `AndroidAuto`, `ClusterServices` and `libautoreceiver.so.1` from `oem_dirs` for the selected firmware. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java source and generators in `src/navigation/`, built by `tools/build_java.py`. Inputs include the external factory HMI Java API and selected transformed factory classes. |
+| `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | AA probe source in `src/android-auto/`; built by `tools/build_aa_media.py` and `tools/aa_media_probe.py` with inputs for the selected firmware. |
+| `/extbin/apps/lib/aavideo.so` | Sender source in `src/most/sender/` and shared MOST modules; built by `tools/build_video.py`. |
+| `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C source in `src/media/`; built by `tools/build_aa_media.py` with configuration for the selected firmware. |
+| `/extbin/apps/hmi/HMI/jar/aidnav-clock.so` | `src/navigation/clock/nav_clock_jni.c` and compatibility headers; built by `tools/build_helpers.py`. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec` | Source in `src/video/codec/`, `src/video/hardware/` and `src/video/transport/`, plus shared modules. The decoder uses FFmpeg built from pinned external sources. Built by `tools/build_video.py`. |
+| `/extbin/apps/bin/gfxclient`<br>`/extbin/apps/bin/.aa-live-permanent-r1/gfxclient` | Source in `src/most/client/`, with sender and shared MOST modules. `tools/build_video.py` builds one output installed at both paths. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker` | Hardware video helper C source in `src/video/hardware/`; built by `tools/build_video.py`. |
+| `/extbin/aavideo/ready-observer` | C source in `src/most/observer/`; built by `tools/build_video.py`. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util`<br>`/extbin/apps/hmi/HMI/jar/aidnav-util` | `src/common/util/qnx_aa_util.c` and `entry.S`; built by `tools/build_helpers.py`. The same binary ships under both names. |
+| `/ffs/sbin/navsd-cold-early` | C and assembly source in `src/platform/delphi/common/early/` and the selected adapter's `early/` and `overlay/` trees. Built by `tools/build_helpers.py` and `tools/build_overlay.py`. |
+| `/extbin/apps/bin/AndroidAuto`<br>`/extbin/apps/bin/Most`<br>`/extbin/apps/bin/ClusterServices` | C source in `src/launchers/`; built by `tools/build_aa_media.py`. Configuration headers and dependency hashes are generated from the selected factory inputs and build outputs. |
+| `/extbin/aavideo/test.ts`<br>`/extbin/aavideo/test.meta`<br>`/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin` | `tools/build_video.py` generates the clip from the slate in `src/video/slate/` for the selected video profile, computes metadata and extracts MPEG-TS tables. |
+| `/extbin/apps/bin/AndroidAuto.aa0879.orig`<br>`/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original`<br>`/extbin/apps/lib/libautoreceiver.so.1` | Copies of factory `AndroidAuto`, `ClusterServices` and `libautoreceiver.so.1` from local `oem_dirs` for the selected firmware. These are firmware inputs, rather than outputs compiled from project source. |
+| `/extbin/apps/hmi/HMI/runHMI.sh`<br>`/ffs/etc/rc`<br>`/ffs/etc/procman_core.cfg` | Prepared text files from the selected adapter's `runtime/`, at the same relative paths. The standard build copies them and checks expected hashes, sizes and CRC values where specified by the profile. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/rc.early`<br>`/extbin/apps/bin/.aa-live-permanent-r1/rc.parent`<br>`/ffs/sbin/navsd-cold-state/rc.parent` | Prepared text copies from the corresponding paths in the selected adapter's `runtime/`. Both `rc.parent` copies are explicitly supplied. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/runtime.sh` | Shell script copied by the build from the corresponding path in the selected adapter's `runtime/`. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh` | Template from the selected adapter's `runtime/`. `tools/build.py` updates entries for rebuilt components of the selected video profile. |
+| `/extbin/apps/bin/.aa-live-permanent-r1/owner.txt`<br>`/extbin/apps/bin/.aa-live-permanent-r1/enabled`<br>`/extbin/apps/bin/.aa-live-permanent-r1/protocol.mode` | Initial service data copied into the package from the corresponding paths in the selected adapter's `runtime/`. These are not generated logs. |
+| `/ffs/etc/navsd-cold-parent.ready`<br>`/ffs/sbin/navsd-cold-state/.owner` | Prepared state and identity files copied from the corresponding paths in the selected adapter's `runtime/`; included in the initial payload. |
+
+### Shared SD files and profile descriptions
+
+Paths in this table are relative to the `mst2-delphi-mod-<version>/` root inside the ZIP. All files listed here are created or copied by `tools/package_sd.py`; the four native helpers are compiled beforehand.
+
+| Package files | Source and build inputs |
+|---|---|
+| `delphi.sh`<br>`installer/entry.sh` | Copies of `installer/delphi.sh` and `installer/entry.sh` from the repository. |
+| `installer/installer-engine` | C source in `installer/install_engine.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
+| `installer/identity-reader` | `installer/identity_reader.c`, installer headers and zlib from the QNX SDK; built by `tools/build_installer.py`. |
+| `installer/package-io` | `installer/package_io.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
+| `installer/diag-collector` | `installer/diagnostics.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
+| `installer/diagnostics-default.json` | Copy of `installer/diagnostics-default.json` from the repository. |
+| `installer/unpack_diagnostics.py` | Copy of repository file `tools/unpack_diagnostics.py` at its package destination. |
+| `config.ini` | `tools/package_sd.py` generates the file from its built-in configuration template. Packages with video selection include `video_profile=auto`. |
+| `release.json` | `tools/package_sd.py` writes the version supplied with `--version`. |
+| `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` generates the inventory from the actual files and selected profiles. `SHA256SUMS` includes the hash of `MANIFEST.json`, but not its own hash. |
+| `profiles/<ID>/profile.json` | Based on repository file `profiles/<ID>/profile.json`. The build substitutes the hashes of rebuilt components. The packager adds the selected video profile and alternative-file hashes. |
+| `profiles/<ID>/diagnostics.json` | Copy of `profiles/<ID>/diagnostics.json` when that source file exists. Otherwise `tools/package_sd.py` generates it from `installer/diagnostics-default.json`, adding the profile ID. |
+| `docs/RUNBOOK_RU.md`<br>`docs/RUNBOOK_EN.md` | `tools/package_sd.py` uses `docs/ru/PROJECT-user-guide.md` and `docs/en/PROJECT-user-guide.md`. Links to bundled documents stay local; other repository links point to the release tag. |
+| `docs/PROFILE_SCHEMA_RU.md`<br>`docs/PROFILE_SCHEMA_EN.md` | Similarly produced from `docs/ru/PROJECT-profile-schema.md` and `docs/en/PROJECT-profile-schema.md`, with links relocated. |
+
+### Additional AID 12 files
+
+For each HU profile, the full package includes six alternative files under `profiles/<ID>/payload/video/aid-12/`. Paths in this table are relative to that directory. These are outputs of a separate build using `video-profiles/aid-12.json`. Other files are shared with the main video profile. `profile.json` contains the override hashes used by the installer to select the required bytes.
+
+| Package files | Source and build inputs |
+|---|---|
+| `extbin/aavideo/test.ts` | Separate clip from the same slate, generated by `tools/build_video.py` for `aid-12` geometry. |
+| `extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec` | The same codec source and FFmpeg, built with the settings from `video-profiles/aid-12.json`. |
+| `extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh` | The same adapter template with component checksums from the `aid-12` build. |
+| `extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | The same AA probe source rebuilt with `aid-12` parameters. |
+| `extbin/apps/bin/AndroidAuto`<br>`extbin/apps/bin/Most` | The same launcher C source rebuilt with `aid-12` dependency hashes. |
 
 Extract the factory files from the matching firmware. The checklist gives the paths and input checks. Distribution terms for third-party material are documented separately. [Input checklist](PROJECT-build-inputs.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 

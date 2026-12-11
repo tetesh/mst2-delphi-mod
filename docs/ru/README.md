@@ -4,6 +4,7 @@
 
 - [Матрица совместимости по ГУ, AID и версии мода](PROJECT-compatibility-matrix.md)
 - [Установка, обновление, удаление и диагностика](PROJECT-user-guide.md)
+- [Изменения в 0.0.6](PROJECT-release-0.0.6.md)
 - [Изменения в 0.0.4](PROJECT-release-0.0.4.md)
 - [Отчёты о проверках](PROJECT-validation-summary.md)
 - [Возможности, фотографии и известные проблемы](../../README.ru.md)

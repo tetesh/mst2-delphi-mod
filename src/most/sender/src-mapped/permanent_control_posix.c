@@ -12,7 +12,7 @@
 
 #include <unistd.h>
 
-_Static_assert(sizeof(struct aa_perm_page) == 592u, "APC4 layout");
+_Static_assert(sizeof(struct aa_perm_page) == 628u, "APC5 layout");
 _Static_assert(__atomic_always_lock_free(4, 0), "APC1 requires lock-free aligned words");
 
 static int is_qnx_shm(const char *path)

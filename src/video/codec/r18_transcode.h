@@ -47,7 +47,13 @@ struct r18_codec_timing {
     unsigned last_stages;
     uint64_t last_ns[R18_TIMING_STAGES];
     struct aa_debug_timing_stat stages[R18_TIMING_STAGES];
-    struct aa_debug_timing_stat decode_cpu;
+    struct aa_debug_timing_stat decode_cpu, ready_interval, output_wait;
+    uint64_t ready_last_ns, ready_output_epoch;
+    struct {
+        uint64_t end_ns, easy_ns, wake_ns, handoff_ns, call_ns;
+        uint32_t ticket;
+        unsigned ve_detail;
+    } ready_worst;
 #if R18_DECODER_TARGET_PRIORITY
     struct r18_thread_priority decoder_priority, caller_priority;
 #endif
@@ -69,7 +75,8 @@ enum r18_transcode_event {
 
 struct r18_transcode_au {
     uint32_t generation;
-    uint64_t captured_ns, output_epoch; /* Epoch is local, never on the wire. */
+    uint64_t captured_ns, scheduled_ns;
+    uint64_t output_epoch; /* Epoch is local, never on the wire. */
     size_t size;
     unsigned idr, recovery;
     const char *failure_stage; /* Static string, set for DISCONTINUITY. */

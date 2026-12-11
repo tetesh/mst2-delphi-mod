@@ -676,6 +676,7 @@ static void ns_cleanup_step(int *outcome, int route)
  struct ns_ev event;
 #if defined(NAV_FULL_IMAGE)
  if(!route)gfx_pending_end(&d6_close_probe);
+ else if(perm_cleanup_route())d6_resolve_saved_ack();
 #endif
  ns_poll(100,&event);
  if(event.lease==NAV_RELEASED)*outcome=ns_lease.late?27:23;

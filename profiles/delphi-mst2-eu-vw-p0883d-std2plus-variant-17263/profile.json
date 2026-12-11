@@ -153,7 +153,7 @@
       "path": "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "payload": "payload/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "mode": "0755",
-      "sha256": "159d89c08910b4e58979a8ff1da2618550bb6d05a6cbdca138972028b5539b98",
+      "sha256": "b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981",
       "description": "NavSD Java map, navigation, media and artwork classes"
     },
     {
@@ -231,7 +231,7 @@
       "path": "/extbin/apps/hmi/HMI/runHMI.sh",
       "payload": "payload/extbin/apps/hmi/HMI/runHMI.sh",
       "mode": "0755",
-      "sha256": "1f9b53586e4763413fd1ab7a7e5033e55ae361c6d5326bd9a63c0f72f7c752be",
+      "sha256": "aac947cb319ee483c07efc60b22355a3a6ce1454cec609ef2b307d9937e2dcac",
       "description": "Profile HMI launcher referencing mst2-delphi-mod.jar",
       "systemmanager": {
         "size": 12127,

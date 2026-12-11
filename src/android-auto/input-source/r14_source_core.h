@@ -7,6 +7,8 @@
 #include "r14_focus_wire.h"
 
 #define R14_CONFIG_LIMIT 16384u
+/* The direct secondary VideoSink is configured with two credits in probe.c. */
+#define R14_DIRECT_CREDIT_WINDOW 2u
 
 enum r14_focus_mode { R14_PROJECTED = 1, R14_NATIVE = 2 };
 typedef int (*r14_ack_fn)(uint32_t binding, uint32_t generation, int session);
@@ -17,6 +19,13 @@ struct r14_credit_timing {
     uint32_t next_overlap;
     uint32_t last_ack_ticket, last_rx_ack_us, last_ack_call_us;
     uint32_t last_next_ticket, last_next_us, last_next_overlap;
+};
+
+struct r14_input_timing {
+    uint32_t epoch, generation;
+    struct aa_debug_timing_stat gap;
+    uint32_t full_start, full_end;
+    uint32_t max_end_ms, max_ticket, max_start_used, max_end_used;
 };
 
 /* The report snapshot uses lock-free words on 32-bit ARM. */
@@ -30,6 +39,13 @@ struct r14_credit_timing_words {
     uint32_t next_overlap;
     uint32_t last_ack_ticket, last_rx_ack_us, last_ack_call_us;
     uint32_t last_next_ticket, last_next_us, last_next_overlap;
+};
+
+struct r14_input_timing_words {
+    uint32_t epoch, generation;
+    struct r14_credit_timing_stat_words gap;
+    uint32_t full_start, full_end;
+    uint32_t max_end_ms, max_ticket, max_start_used, max_end_used;
 };
 
 struct r14_source_core {
@@ -58,6 +74,12 @@ struct r14_source_core {
     /* Written only by the ACK consumer under credit_dispatching. */
     struct r14_credit_timing timing;
     uint64_t timing_ack_done_ns;
+    uint32_t input_timing_sequence;
+    struct r14_input_timing_words input_timing_report;
+    /* Written only by the frame producer under media_gate. */
+    struct r14_input_timing input_timing;
+    uint64_t input_previous_ns;
+    uint32_t input_previous_used;
     uint32_t preconfig_generation, preconfig_size; /* Under media_gate. */
     uint8_t preconfig[R14_CONFIG_LIMIT];
     uint32_t last_generation;
@@ -77,6 +99,7 @@ void r14_source_core_dispatch(struct r14_source_core *, uint32_t binding, uint32
 uint32_t r14_source_core_pending(const struct r14_source_core *, uint32_t generation);
 void r14_source_core_timing_epoch(struct r14_source_core *, uint32_t epoch);
 int r14_source_core_timing(const struct r14_source_core *, struct r14_credit_timing *);
+int r14_source_core_input_timing(const struct r14_source_core *, struct r14_input_timing *);
 /* A successful delegate returns zero only after observing the native queue. */
 void r14_source_core_ack(struct r14_source_core *, uint32_t binding, uint32_t now,
                          r14_ack_fn ack);

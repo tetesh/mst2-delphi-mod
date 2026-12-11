@@ -81,9 +81,9 @@ static void status(const char *state, const char *boot, uint32_t generation, uin
     if (fd < 0)
         return;
 #if HWVE_WORKER_DIAGNOSTICS
-    char line[2048];
+    char line[3072];
 #else
-    char line[1024];
+    char line[2048];
 #endif
     const char *failure = engine.first_fail_stage;
     if (!failure)
@@ -174,6 +174,25 @@ static void status(const char *state, const char *boot, uint32_t generation, uin
             if (count > 0 && (size_t)count < available)
                 length += count;
 #endif
+            available = sizeof(line) - (size_t)length - sizeof(tail) + 1u;
+            count = snprintf(line + length, available,
+                             " aa_codec_ready_gap_us=" CODEC_TIMING_FMT
+                             " aa_codec_output_wait_us=" CODEC_TIMING_FMT
+                             " aa_codec_output_wait_total_us=%" PRIu64
+                             " aa_codec_ready_last_ms=%" PRIu64
+                             " aa_codec_ready_worst=%" PRIu32 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64
+                             "/%u/%" PRIu64 "/%" PRIu64,
+                             CODEC_TIMING_VALUES(timing->ready_interval),
+                             CODEC_TIMING_VALUES(timing->output_wait), timing->output_wait.total_us,
+                             timing->ready_last_ns / UINT64_C(1000000), timing->ready_worst.ticket,
+                             timing->ready_worst.end_ns / UINT64_C(1000000),
+                             timing->ready_worst.handoff_ns / UINT64_C(1000),
+                             timing->ready_worst.call_ns / UINT64_C(1000),
+                             timing->ready_worst.ve_detail,
+                             timing->ready_worst.easy_ns / UINT64_C(1000),
+                             timing->ready_worst.wake_ns / UINT64_C(1000));
+            if (count > 0 && (size_t)count < available)
+                length += count;
         }
         memcpy(line + length, tail, sizeof(tail) - 1u);
         (void)write(fd, line, (size_t)length + sizeof(tail) - 1u);
@@ -314,7 +333,7 @@ int main(int argc, char **argv)
         goto startup_failed;
     /* Keep the output pathname absent until the transcode threads are ready.
      * A timed-out process must leave no output for MOST to attach to and no
-     * exclusive pathname that would block the supervised second attempt. */
+     * exclusive pathname that would block the next supervised attempt. */
     int started = r18_transcode_create(&transcoder,
         "/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker");
     if (started != R18_TRANSCODE_START_OK) {

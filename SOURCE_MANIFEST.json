@@ -35,16 +35,24 @@
       "bytes": 2668
     },
     "COMMERCIAL-POLICY.md": {
-      "sha256": "b5dd2fbe680263e77b33e8f8d39548df09b48e9e2e5c4af4b0798153410c1f1d",
-      "bytes": 4618
+      "sha256": "7dee58f7e0da9d004a113f1508550ffc2a6faac95651b32485cad333596b2ba6",
+      "bytes": 4661
+    },
+    "COMMERCIAL-POLICY.ru.md": {
+      "sha256": "a1aafe51cbbbf35fe05f2de5b56a4d8a9d6f64b178a62c67d2ac2ea4a6dcb38f",
+      "bytes": 4365
     },
     "CONTRIBUTING.md": {
       "sha256": "2a0fc5e8881b33b8b45ee085071a4703a97a5a0fa84a847fa48c8560b9201397",
       "bytes": 6630
     },
     "LICENSE.md": {
-      "sha256": "08a383046e661f570a5fcf56732e5aba9258ca8bd8c79ea111071c880105d65d",
-      "bytes": 5930
+      "sha256": "c7e143c0ab7488dd0e16cc7359007a5e5206f6d9a73f81087ca9404a5cf1cecf",
+      "bytes": 5963
+    },
+    "LICENSE.ru.md": {
+      "sha256": "4c1d8d741bdca9933cc45c5109f72ad70a36f608fceccb0ac4c574e61ba5bdfc",
+      "bytes": 7422
     },
     "LICENSES/GPL-2.0-or-later.txt": {
       "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
@@ -59,24 +67,32 @@
       "bytes": 4550
     },
     "LICENSES/README.md": {
-      "sha256": "28fffa0e58fcf86c194160d358cc6e0422401f3b5cec433aff58b4306638a535",
-      "bytes": 1813
+      "sha256": "f9673db81286c27cdb948a6b914f6040b2833ebdfb82288bd35bafb0628e69db",
+      "bytes": 1845
+    },
+    "LICENSES/README.ru.md": {
+      "sha256": "e3e9bc65d2564fe761a3786da856d47606e4757f76edf19d575528498300228b",
+      "bytes": 2645
     },
     "LICENSING.json": {
-      "sha256": "1713e8145eafe5ff42526ae35965eb7b8255f83ed5b55e9007f27fd8a4e64104",
-      "bytes": 201883
+      "sha256": "a5dd2df4ec74b021171dffe081053dcd70038de6d765bfc90b2f2ee1d737e0b8",
+      "bytes": 205045
     },
     "README.md": {
-      "sha256": "a4757fdea99246dbf4fce0a8324b834ec915dc7a473a6df409588c722214a62f",
-      "bytes": 11033
+      "sha256": "69705483d2c218a245442a557d00549326c90d7f12b508960b07c5221b4a3042",
+      "bytes": 10337
     },
     "README.ru.md": {
-      "sha256": "219c58d9b600f18f7e18ce04323807b45f2354d272cddf951768b8a6b76d4abd",
-      "bytes": 17854
+      "sha256": "715648b45d4413d25da075605fa9158cbe8cb9ca563938be2a7ac54fde955ade",
+      "bytes": 16543
     },
     "THIRD_PARTY_NOTICES.md": {
-      "sha256": "b1f44474b8946775fed403a25e5283adc3fd4a8e1a679b930c7617347e2eade2",
-      "bytes": 6549
+      "sha256": "7a3f27c04c7b72329cb5fea59f0c100e0f603f5d7e3fc1c8f87110cb997e144c",
+      "bytes": 6586
+    },
+    "THIRD_PARTY_NOTICES.ru.md": {
+      "sha256": "2f55c5c330a4a2f111258a3f3eeed13cb42179ea87b0f4bd19de98aa37eb2785",
+      "bytes": 10499
     },
     "docs/README.md": {
       "sha256": "c34e1be158431111c29e3fec5e6bea1d800df3e9cacc6ee36d53e123e3aeed55",
@@ -183,8 +199,8 @@
       "bytes": 8797
     },
     "docs/en/README.md": {
-      "sha256": "3b896ac600cf9b3b555ec1b4487c54160a9dc1599520eac9c7edecbd55e6b224",
-      "bytes": 2925
+      "sha256": "2e218313a43b548131d212b4b9769c54deb8a5483787385b96e161aeaa481d0a",
+      "bytes": 3442
     },
     "docs/images/aid-connect-phone.jpg": {
       "sha256": "f70ee0aa1af7f0bcb0fb41c3688794e475e171df6b202cf858f6971951657e19",
@@ -209,6 +225,10 @@
     "docs/images/aid-yandex-media.jpg": {
       "sha256": "91a4a82744d994cb7a72127d468109a8c334ebcd952e6dbfcb12a237d1ad7b57",
       "bytes": 1399614
+    },
+    "docs/images/aid-yandex-readme.png": {
+      "sha256": "28170a6c9fdef7d6519807a3f794e043773d5709f112f9780e4d857e9a6fdf6d",
+      "bytes": 1702459
     },
     "docs/images/aid-yandex-wide.jpg": {
       "sha256": "a424e4d230d467095c81776d791b21de46d3532b13d74100b0f2b6fce3039b35",
@@ -315,8 +335,8 @@
       "bytes": 14246
     },
     "docs/ru/README.md": {
-      "sha256": "c14a4563e5ee54f6eaba328dc6e76a7e8964a3db555afb723f44063d9551bdc2",
-      "bytes": 4034
+      "sha256": "68907c824032e8141b15d40aed743028c5a4f176c9a6d072c6513203daa3db9d",
+      "bytes": 4876
     },
     "installer/delphi.sh": {
       "sha256": "eca9ac70ca914dc5f41a7b2cc252b0674c187d1435152b2519e64f9ea5b2e44e",
@@ -1115,8 +1135,12 @@
       "bytes": 1942
     },
     "src/navigation/README.md": {
-      "sha256": "53611d3bfeb224fba15892cf5e534e78e22b8b56b03de2a712c6f0c2ddb79c4d",
-      "bytes": 4785
+      "sha256": "2801ec71edeeabb586c2ad656353018ae0c7627e81feecf3d93f594b5b162a76",
+      "bytes": 4817
+    },
+    "src/navigation/README.ru.md": {
+      "sha256": "3aba4da4abb1b6576708766b64036331698c24454276aae6d3f97753890625a3",
+      "bytes": 7302
     },
     "src/navigation/bytecode/BootstrapPatcher.java": {
       "sha256": "bc76898c6451c0f4d19ef124e8add437bdd24b6fff5d8843d61dbf31d40d4d44",
@@ -1447,8 +1471,12 @@
       "bytes": 4009
     },
     "src/platform/delphi/mu0883-std2plus/java/README.md": {
-      "sha256": "0bf12f4473adf96a8c885b62c2c89403117cef910fb0abe402b26cde3fadd52c",
-      "bytes": 842
+      "sha256": "1095d6e6a6a80862c79d2eabb70e609203e8e7d76bd1b2b7b1b55886e131204c",
+      "bytes": 874
+    },
+    "src/platform/delphi/mu0883-std2plus/java/README.ru.md": {
+      "sha256": "d2cecaac5c5806aa4f61bcb2ecb75d7af6a87e8af751f77f8adce342c3db9452",
+      "bytes": 1459
     },
     "src/platform/delphi/mu0883-std2plus/media/cs_image_pins.h": {
       "sha256": "8e7609eea445be5537e2b89ef1868f6266c7864749a3cd39076a541e6c18682b",
@@ -1591,8 +1619,12 @@
       "bytes": 35705
     },
     "src/video/ffmpeg/neon/README.md": {
-      "sha256": "b77614e18ca1f175a4d6d75697484ec065285092db79231ec11618b1ed12e931",
-      "bytes": 967
+      "sha256": "6c02ff1cbcb95f44de89c87c9db0e433a7d19f63c37cb82e55a395fae6e9df93",
+      "bytes": 999
+    },
+    "src/video/ffmpeg/neon/README.ru.md": {
+      "sha256": "4cedfb1349444f93bf59833e477c360cd7c193df572f4ea80f9162907943024d",
+      "bytes": 1667
     },
     "src/video/ffmpeg/neon/ffmpeg_deblock_skip.patch": {
       "sha256": "eceebb3a9dfc19fb3792607dcc3cd10f66784cc2f075a05d5de043cd53cd3281",

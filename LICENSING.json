@@ -80,6 +80,13 @@
       "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact."
     },
     {
+      "path": "COMMERCIAL-POLICY.ru.md",
+      "classification": "licensing-instrument",
+      "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
+      "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
+      "sha256_at_inventory": "a1aafe51cbbbf35fe05f2de5b56a4d8a9d6f64b178a62c67d2ac2ea4a6dcb38f"
+    },
+    {
       "path": "CONTRIBUTING.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -91,6 +98,13 @@
       "classification": "licensing-instrument",
       "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
       "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact."
+    },
+    {
+      "path": "LICENSE.ru.md",
+      "classification": "licensing-instrument",
+      "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
+      "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
+      "sha256_at_inventory": "4c1d8d741bdca9933cc45c5109f72ad70a36f608fceccb0ac4c574e61ba5bdfc"
     },
     {
       "path": "LICENSES/GPL-2.0-or-later.txt",
@@ -117,6 +131,13 @@
       "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact."
     },
     {
+      "path": "LICENSES/README.ru.md",
+      "classification": "licensing-instrument",
+      "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
+      "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
+      "sha256_at_inventory": "e3e9bc65d2564fe761a3786da856d47606e4757f76edf19d575528498300228b"
+    },
+    {
       "path": "LICENSING.json",
       "classification": "licensing-instrument",
       "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
@@ -127,21 +148,28 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "a4757fdea99246dbf4fce0a8324b834ec915dc7a473a6df409588c722214a62f"
+      "sha256_at_inventory": "69705483d2c218a245442a557d00549326c90d7f12b508960b07c5221b4a3042"
     },
     {
       "path": "README.ru.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "219c58d9b600f18f7e18ce04323807b45f2354d272cddf951768b8a6b76d4abd"
+      "sha256_at_inventory": "715648b45d4413d25da075605fa9158cbe8cb9ca563938be2a7ac54fde955ade"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
       "classification": "licensing-instrument",
       "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
       "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
-      "sha256_at_inventory": "b1f44474b8946775fed403a25e5283adc3fd4a8e1a679b930c7617347e2eade2"
+      "sha256_at_inventory": "7a3f27c04c7b72329cb5fea59f0c100e0f603f5d7e3fc1c8f87110cb997e144c"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.ru.md",
+      "classification": "licensing-instrument",
+      "license_expression": "LicenseRef-Licensing-Instrument-Copy-Permission",
+      "scope": "May be copied unmodified with applicable material; original license-text permissions remain intact.",
+      "sha256_at_inventory": "2f55c5c330a4a2f111258a3f3eeed13cb42179ea87b0f4bd19de98aa37eb2785"
     },
     {
       "path": "docs/README.md",
@@ -330,7 +358,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3b896ac600cf9b3b555ec1b4487c54160a9dc1599520eac9c7edecbd55e6b224"
+      "sha256_at_inventory": "2e218313a43b548131d212b4b9769c54deb8a5483787385b96e161aeaa481d0a"
     },
     {
       "path": "docs/images/aid-connect-phone.jpg",
@@ -373,6 +401,13 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "91a4a82744d994cb7a72127d468109a8c334ebcd952e6dbfcb12a237d1ad7b57"
+    },
+    {
+      "path": "docs/images/aid-yandex-readme.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "28170a6c9fdef7d6519807a3f794e043773d5709f112f9780e4d857e9a6fdf6d"
     },
     {
       "path": "docs/images/aid-yandex-wide.jpg",
@@ -561,7 +596,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c14a4563e5ee54f6eaba328dc6e76a7e8964a3db555afb723f44063d9551bdc2"
+      "sha256_at_inventory": "68907c824032e8141b15d40aed743028c5a4f176c9a6d072c6513203daa3db9d"
     },
     {
       "path": "installer/delphi.sh",
@@ -1961,7 +1996,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "53611d3bfeb224fba15892cf5e534e78e22b8b56b03de2a712c6f0c2ddb79c4d"
+      "sha256_at_inventory": "2801ec71edeeabb586c2ad656353018ae0c7627e81feecf3d93f594b5b162a76"
+    },
+    {
+      "path": "src/navigation/README.ru.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "3aba4da4abb1b6576708766b64036331698c24454276aae6d3f97753890625a3"
     },
     {
       "path": "src/navigation/bytecode/BootstrapPatcher.java",
@@ -2553,7 +2595,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0bf12f4473adf96a8c885b62c2c89403117cef910fb0abe402b26cde3fadd52c"
+      "sha256_at_inventory": "1095d6e6a6a80862c79d2eabb70e609203e8e7d76bd1b2b7b1b55886e131204c"
+    },
+    {
+      "path": "src/platform/delphi/mu0883-std2plus/java/README.ru.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "d2cecaac5c5806aa4f61bcb2ecb75d7af6a87e8af751f77f8adce342c3db9452"
     },
     {
       "path": "src/platform/delphi/mu0883-std2plus/media/cs_image_pins.h",
@@ -2812,7 +2861,14 @@
       "classification": "ffmpeg-derivative",
       "license_expression": "GPL-2.0-or-later",
       "scope": "Existing upstream context retains its applicable notices and terms. Project changes use the codec GPL grant.",
-      "sha256_at_inventory": "b77614e18ca1f175a4d6d75697484ec065285092db79231ec11618b1ed12e931"
+      "sha256_at_inventory": "6c02ff1cbcb95f44de89c87c9db0e433a7d19f63c37cb82e55a395fae6e9df93"
+    },
+    {
+      "path": "src/video/ffmpeg/neon/README.ru.md",
+      "classification": "ffmpeg-derivative",
+      "license_expression": "GPL-2.0-or-later",
+      "scope": "Existing upstream context retains its applicable notices and terms. Project changes use the codec GPL grant.",
+      "sha256_at_inventory": "4cedfb1349444f93bf59833e477c360cd7c193df572f4ea80f9162907943024d"
     },
     {
       "path": "src/video/ffmpeg/neon/ffmpeg_deblock_skip.patch",

@@ -1,5 +1,7 @@
 # Licensing
 
+[Русский](LICENSE.ru.md)
+
 Required Notice: Copyright (c) 2026 tetesh (https://github.com/tetesh), for tetesh's original contributions.
 
 This is a mixed-license project. The grants below cover only rights held by their licensors. They do not relicense upstream or OEM material, grant rights over unknown-origin data, or establish that a prebuilt SD archive is cleared for distribution.

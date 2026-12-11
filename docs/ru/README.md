@@ -41,4 +41,16 @@
 4. [Видеопоток, разрешения, отступы Android Auto и частота кадров](AID-5NA920790D-04-video-and-aa-layout.md)
 5. [Как различать причины отсутствия изображения](AID-5NA920790D-05-troubleshooting.md)
 
+## Сборка отдельных компонентов
+
+- [Сборка Java-оверлея](../../src/navigation/README.ru.md)
+- [Привязка Java для MU0883 и границы проверки](../../src/platform/delphi/mu0883-std2plus/java/README.ru.md)
+- [Патчи FFmpeg/NEON, их происхождение и порядок применения](../../src/video/ffmpeg/neon/README.ru.md)
+
+## Лицензии и происхождение материалов
+
+- [Область действия лицензий](../../LICENSE.ru.md) и [тексты лицензий](../../LICENSES/README.ru.md)
+- [Коммерческое использование и передача личного оборудования](../../COMMERCIAL-POLICY.ru.md)
+- [Сторонние материалы](../../THIRD_PARTY_NOTICES.ru.md)
+
 [English](../en/README.md)

@@ -1,5 +1,7 @@
 # Third-party provenance and distribution boundaries
 
+[Русский](THIRD_PARTY_NOTICES.ru.md)
+
 Project licensor for tetesh's original contributions: **tetesh**, <https://github.com/tetesh>. See [LICENSE.md](LICENSE.md) for the grants and [LICENSING.json](LICENSING.json) for exceptions. This inventory does not grant permission to redistribute material owned by someone else.
 
 ## FFmpeg
@@ -41,9 +43,9 @@ Do not treat original-program hashes as copyright permission. Do not publish per
 
 See the [README acknowledgements](README.md#acknowledgements) for consultations and projects that helped explain Android Auto, BAP, MOST and instrument-cluster operation. Inspection of a project is not itself code incorporation. Reference-only projects are not listed here as licensed dependencies.
 
-## Photos
+## Images
 
-The demonstration photos were supplied by tetesh for the README. The project grant covers only rights tetesh holds in those photos. Map rendering, application names, music artwork and the factory interface remain the respective owners' material.
+tetesh supplied the demonstration images for the README. The project grant covers only rights tetesh holds in those images. Map rendering, application names, music artwork and the factory interface remain the respective owners' material.
 
 ## Contribution checks
 

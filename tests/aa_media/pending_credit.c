@@ -63,23 +63,33 @@ static void setup(unsigned slots)
     begin(1, SESSION);
 }
 
-static int frame(unsigned id)
+static int frame_at(unsigned id, uint64_t mono)
 {
     uint8_t bytes[] = {(uint8_t)id, (uint8_t)(id ^ 0xffu)};
-    int ok = r14_source_core_event(&source, BINDING, SECONDARY_FRAME, session, id, id + 100,
+    int ok = r14_source_core_event(&source, BINDING, SECONDARY_FRAME, session, id, mono,
                                    bytes, sizeof(bytes));
     memset(bytes, 0, sizeof(bytes));
     return ok;
 }
 
-static void complete(unsigned id, unsigned status)
+static int frame(unsigned id)
+{
+    return frame_at(id, id + 100);
+}
+
+static void complete_at(unsigned id, unsigned status, uint64_t mono)
 {
     struct aa_ring_record record;
     assert(aa_ring_peek(source.ring, &record) == AA_RING_OK);
-    assert(record.size == 42 && record.data[24] == id && record.data[32] == id + 100 &&
+    assert(record.size == 42 && record.data[24] == id && record.data[32] == (uint8_t)mono &&
            record.data[40] == id && record.data[41] == (id ^ 0xffu));
     assert((status ? aa_ring_consume_completed(source.ring, &record, status) :
                      aa_ring_consume(source.ring, &record)) == AA_RING_OK);
+}
+
+static void complete(unsigned id, unsigned status)
+{
+    complete_at(id, status, id + 100);
 }
 
 static void stop(uint32_t binding, int stopped_session)
@@ -264,6 +274,50 @@ static void failed_ack(void)
            (int32_t)source.credit_error == -5 && source.cancelled == 1);
 }
 
+static void input_gap_timing(void)
+{
+    struct r14_input_timing timing;
+    setup(8);
+    assert(frame_at(1, UINT64_C(1000000000)));
+    assert(!r14_source_core_input_timing(&source, &timing));
+    complete_at(1, AA_RING_PROCESSED, UINT64_C(1000000000));
+    dispatch_ack(BINDING);
+
+    r14_source_core_timing_epoch(&source, 11);
+    assert(frame_at(2, UINT64_C(1120000000)));
+    assert(!r14_source_core_input_timing(&source, &timing));
+    assert(frame_at(3, UINT64_C(1320000000)));
+    assert(r14_source_core_input_timing(&source, &timing));
+    assert(timing.epoch == 11 && timing.generation == 1 && timing.gap.count == 1);
+    assert(timing.gap.max_us == 200000 && timing.max_end_ms == 1320);
+    assert(timing.max_start_used == 1 && timing.max_end_used == 1);
+    assert(!timing.full_start && !timing.full_end);
+
+    assert(frame_at(4, UINT64_C(1560000000)));
+    assert(r14_source_core_input_timing(&source, &timing));
+    assert(timing.gap.count == 2 && timing.gap.max_us == 240000 && timing.max_end_ms == 1560);
+    assert(timing.max_start_used == 2 && timing.max_end_used == 2);
+    assert(timing.full_start == 1 && timing.full_end == 1);
+    uint32_t previous_max_ticket = timing.max_ticket;
+
+    complete_at(2, AA_RING_PROCESSED, UINT64_C(1120000000));
+    complete_at(3, AA_RING_PROCESSED, UINT64_C(1320000000));
+    dispatch_ack(BINDING);
+    dispatch_ack(BINDING);
+    assert(frame_at(5, UINT64_C(13560000000)));
+    assert(r14_source_core_input_timing(&source, &timing));
+    assert(timing.gap.count == 3 && timing.gap.min_us == 200000 && timing.gap.max_us == 12000000);
+    assert(timing.gap.total_us == UINT64_C(12440000));
+    assert(timing.max_end_ms == 13560 && timing.max_ticket > previous_max_ticket);
+    assert(timing.max_start_used == 3 && timing.max_end_used == 1);
+    assert(timing.full_start == 2 && timing.full_end == 1);
+
+    r14_source_core_timing_epoch(&source, 12);
+    assert(!r14_source_core_input_timing(&source, &timing));
+    assert(frame_at(6, UINT64_C(13600000000)));
+    assert(!r14_source_core_input_timing(&source, &timing));
+}
+
 static void ring_abi(void)
 {
     setup(8);
@@ -289,6 +343,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "ring-overflow")) overflow(2, 2);
     else if (!strcmp(argv[1], "lifecycle")) lifecycle();
     else if (!strcmp(argv[1], "stop-race")) stop_race();
+    else if (!strcmp(argv[1], "input-gap-timing")) input_gap_timing();
     else if (!strcmp(argv[1], "ring-abi")) ring_abi();
     else assert(!"unknown case");
     free(source.ring);

@@ -59,14 +59,12 @@ Find your HU profile and mod version in the matrix. Open the linked test report 
 ## Install, update or remove
 
 1. Check the combination and prerequisites above, then read the [user guide](docs/en/PROJECT-user-guide.md).
-2. Read the notes for your release and download its SD ZIP when available. You can also build the package from source. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+2. Read the notes for your release and download its SD ZIP when available. You can also build the package from source. [0.0.6 notes](docs/en/PROJECT-release-0.0.6.md) · [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
 
 If the package offers a choice of video profiles for your HU, use the compatibility matrix to check which option has been tested with your AID. [Configuration guide](docs/en/PROJECT-user-guide.md#configuration)
 
 ## In the vehicle
-
-Photos from the reference combination. [Yandex Maps photo with album artwork and turn guidance](docs/images/aid-yandex-media.jpg).
 
 | Full-screen Yandex Maps | Waze with media and maneuver widgets |
 |---|---|

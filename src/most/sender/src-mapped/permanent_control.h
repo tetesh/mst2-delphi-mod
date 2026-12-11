@@ -19,7 +19,7 @@
 #define AA_PERM_TAKEOVER_FILE "controller.takeover"
 #define AA_PERM_ARM_READY_FILE "armed.ready"
 #define AA_PERM_MAGIC 0x31435041u /* APC1 */
-#define AA_PERM_VERSION 4u
+#define AA_PERM_VERSION 5u
 #define AA_PERM_TTL_MS 1800u
 #define AA_PERM_PARENT_TTL_MS 3000u
 #define AA_PERM_TICK_MS 100u
@@ -71,6 +71,9 @@ struct aa_perm_page {
     uint32_t child_start_lo, child_start_hi;
     uint32_t tx_drained_generation, tx_drained_id;
     struct release_lane mutation[MUT_COUNT];
+    /* Parent publishes a failed local delivery observation for the old
+     * Disconnect. Only the child is allowed to acknowledge its mutation. */
+    struct release_lane disconnect_ack;
 };
 struct aa_perm_mapping {
     struct aa_perm_page *page;

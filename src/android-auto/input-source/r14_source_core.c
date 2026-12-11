@@ -413,6 +413,88 @@ int r14_source_core_timing(const struct r14_source_core *s, struct r14_credit_ti
     return 1;
 }
 
+static void publish_input_timing(struct r14_source_core *s)
+{
+    const struct r14_input_timing *timing = &s->input_timing;
+    struct r14_input_timing_words *out = &s->input_timing_report;
+    uint32_t seq = load(&s->input_timing_sequence);
+    __atomic_store_n(&s->input_timing_sequence, seq + 1u, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    store_timing_word(&out->epoch, timing->epoch);
+    store_timing_word(&out->generation, timing->generation);
+    publish_timing_stat(&out->gap, &timing->gap);
+    store_timing_word(&out->full_start, timing->full_start);
+    store_timing_word(&out->full_end, timing->full_end);
+    store_timing_word(&out->max_end_ms, timing->max_end_ms);
+    store_timing_word(&out->max_ticket, timing->max_ticket);
+    store_timing_word(&out->max_start_used, timing->max_start_used);
+    store_timing_word(&out->max_end_used, timing->max_end_used);
+    store(&s->input_timing_sequence, seq + 2u);
+}
+
+int r14_source_core_input_timing(const struct r14_source_core *s, struct r14_input_timing *out)
+{
+    uint32_t epoch = load(&s->timing_epoch);
+    uint32_t seq = load(&s->input_timing_sequence);
+    const struct r14_input_timing_words *report = &s->input_timing_report;
+    if (!epoch || (seq & 1u) || load_timing_word(&report->epoch) != epoch)
+        return 0;
+    struct r14_input_timing timing = {
+        .epoch = epoch,
+        .generation = load_timing_word(&report->generation),
+        .gap = read_timing_stat(&report->gap),
+        .full_start = load_timing_word(&report->full_start),
+        .full_end = load_timing_word(&report->full_end),
+        .max_end_ms = load_timing_word(&report->max_end_ms),
+        .max_ticket = load_timing_word(&report->max_ticket),
+        .max_start_used = load_timing_word(&report->max_start_used),
+        .max_end_used = load_timing_word(&report->max_end_used),
+    };
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (seq != load(&s->input_timing_sequence) || epoch != load(&s->timing_epoch) ||
+        timing.generation != load(&s->generation))
+        return 0;
+    *out = timing;
+    return 1;
+}
+
+static void record_input_timing(struct r14_source_core *s, uint32_t gen, uint32_t epoch,
+                                uint32_t ticket, uint64_t received, uint32_t used)
+{
+    struct r14_input_timing *timing = &s->input_timing;
+    uint64_t previous = s->input_previous_ns;
+    uint32_t start_used = s->input_previous_used;
+    /* Sample the FIFO at the admission check and include this frame in the
+     * next gap's starting occupancy. ACK reserves its slot before queueing. */
+    s->input_previous_ns = received;
+    s->input_previous_used = used + 1u;
+    if (timing->epoch != epoch || timing->generation != gen) {
+        *timing = (struct r14_input_timing){.epoch = epoch, .generation = gen};
+        return;
+    }
+
+    struct aa_debug_timing_stat *gap = &timing->gap;
+    if (received < previous || gap->count == UINT32_MAX)
+        return;
+    /* A real input pause can exceed the ACK timing outlier limit. */
+    uint64_t elapsed_us = (received - previous) / 1000u;
+    uint32_t us = elapsed_us > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed_us;
+    if (!gap->count || us < gap->min_us)
+        gap->min_us = us;
+    if (!gap->count || us > gap->max_us) {
+        gap->max_us = us;
+        timing->max_end_ms = (uint32_t)(received / 1000000u);
+        timing->max_ticket = ticket;
+        timing->max_start_used = start_used;
+        timing->max_end_used = used;
+    }
+    ++gap->count;
+    gap->total_us += us;
+    timing->full_start += start_used >= R14_DIRECT_CREDIT_WINDOW;
+    timing->full_end += used >= R14_DIRECT_CREDIT_WINDOW;
+    publish_input_timing(s);
+}
+
 static uint32_t add_timing(struct aa_debug_timing_stat *stat, uint64_t elapsed_ns)
 {
     uint64_t previous_total = stat->total_us;
@@ -600,7 +682,8 @@ int r14_source_core_event(struct r14_source_core *s, uint32_t binding, enum seco
         } else {
             if (event == SECONDARY_FRAME) {
                 uint32_t head = load(&s->credit_head);
-                if (head - load(&s->credit_tail) >= AA_RING_COMPLETION_DEPTH) {
+                uint32_t used = head - load(&s->credit_tail);
+                if (used >= AA_RING_COMPLETION_DEPTH) {
                     count(&s->credit_overrun);
                     cancel(s, gen, AA_RING_REASON_OVERLOAD);
                     goto done;
@@ -616,6 +699,8 @@ int r14_source_core_event(struct r14_source_core *s, uint32_t binding, enum seco
                         s->credit_received_ns[slot] = mono;
                     store(&s->credit_head, head + 1u);
                     count(&s->frames);
+                    if (epoch)
+                        record_input_timing(s, gen, epoch, ticket, mono, used);
                 }
             } else {
                 result = publish(s, gen, 3, 0, bytes, size, stamp, mono, NULL);

@@ -10,7 +10,7 @@
 struct aa_perm_pes {
     struct aa_ring_record ts;
     uint64_t captured_ns, media_pts90;
-    uint32_t type, phone_generation, flags;
+    uint32_t type, phone_generation, flags, au_bytes;
     int startup;
 };
 
@@ -61,6 +61,46 @@ struct aa_perm_stream {
     struct aa_perm_pts_fault pts_fault;
     uint8_t block[AA_PERM_BLOCK_BYTES];
 };
+
+enum { AA_PERM_AA_FRAME_SAMPLES = 12, AA_PERM_AA_HIST_BINS = 16,
+       AA_PERM_AA_PAUSE_MS = 75, AA_PERM_AA_PAUSE_SAMPLE_MS = 20 };
+
+struct aa_perm_aa_frame {
+    uint64_t accepted_ms;
+    uint32_t leg, view, phone, gap_ms, au_bytes, blocks;
+};
+
+struct aa_perm_aa_distribution {
+    uint32_t bins[AA_PERM_AA_HIST_BINS], count, max;
+};
+
+struct aa_perm_aa_pause {
+    uint32_t elapsed_ms, samples, empty, unavailable, max_depth;
+    uint32_t pending, busy, driver_unready, view_not_playing;
+};
+
+enum aa_perm_aa_pause_flags {
+    AA_PERM_AA_TX_PENDING = 1u, AA_PERM_AA_TX_BUSY = 2u,
+    AA_PERM_AA_DRIVER_READY = 4u, AA_PERM_AA_VIEW_PLAYING = 8u
+};
+
+/* Controller-owned data for one debug lease epoch. The adjacent-frame gap
+ * uses the worker's CLOCK_MONOTONIC driver return within one leg/view/phone. */
+struct aa_perm_aa_timing {
+    uint64_t last_return_ns, last_capture_ns;
+    unsigned recent_next, recent_count;
+    struct aa_perm_aa_distribution au_bytes, gaps;
+    struct aa_perm_aa_frame recent[AA_PERM_AA_FRAME_SAMPLES], worst_frame;
+    struct aa_perm_aa_pause pause, worst_pause;
+};
+
+int aa_perm_aa_timing_accept(struct aa_perm_aa_timing *, const struct aa_perm_stream *,
+                             int result, uint64_t returned_ns, uint32_t leg, uint32_t view);
+void aa_perm_aa_timing_p95(const struct aa_perm_aa_timing *, uint32_t *gap_ms, uint32_t *au_bytes);
+int aa_perm_aa_pause_due(const struct aa_perm_aa_timing *, uint32_t leg, uint32_t view,
+                         uint32_t phone, uint32_t now_ms);
+void aa_perm_aa_timing_pause(struct aa_perm_aa_timing *, uint32_t now_ms,
+                             uint32_t depth, unsigned flags);
 
 struct aa_perm_pes_retry {
     uint32_t last_ms, previous_ms, phone_generation, view_epoch;

@@ -59,7 +59,7 @@ static int large_packet_valid(const uint8_t *p, unsigned index, unsigned pid, un
 }
 
 static int record_info(const struct aa_ring_record *record, unsigned large_au,
-                       int *decodable, int *startup_tables, uint64_t *pts)
+                       int *decodable, int *startup_tables, uint64_t *pts, uint32_t *au_bytes)
 {
     if (!record->data || record->kind != AA_RING_DATA || !record->size ||
         record->size % AA_PERM_BLOCK_BYTES || record->size > AA_RING_OUTPUT_PAYLOAD)
@@ -101,6 +101,7 @@ static int record_info(const struct aa_ring_record *record, unsigned large_au,
                 expect = 6u + length;
             }
             if (expect <= head) return 0;
+            *au_bytes = expect - head;
             offset += head;
         } else if (!video || (large_pes && (p[3] & 15u) != video_cc)) return 0;
         video_cc = ((p[3] & 15u) + 1u) & 15u;
@@ -151,7 +152,7 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
     int decodable, tables;
     uint64_t pts = 0;
     if (r16_u32(header + 32) != result.ts.size ||
-        !record_info(&result.ts, large_au, &decodable, &tables, &pts) ||
+        !record_info(&result.ts, large_au, &decodable, &tables, &pts, &result.au_bytes) ||
         pts != (result.media_pts90 & PTS_MASK) ||
         !!(result.flags & R16_FLAG_IDR) != decodable)
         return 0;
@@ -223,6 +224,119 @@ static enum aa_perm_stream_result failed(struct aa_perm_stream *stream, unsigned
 uint32_t aa_perm_pes_timing_epoch(const char *boot, uint64_t now_ns)
 {
     return aa_debug_timing_epoch(boot, now_ns);
+}
+
+static const uint32_t aa_gap_bounds_ms[AA_PERM_AA_HIST_BINS - 1] = {
+    20, 30, 40, 45, 50, 55, 60, 65, 75, 90, 100, 150, 250, 500, 1000
+};
+static const uint32_t aa_au_bounds_bytes[AA_PERM_AA_HIST_BINS - 1] = {
+    4u * 1024, 8u * 1024, 16u * 1024, 24u * 1024, 32u * 1024,
+    40u * 1024, 48u * 1024, 64u * 1024, 80u * 1024, 96u * 1024,
+    112u * 1024, 128u * 1024, 160u * 1024, 192u * 1024, 224u * 1024
+};
+
+static void aa_distribution_add(struct aa_perm_aa_distribution *stat,
+                                const uint32_t *bounds, uint32_t value)
+{
+    if (stat->count == UINT32_MAX) return;
+    unsigned bin = 0;
+    while (bin < AA_PERM_AA_HIST_BINS - 1 && value > bounds[bin]) ++bin;
+    ++stat->bins[bin];
+    ++stat->count;
+    if (value > stat->max) stat->max = value;
+}
+
+static uint32_t aa_distribution_p95(const struct aa_perm_aa_distribution *stat,
+                                     const uint32_t *bounds)
+{
+    uint32_t rank = stat->count - stat->count / 20u;
+    uint32_t cumulative = 0;
+    for (unsigned i = 0; i < AA_PERM_AA_HIST_BINS - 1; ++i) {
+        cumulative += stat->bins[i];
+        if (rank <= cumulative) return bounds[i] < stat->max ? bounds[i] : stat->max;
+    }
+    return stat->max;
+}
+
+static const struct aa_perm_aa_frame *aa_latest_frame(const struct aa_perm_aa_timing *timing)
+{
+    return &timing->recent[(timing->recent_next + AA_PERM_AA_FRAME_SAMPLES - 1u) %
+                           AA_PERM_AA_FRAME_SAMPLES];
+}
+
+int aa_perm_aa_timing_accept(struct aa_perm_aa_timing *timing, const struct aa_perm_stream *stream,
+                             int result, uint64_t returned_ns, uint32_t leg, uint32_t view)
+{
+    if (!returned_ns || result != 1 || !stream->prepared.active || stream->prepared.clock_only ||
+        stream->pes.type != R16_SOURCE_AA ||
+        stream->offset + AA_PERM_BLOCK_BYTES != stream->pes.ts.size)
+        return 0;
+
+    const struct aa_perm_aa_frame *previous = aa_latest_frame(timing);
+    uint32_t phone = stream->pes.phone_generation;
+    /* A repeated/stale capture in the same phone generation is not a new picture.
+     * The diagnostic filter does not influence transport acceptance. */
+    if (timing->recent_count && previous->phone == phone &&
+        stream->pes.captured_ns <= timing->last_capture_ns)
+        return 0;
+
+    struct aa_perm_aa_frame frame = {
+        .accepted_ms = returned_ns / 1000000u, .leg = leg, .view = view, .phone = phone,
+        .gap_ms = UINT32_MAX, .au_bytes = stream->pes.au_bytes,
+        .blocks = stream->pes.ts.size / AA_PERM_BLOCK_BYTES
+    };
+    if (timing->recent_count && previous->leg == leg && previous->view == view &&
+        previous->phone == phone && returned_ns >= timing->last_return_ns) {
+        uint64_t gap_ms = (returned_ns - timing->last_return_ns) / 1000000u;
+        frame.gap_ms = gap_ms >= UINT32_MAX ? UINT32_MAX - 1u : (uint32_t)gap_ms;
+        if (!timing->gaps.count || frame.gap_ms > timing->gaps.max) {
+            timing->worst_frame = frame;
+            timing->worst_pause = timing->pause;
+        }
+        aa_distribution_add(&timing->gaps, aa_gap_bounds_ms, frame.gap_ms);
+    }
+    aa_distribution_add(&timing->au_bytes, aa_au_bounds_bytes, frame.au_bytes);
+    timing->recent[timing->recent_next] = frame;
+    timing->recent_next = (timing->recent_next + 1u) % AA_PERM_AA_FRAME_SAMPLES;
+    if (timing->recent_count < AA_PERM_AA_FRAME_SAMPLES) ++timing->recent_count;
+    timing->last_return_ns = returned_ns;
+    timing->last_capture_ns = stream->pes.captured_ns;
+    timing->pause = (struct aa_perm_aa_pause){0};
+    return 1;
+}
+
+void aa_perm_aa_timing_p95(const struct aa_perm_aa_timing *timing,
+                           uint32_t *gap_ms, uint32_t *au_bytes)
+{
+    *gap_ms = aa_distribution_p95(&timing->gaps, aa_gap_bounds_ms);
+    *au_bytes = aa_distribution_p95(&timing->au_bytes, aa_au_bounds_bytes);
+}
+
+int aa_perm_aa_pause_due(const struct aa_perm_aa_timing *timing, uint32_t leg, uint32_t view,
+                         uint32_t phone, uint32_t now_ms)
+{
+    if (!timing->recent_count) return 0;
+    const struct aa_perm_aa_frame *last = aa_latest_frame(timing);
+    uint32_t elapsed = now_ms - (uint32_t)last->accepted_ms;
+    return last->leg == leg && last->view == view && (!phone || last->phone == phone) &&
+           elapsed >= AA_PERM_AA_PAUSE_MS && elapsed <= INT32_MAX &&
+           elapsed >= timing->pause.elapsed_ms + AA_PERM_AA_PAUSE_SAMPLE_MS;
+}
+
+void aa_perm_aa_timing_pause(struct aa_perm_aa_timing *timing, uint32_t now_ms,
+                             uint32_t depth, unsigned flags)
+{
+    struct aa_perm_aa_pause *pause = &timing->pause;
+    if (pause->samples == UINT32_MAX) return;
+    pause->elapsed_ms = now_ms - (uint32_t)aa_latest_frame(timing)->accepted_ms;
+    ++pause->samples;
+    if (!depth) ++pause->empty;
+    if (depth == UINT32_MAX) ++pause->unavailable;
+    else if (depth > pause->max_depth) pause->max_depth = depth;
+    pause->pending += !!(flags & AA_PERM_AA_TX_PENDING);
+    pause->busy += !!(flags & AA_PERM_AA_TX_BUSY);
+    pause->driver_unready += !(flags & AA_PERM_AA_DRIVER_READY);
+    pause->view_not_playing += !(flags & AA_PERM_AA_VIEW_PLAYING);
 }
 
 static uint32_t needed90(unsigned blocks)

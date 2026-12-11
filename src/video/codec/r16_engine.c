@@ -355,14 +355,20 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
         failure = "encoded_resync";
     uint64_t candidate = wall_pts(s, now), pts;
     uint64_t captured_us = au->captured_ns / 1000;
-    if (!failure && s->live) {
-        if (captured_us <= s->last_raw_us || captured_us < s->anchor_raw_us) {
+    uint64_t frame_clock_ns = AID_VIDEO_800X480 ? captured_us * 1000 : au->scheduled_ns;
+    int new_phase = !s->live || (!AID_VIDEO_800X480 && recovery);
+    if (!failure && ((!AID_VIDEO_800X480 && !frame_clock_ns) ||
+                     (s->live && captured_us <= s->last_raw_us))) {
+        failure = "encoded_clock";
+    } else if (!failure && !new_phase) {
+        if (frame_clock_ns < s->anchor_clock_ns) {
             failure = "encoded_clock";
         } else {
-            uint64_t delta = captured_us - s->anchor_raw_us;
-            uint64_t ticks = delta / 100 * 9 + delta % 100 * 9 / 100;
+            uint64_t ticks = ticks90(frame_clock_ns - s->anchor_clock_ns);
             if (ticks > UINT64_MAX - s->anchor_pts) return -1;
             candidate = s->anchor_pts + ticks;
+            if (!AID_VIDEO_800X480 && candidate <= s->last_pts)
+                failure = "encoded_clock";
         }
     }
     if (monotonic_pts(s, candidate, &pts)) return -1;
@@ -389,8 +395,8 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
     if (rc != PUBLISH_OK) return -1;
     if (recovery)
         s->recovery_pending_ns = 0;
-    if (!s->live) {
-        s->anchor_raw_us = captured_us;
+    if (new_phase) {
+        s->anchor_clock_ns = frame_clock_ns;
         s->anchor_pts = pts;
     }
     s->last_raw_us = captured_us;

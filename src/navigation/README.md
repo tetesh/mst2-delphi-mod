@@ -6,7 +6,7 @@ The MU0879 and MU0883 profiles share one `mst2-delphi-mod.jar`. This recipe buil
 it from [Java sources](java/), [ASM generators](bytecode/), [sources for retained
 nested classes](reproducibility/), and [archive metadata](resources/). The
 released artifact has 78 class files at version 47.0 and one manifest. The SHA-256
-is `159d89c08910b4e58979a8ff1da2618550bb6d05a6cbdca138972028b5539b98`.
+is `b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981`.
 
 ## External inputs
 
@@ -27,6 +27,18 @@ The `--oem-api` input is the converted class archive with the specified
 digest. A raw JXE file or a different conversion has a different layout. All
 profiles use the same build inputs. [MU0883 linkage](../platform/delphi/mu0883-std2plus/java/README.md)
 was checked separately against its own MIBHMI.
+
+## NavSD wake recovery
+
+After a long HMI timer gap, the Java recovery code rechecks native and audio
+readiness. If readiness is lost, it waits for acknowledgement of old-session
+cleanup before restarting.
+`tests/navigation/NavSourceRecoveryTest.java` covers these transitions. The
+stand build with this change was checked on the host and with J9 on ARM/QNX.
+
+The 0.0.6 profiles pair this shared JAR with the corresponding MU0879 or
+MU0883 startup files. Local stand artifacts belong under the Git-ignored
+`inputs/stand-navsd/` directory.
 
 ## Build and verify
 

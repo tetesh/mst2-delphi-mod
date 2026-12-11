@@ -111,6 +111,7 @@ struct permanent_runtime {
     uint32_t pes_event_next, pes_event_count, pes_event_epoch, pes_event_active;
     unsigned pes_event_dirty, pes_event_report_at;
     struct aa_debug_timing_stat tx_timing[TX_TIME_COUNT];
+    struct aa_perm_aa_timing aa_timing;
     struct permanent_tx_sample worst_tx[TX_TIMING_WORST], expired_tx;
     struct permanent_cleanup_sample cleanup_sample;
     struct tx_priority most_priority, worker_priority;
@@ -130,6 +131,9 @@ static void permanent_publish(struct permanent_runtime *runtime, unsigned flags)
 {
     runtime->command.state = flags;
     runtime->command.stamp_ms = now_ms();
+    unsigned coid = (flags & AA_PERM_ROUTE) && aa_perm_drain_proven(flags) && direct_coid > 0
+        ? (unsigned)direct_coid : 0u;
+    send_probe_disconnect_arm(coid ? runtime->command.generation : 0u,coid);
     aa_perm_write(&g_perm_map.page->command, runtime->command);
 }
 
@@ -200,6 +204,7 @@ static void permanent_timing_epoch(struct permanent_runtime *runtime, uint32_t e
     runtime->pes_event_next = runtime->pes_event_count = runtime->pes_event_active = 0;
     runtime->pes_event_dirty = epoch != 0;
     memset(runtime->tx_timing, 0, sizeof(runtime->tx_timing));
+    memset(&runtime->aa_timing, 0, sizeof(runtime->aa_timing));
     memset(runtime->worst_tx, 0, sizeof(runtime->worst_tx));
     runtime->expired_tx = (struct permanent_tx_sample){0};
     runtime->cleanup_sample = (struct permanent_cleanup_sample){0};
@@ -302,6 +307,101 @@ static unsigned permanent_tx_row(char *out, const char *tag, const struct perman
     return n;
 }
 
+static unsigned permanent_decimal64(char *out, uint64_t value)
+{
+    char digits[20];
+    unsigned n = 0;
+    do {
+        digits[n++] = '0' + (value % 10u);
+        value /= 10u;
+    } while (value);
+    for (unsigned i = 0; i < n; ++i) out[i] = digits[n - 1u - i];
+    return n;
+}
+
+static unsigned permanent_aa_frame_scope(char *out, const struct aa_perm_aa_frame *frame)
+{
+    unsigned n = scpy(out, " leg="); n += u2s(out + n, frame->leg);
+    n += scpy(out + n, " view="); n += u2s(out + n, frame->view);
+    n += scpy(out + n, " phone="); n += u2s(out + n, frame->phone);
+    return n;
+}
+
+static unsigned permanent_aa_pause_row(char *out, const struct aa_perm_aa_frame *frame,
+                                        const struct aa_perm_aa_pause *pause, int completed)
+{
+    unsigned n = scpy(out, completed ? "aa_pause_max" : "aa_pause_open");
+    n += permanent_aa_frame_scope(out + n, frame);
+    n += scpy(out + n, completed ? " end_ms=" : " start_ms=");
+    n += permanent_decimal64(out + n, frame->accepted_ms);
+    if (completed) {
+        n += scpy(out + n, " gap_ms="); n += u2s(out + n, frame->gap_ms);
+    }
+    n += scpy(out + n, " sampled_ms="); n += u2s(out + n, pause->elapsed_ms);
+    n += scpy(out + n, " n="); n += u2s(out + n, pause->samples);
+    /* out: empty/unavailable/max slots. state: pending/busy/unready/view off. */
+    n += scpy(out + n, " out="); n += u2s(out + n, pause->empty);
+    out[n++] = '/'; n += u2s(out + n, pause->unavailable);
+    out[n++] = '/'; n += u2s(out + n, pause->max_depth);
+    n += scpy(out + n, " state="); n += u2s(out + n, pause->pending);
+    out[n++] = '/'; n += u2s(out + n, pause->busy);
+    out[n++] = '/'; n += u2s(out + n, pause->driver_unready);
+    out[n++] = '/'; n += u2s(out + n, pause->view_not_playing);
+    out[n++] = '\n';
+    return n;
+}
+
+static unsigned permanent_aa_timing_report(char *out, unsigned capacity,
+                                            const struct aa_perm_aa_timing *timing)
+{
+    if (!timing->recent_count) return 0;
+    uint32_t gap_p95, au_p95;
+    aa_perm_aa_timing_p95(timing, &gap_p95, &au_p95);
+    char row[320];
+    unsigned size = scpy(row, "aa_frame_summary clock=monotonic at=driver_return");
+    size += scpy(row + size, " count/p95_upper/max gap_ms=");
+    size += u2s(row + size, timing->gaps.count);
+    row[size++] = '/'; size += u2s(row + size, gap_p95);
+    row[size++] = '/'; size += u2s(row + size, timing->gaps.max);
+    size += scpy(row + size, " au_bytes=");
+    size += u2s(row + size, timing->au_bytes.count);
+    row[size++] = '/'; size += u2s(row + size, au_p95);
+    row[size++] = '/'; size += u2s(row + size, timing->au_bytes.max);
+    row[size++] = '\n';
+    if (size > capacity) return 0;
+    memcpy(out, row, size);
+    unsigned n = size;
+
+    unsigned newest = (timing->recent_next + AA_PERM_AA_FRAME_SAMPLES - 1u) %
+                      AA_PERM_AA_FRAME_SAMPLES;
+    if (timing->gaps.max >= AA_PERM_AA_PAUSE_MS) {
+        size = permanent_aa_pause_row(row, &timing->worst_frame, &timing->worst_pause, 1);
+        if (size <= capacity - n) { memcpy(out + n, row, size); n += size; }
+    }
+    if (timing->pause.samples) {
+        size = permanent_aa_pause_row(row, &timing->recent[newest], &timing->pause, 0);
+        if (size <= capacity - n) { memcpy(out + n, row, size); n += size; }
+    }
+    for (unsigned i = 0; i < timing->recent_count; ++i) {
+        const struct aa_perm_aa_frame *frame = &timing->recent[
+            (newest + AA_PERM_AA_FRAME_SAMPLES - i) % AA_PERM_AA_FRAME_SAMPLES];
+        size = scpy(row, "aa_frame");
+        size += permanent_aa_frame_scope(row + size, frame);
+        size += scpy(row + size, " accepted_ms=");
+        size += permanent_decimal64(row + size, frame->accepted_ms);
+        size += scpy(row + size, " gap_ms=");
+        if (frame->gap_ms == UINT32_MAX) row[size++] = '-';
+        else size += u2s(row + size, frame->gap_ms);
+        size += scpy(row + size, " au_bytes="); size += u2s(row + size, frame->au_bytes);
+        size += scpy(row + size, " blocks="); size += u2s(row + size, frame->blocks);
+        row[size++] = '\n';
+        if (size > capacity - n) break;
+        memcpy(out + n, row, size);
+        n += size;
+    }
+    return n;
+}
+
 static void permanent_pes_report(struct permanent_runtime *runtime, unsigned now)
 {
     if (now - runtime->pes_event_report_at < 500u) return;
@@ -309,7 +409,7 @@ static void permanent_pes_report(struct permanent_runtime *runtime, unsigned now
     permanent_timing_epoch(runtime, aa_perm_pes_timing_epoch(g_perm_boot_hex, permanent_tx_clock_ns()));
     if (!runtime->pes_event_dirty) return;
 
-    /* Eight PTS rows, five TX stats, four worst jobs, one expiry and one cleanup row. */
+    /* Fit the AA rows in the space left by the existing PTS, TX and cleanup rows. */
     char report[4096];
     unsigned n = scpy(report, "boot="); n += scpy(report + n, g_perm_boot_hex);
     n += scpy(report + n, " epoch="); n += u2s(report + n, runtime->pes_event_epoch);
@@ -384,6 +484,8 @@ static void permanent_pes_report(struct permanent_runtime *runtime, unsigned now
         n += scpy(report + n, " reply_age_ms="); n += u2s(report + n, cleanup->reply_age_ms);
         report[n++] = '\n';
     }
+    n += permanent_aa_timing_report(report + n, sizeof(report) - n - (sizeof("end=1\n") - 1u),
+                                    &runtime->aa_timing);
     n += scpy(report + n, "end=1\n");
     int fd = open(ppath("pes-timing.status"), Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
     if (fd >= 0) {
@@ -766,6 +868,10 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
         runtime->tx_last_ms = now;
         permanent_capture_start(runtime, runtime->stream.block, job.size, now);
     }
+    if (job.timing.epoch && job.timing.epoch == runtime->pes_event_epoch &&
+        aa_perm_aa_timing_accept(&runtime->aa_timing, &runtime->stream, result,
+                                 job.timing.returned_ns, runtime->recovery.leg, job.view_epoch))
+        runtime->pes_event_dirty = 1;
     enum aa_perm_stream_result step = aa_perm_stream_complete(&runtime->stream, runtime->output.ring,
         result, now, result == AA_PERM_TX_EXPIRED ? permanent_tx_expired_ns : 0);
     if (step == AA_PERM_STREAM_EXPIRED) {
@@ -989,6 +1095,43 @@ static void permanent_record_leg(struct permanent_runtime *runtime, int clean)
 static int permanent_cleanup_confirmed(const struct permanent_runtime *runtime)
 {
     return aa_perm_drain_proven(runtime->command.state) && runtime->tx.fd < 0;
+}
+
+/* A stock SAL failure can retire a coid while gfxclient remains alive.
+ * Leave cleanup fenced until the same boot, client and route are verified. */
+static int permanent_restore_disconnect_route(struct permanent_runtime *runtime)
+{
+    struct release_record ack, pending;
+    if (!permanent_cleanup_confirmed(runtime) || direct_coid <= 0 || runtime->child_reaped)
+        return 0;
+    struct aa_perm_page *page = g_perm_map.page;
+    unsigned generation = runtime->command.generation;
+    int retained = release_read(&page->disconnect_ack,&ack) && ack.generation == generation;
+    if (!retained && (!send_probe_disconnect_ack(&ack) || ack.generation != generation ||
+                      ack.endpoint != (unsigned)direct_coid))
+        return 0;
+    if (!release_read(&page->mutation[MUT_DISCONNECT],&pending))
+        return aa_perm_get(&page->mutation[MUT_DISCONNECT].sequence) != 0;
+    if (!disconnect_ack_correlates(&ack,&pending,generation,ack.endpoint) ||
+        (pending.state != SUBMITTING && pending.state != SUBMITTED && pending.state != DELIVERY_UNKNOWN &&
+         !(pending.state == ACKED && pending.result == D6_DISCONNECT_ACK)))
+        return 0;
+    uint64_t expected = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
+                        aa_perm_get(&page->child_start_lo);
+    if (!expected || aa_perm_get(&page->child_pid) != (unsigned)endpoint_client_pid ||
+        !live_owner_running(endpoint_client_pid) ||
+        process_identity_start((unsigned)endpoint_client_pid) != expected)
+        return 0;
+    int result = direct_recover_disconnect_route();
+    if (result == RB_BOUND) {
+        if (!retained) {
+            release_write(&page->disconnect_ack,ack);
+            log_line("Disconnect ACK retained",ack.generation,"tag",ack.tag);
+        }
+        runtime->route_lost = 0;
+        return 1;
+    }
+    return result == RB_LOCK_FAILED;
 }
 
 static void permanent_finish_clean(struct permanent_runtime *runtime, const struct aa_perm_value *reply,
@@ -1721,6 +1864,28 @@ static void permanent_service_view(struct permanent_runtime *runtime, int has_re
     }
 }
 
+static void permanent_aa_pause_poll(struct permanent_runtime *runtime, unsigned now,
+                                    int view_playing)
+{
+    struct aa_perm_aa_timing *timing = &runtime->aa_timing;
+    if (!aa_perm_aa_pause_due(timing, runtime->recovery.leg, runtime->view_epoch,
+                              runtime->phone_generation, now))
+        return;
+    struct aa_ring_snapshot output;
+    uint32_t depth = UINT32_MAX;
+    if (aa_ring_snapshot(runtime->output.ring, &output) == AA_RING_OK &&
+        output.boot == g_perm_boot && output.state == AA_RING_ACTIVE &&
+        output.producer_pid == runtime->stream.owner && output.generation == runtime->stream.generation)
+        depth = output.available;
+    unsigned flags = 0;
+    if (runtime->stream.prepared.active) flags |= AA_PERM_AA_TX_PENDING;
+    if (runtime->stream.waiting_busy) flags |= AA_PERM_AA_TX_BUSY;
+    if (rd32(A_READY_ST) == 7u) flags |= AA_PERM_AA_DRIVER_READY;
+    if (view_playing) flags |= AA_PERM_AA_VIEW_PLAYING;
+    aa_perm_aa_timing_pause(timing, now, depth, flags);
+    runtime->pes_event_dirty = 1;
+}
+
 static int permanent_worker(void)
 {
     struct permanent_runtime runtime = {.tx = {.fd = -1}};
@@ -1785,6 +1950,7 @@ static int permanent_worker(void)
         aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));
         return 0;
     }
+    send_install(1);
     uint64_t child_start = process_identity_start((unsigned)endpoint_client_pid);
     aa_perm_put(&g_perm_map.page->child_start_lo, (uint32_t)child_start);
     aa_perm_put(&g_perm_map.page->child_start_hi, (uint32_t)(child_start >> 32));
@@ -1843,14 +2009,17 @@ static int permanent_worker(void)
                     if (runtime.stream.prepared.active) {
                         runtime.route_lost = 1;
                         if (in_leg) permanent_revoke(&runtime, now);
-                    } else if (runtime.stopping || runtime.quarantined || !direct_known_base_return()) {
-                        runtime.route_lost = runtime.quarantined = 1;
                     } else {
-                        /* Withdraw old TX permission before changing the local
-                         * path. The retained callback may finish its old request. */
+                        /* A repaired path carries only cleanup traffic until
+                         * the existing CLEAN and fresh admission gates pass. */
                         runtime.route_lost = 1;
                         if (in_leg) permanent_revoke(&runtime, now);
-                        if (direct_rebind_known_base()) runtime.route_lost = 0;
+                        if (runtime.stopping || runtime.quarantined) {
+                            runtime.quarantined = 1;
+                        } else if (!permanent_restore_disconnect_route(&runtime)) {
+                            if (!direct_known_base_return()) runtime.quarantined = 1;
+                            else if (direct_rebind_known_base()) runtime.route_lost = 0;
+                        }
                     }
                 }
                 if (!direct_binding.published && !runtime.stopping &&
@@ -1962,6 +2131,9 @@ static int permanent_worker(void)
                 runtime.last_status = now;
             }
         }
+        if (runtime.pes_event_epoch && in_leg && !(runtime.command.state & AA_PERM_REVOKE))
+            permanent_aa_pause_poll(&runtime, now, own_reply && reply.state == AA_PERM_PLAYING &&
+                reply.detail == runtime.view_epoch && aa_perm_fresh(now, reply.stamp_ms, AA_PERM_TTL_MS));
         permanent_status_refresh(&runtime, now);
         permanent_pes_report(&runtime, now);
         int wait_rc = in_leg && runtime.stream.prepared.active
@@ -1982,6 +2154,8 @@ static int permanent_worker(void)
     cm_runtime_stop();
 #endif
     r14_focus_close(&runtime.focus);
+    send_probe_disconnect_arm(0,0);
+    log_line("send probe remove rc",(unsigned)send_probe_remove(),0,0);
     aa_ring_detach(&runtime.output);
     aa_ring_detach(&runtime.input);
     int restored = direct_stop();

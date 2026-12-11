@@ -267,16 +267,15 @@ static void run_attempt(enum start_mode requested, const char *tables, const cha
             /* Keep the worker blocked outside its run loop until process exit. */
             const int status = reap_child(child);
             assert(WIFEXITED(status) && WEXITSTATUS(status) == AA_CODEC_PRESTREAM_TIMEOUT);
-            assert(!aa_codec_can_retry_startup(status, 1));
-            retry = aa_codec_can_retry_startup(status, !remaining_retry);
-            assert(retry == remaining_retry);
+            assert(aa_codec_can_retry_startup(status));
+            retry = remaining_retry > 0;
             check_no_output();
             check_status("state=quarantined", "fail_stage=startup_worker_timeout ");
         }
     } else {
         const int status = reap_child(child);
         assert(WIFEXITED(status) && WEXITSTATUS(status) == 4);
-        assert(!aa_codec_can_retry_startup(status, 0));
+        assert(!aa_codec_can_retry_startup(status));
         check_no_output();
         check_status("state=quarantined", "fail_stage=startup_worker ");
     }
@@ -287,7 +286,8 @@ static void run_attempt(enum start_mode requested, const char *tables, const cha
         assert(unlink(R14_BOOTSTRAP_OUTPUT) == 0);
     }
     if (retry)
-        run_attempt(RELEASE_WORKER, tables, disable_path, input, 0);
+        run_attempt(remaining_retry > 1 ? TIMEOUT_WORKER : RELEASE_WORKER,
+                    tables, disable_path, input, remaining_retry - 1);
 }
 
 static void run_case(enum start_mode requested, const char *tables, const char *disable_path)
@@ -295,7 +295,7 @@ static void run_case(enum start_mode requested, const char *tables, const char *
     struct aa_ring_mapping input = AA_RING_MAPPING_INIT;
     assert(aa_ring_create(&input, R14_BOOTSTRAP_INPUT, 1,
                           AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD) == 0);
-    run_attempt(requested, tables, disable_path, input.ring, 1);
+    run_attempt(requested, tables, disable_path, input.ring, 2);
     aa_ring_detach(&input);
     assert(unlink(R14_BOOTSTRAP_INPUT) == 0);
 }
@@ -306,6 +306,12 @@ int main(int argc, char **argv)
     FILE *tables = fopen(argv[1], "wb");
     assert(tables && fwrite(r14_tables, 1, sizeof(r14_tables), tables) == sizeof(r14_tables));
     assert(fclose(tables) == 0);
+    uint32_t retry_delay = 0;
+    const uint32_t delays[] = {1000u, 2000u, 4000u, 8000u, 12000u, 12000u};
+    for (unsigned i = 0; i < sizeof(delays) / sizeof(delays[0]); ++i) {
+        retry_delay = aa_codec_next_retry_delay(retry_delay);
+        assert(retry_delay == delays[i]);
+    }
     run_case(RELEASE_WORKER, argv[1], argv[2]);
     run_case(RETIRED_INPUT, argv[1], argv[2]);
     run_case(DISABLE_DURING_START, argv[1], argv[2]);
@@ -313,7 +319,7 @@ int main(int argc, char **argv)
     run_case(FAIL_ENCODER_CREATE, argv[1], argv[2]);
     run_case(TIMEOUT_WORKER, argv[1], argv[2]);
     check_late_worker();
-    puts("No output before worker ready; slow start and retry after reaping each published a fresh slate.");
+    puts("Two reaped startup timeouts left no output; the next attempt published a fresh slate.");
     puts("The late worker detached at timeout and returned after release.");
     return 0;
 }

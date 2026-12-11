@@ -4,6 +4,7 @@
 
 - [Compatibility matrix by head unit, AID and mod version](PROJECT-compatibility-matrix.md)
 - [Installation, updates, removal and diagnostics](PROJECT-user-guide.md)
+- [0.0.6 release notes](PROJECT-release-0.0.6.md)
 - [0.0.4 release notes](PROJECT-release-0.0.4.md)
 - [Validation reports](PROJECT-validation-summary.md)
 - [Features, vehicle photos and known issues](../../README.md)

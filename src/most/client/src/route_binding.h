@@ -18,6 +18,26 @@ static int rb_bind(struct rb_state*s,const struct rb_io*io,unsigned old_pid,
  if(ok){s->old_coid=old_coid;s->new_coid=new_coid;s->owned=1;s->published=1;}
  io->unlock(io->ctx);return ok?RB_BOUND:RB_CONFLICT;
 }
+/* Caller has verified the retained base and the private connection of the
+ * same live client. The private connection can be new or still valid. */
+static inline int rb_recover_route(struct rb_state *s, const struct rb_io *io,
+                                   unsigned displaced, unsigned replacement)
+{
+ if (!s || !io || !io->lock || !io->unlock || !io->read || !io->cas ||
+     !s->published || !s->old_coid || !displaced || s->new_coid != displaced ||
+     !replacement || replacement == s->old_coid ||
+     replacement > 0x7fffffffu)
+  return RB_REFUSED;
+ if (!io->lock(io->ctx)) return RB_LOCK_FAILED;
+ unsigned present = io->read(io->ctx);
+ int ok = (present == 0 || present == s->old_coid) && io->cas(io->ctx,present,replacement);
+ if (ok) {
+  s->new_coid = replacement;
+  s->owned = 1;
+ }
+ io->unlock(io->ctx);
+ return ok ? RB_BOUND : RB_CONFLICT;
+}
 static int rb_restore(struct rb_state*s,const struct rb_io*io){
  if(!s||!io||!io->lock||!io->unlock||!io->read||!io->cas)return RB_REFUSED;
  if(!s->owned)return RB_UNOWNED;

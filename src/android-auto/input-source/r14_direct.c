@@ -267,7 +267,7 @@ static void report(int fd, const char *state, int child, int failure)
     r14_source_core_timing_epoch(&core, aa_debug_timing_epoch(boot_hex, aa_debug_timing_now_ns()));
     if (fd < 0)
         return;
-    char buffer[1024];
+    char buffer[1536];
     uint32_t gen = r14_focus_load(&core.generation);
     sample_controller_status();
     uint32_t command_at = r14_focus_load(&core.focus_request.stamp_ms);
@@ -316,11 +316,11 @@ static void report(int fd, const char *state, int child, int failure)
      * Each optional group is either complete or absent. */
     int short_report = 0;
     size_t available = sizeof(buffer) - sizeof(trailer) + 1u - (size_t)length;
-    struct r14_credit_timing timing;
-    if (r14_source_core_timing(&core, &timing) && timing.generation == gen) {
 #define TIMING_STAT_FORMAT "%u/%u/%u/%u"
 #define TIMING_STAT_VALUES(stat) (unsigned)(stat).count, (unsigned)(stat).min_us, \
     (unsigned)((stat).count ? (stat).total_us / (stat).count : 0u), (unsigned)(stat).max_us
+    struct r14_credit_timing timing;
+    if (r14_source_core_timing(&core, &timing) && timing.generation == gen) {
         int timing_length = snprintf(buffer + length, available,
                                      "aa_timing_epoch=%u aa_timing_gen=%u "
                                      "aa_rx_ack_us=" TIMING_STAT_FORMAT
@@ -334,8 +334,6 @@ static void report(int fd, const char *state, int child, int failure)
                                      (unsigned)timing.last_ack_ticket, (unsigned)timing.last_rx_ack_us,
                                      (unsigned)timing.last_ack_call_us, (unsigned)timing.last_next_ticket,
                                      (unsigned)timing.last_next_us, (unsigned)timing.last_next_overlap);
-#undef TIMING_STAT_VALUES
-#undef TIMING_STAT_FORMAT
         if (timing_length >= 0 && (size_t)timing_length < available) {
             available -= (size_t)timing_length;
             length += timing_length;
@@ -343,6 +341,28 @@ static void report(int fd, const char *state, int child, int failure)
             short_report = 1;
         }
     }
+    struct r14_input_timing input;
+    if (r14_source_core_input_timing(&core, &input) && input.generation == gen) {
+        int n = snprintf(buffer + length, available,
+                         "aa_input_epoch=%u aa_input_gen=%u "
+                         "aa_input_gap_us=" TIMING_STAT_FORMAT
+                         " aa_input_gap_max=%u/%u/%u/%u aa_input_full_gaps=%u/%u "
+                         "aa_input_window=%u/%u ",
+                         (unsigned)input.epoch, (unsigned)input.generation,
+                         TIMING_STAT_VALUES(input.gap),
+                         (unsigned)input.max_end_ms, (unsigned)input.max_ticket,
+                         (unsigned)input.max_start_used, (unsigned)input.max_end_used,
+                         (unsigned)input.full_start, (unsigned)input.full_end,
+                         R14_DIRECT_CREDIT_WINDOW, AA_RING_COMPLETION_DEPTH);
+        if (n >= 0 && (size_t)n < available) {
+            available -= (size_t)n;
+            length += n;
+        } else {
+            short_report = 1;
+        }
+    }
+#undef TIMING_STAT_VALUES
+#undef TIMING_STAT_FORMAT
 #if AID10_SPEED_LIMIT
     {
         unsigned sc = 0, sl = 0, se = 0;
@@ -486,15 +506,28 @@ static void *supervisor(void *unused)
         goto kill_child;
     }
     uint32_t next_report = 0;
-    int retried_startup = 0;
+    uint32_t retry_since = 0, retry_delay = 0;
     while (!disable_requested()) {
-        int child_status;
-        pid_t ended = waitpid((pid_t)child, &child_status, WNOHANG);
-        if (ended == child && aa_codec_can_retry_startup(child_status, retried_startup) &&
-            !disable_requested()) {
-            /* The pre-stream exit code is returned before output creation.
-             * waitpid has reaped the previous process and all its threads. */
-            retried_startup = 1;
+        uint32_t now = aa_ring_now_ms();
+        if (child > 0) {
+            int child_status;
+            pid_t ended = waitpid((pid_t)child, &child_status, WNOHANG);
+            if (ended == child && aa_codec_can_retry_startup(child_status)) {
+                /* A reaped pre-stream timeout never owned the output ring.
+                 * Keep the existing source and give the system time to settle. */
+                child = 0;
+                observation_child_start = 0;
+                retry_since = now;
+                retry_delay = aa_codec_next_retry_delay(retry_delay);
+                next_report = 0;
+            } else if (ended > 0 || (ended < 0 && errno != EINTR)) {
+                error = ended > 0 ? child_status : errno;
+                break;
+            }
+        }
+        if (!child && now && now - retry_since >= retry_delay) {
+            if (disable_requested())
+                break;
             child = spawn_bootstrap();
             if (child <= 0) {
                 error = errno ? errno : EIO;
@@ -502,19 +535,13 @@ static void *supervisor(void *unused)
             }
             observation_child_start = process_start((uint32_t)child);
             next_report = 0;
-            continue;
         }
-        if (ended > 0 || (ended < 0 && errno != EINTR)) {
-            error = ended > 0 ? child_status : errno;
-            break;
-        }
-        uint32_t now = aa_ring_now_ms();
         sample_focus(&focus, now);
         if (!next_report || (int32_t)(now - next_report) >= 0) {
             uint32_t gen = r14_focus_load(&core.generation);
-            const char *state = !gen ? "waiting" :
+            const char *state = !child ? "retry_wait" : !gen ? "waiting" :
                                 r14_focus_load(&core.media_generation) == gen ? "running" : "provisional";
-            report(status, state, child, 0);
+            report(status, state, child, child ? 0 : AA_CODEC_PRESTREAM_TIMEOUT);
             next_report = now + 500u;
         }
         sleep_ms(SUPERVISOR_INTERVAL_MS);

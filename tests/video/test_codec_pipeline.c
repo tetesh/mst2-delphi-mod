@@ -37,6 +37,29 @@ static uint32_t phone_signature[PHONE_FRAMES], call_signature;
 static uint8_t ve[VE_FRAMES][8192];
 static size_t ve_size[VE_FRAMES];
 static const struct timespec poll_interval = {.tv_nsec = MS};
+static const struct timespec pending_expiry = {.tv_nsec = 75 * MS};
+
+#if !AID_VIDEO_800X480
+static uint64_t observed_slot, call_started[64];
+
+static uint64_t monotonic_ns(void)
+{
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    return (uint64_t)now.tv_sec * 1000 * MS + (uint64_t)now.tv_nsec;
+}
+
+static void wait_until(uint64_t deadline)
+{
+    uint64_t now;
+    while ((now = monotonic_ns()) < deadline) {
+        uint64_t remaining = deadline - now;
+        struct timespec pause = {.tv_sec = remaining / (1000 * MS),
+                                 .tv_nsec = remaining % (1000 * MS)};
+        nanosleep(&pause, NULL);
+    }
+}
+#endif
 
 static uint64_t mock_cpu;
 uint64_t decode_cpu_ns(void) { return mock_cpu += 1000000; }
@@ -95,6 +118,10 @@ int hwve_encode(struct hwve *encoder, int force_idr, struct hwve_packet *packet)
     call_signature = nv12_signature();
     call_forced = force_idr;
     ++calls;
+#if !AID_VIDEO_800X480
+    assert(calls < sizeof(call_started) / sizeof(*call_started));
+    call_started[calls] = monotonic_ns();
+#endif
     pthread_cond_broadcast(&wake);
     while (released < calls)
         pthread_cond_wait(&wake, &lock);
@@ -261,6 +288,9 @@ static uint64_t expect_au_flags(struct r18_transcode *w, unsigned gen, uint64_t 
             assert(au.idr == idr && au.recovery == recovery && au.size);
             assert(r18_transcode_lock_output(w, au.output_epoch));
             r18_transcode_unlock_output(w);
+#if !AID_VIDEO_800X480
+            observed_slot = au.scheduled_ns;
+#endif
             return au.output_epoch;
         }
         nanosleep(&poll_interval, NULL);
@@ -285,8 +315,11 @@ static void check_pipeline(const char *dir)
     processed(worker, 7, 10);
     /* Remain in the first encoder interval for this geometry. */
     feed(worker, 7, 1, 1000 + 1000 / OUTPUT_FPS - 1, dir);
-    for (unsigned i = 2; i <= 4; ++i)
+    for (unsigned i = 2; i <= 4; ++i) {
+        if (!AID_VIDEO_800X480 && i == 4)
+            nanosleep(&pending_expiry, NULL);
         feed(worker, 7, i, 950 + i * 50, dir);
+    }
     struct r18_codec_timing timing;
     assert(r18_transcode_timing_snapshot(worker, &timing));
     assert(timing.generation == 7 && timing.selection == 9 && timing.replaced == 2);
@@ -313,6 +346,9 @@ static void check_pipeline(const char *dir)
     }
     assert(timing.stages[R18_TIMING_VE_CALL].count == 6);
     assert(timing.stages[R18_TIMING_VE_WAIT].count == 6);
+    assert(timing.ready_interval.count == 5 && timing.ready_last_ns);
+    assert(timing.ready_worst.ticket && timing.ready_worst.end_ns > 0);
+
 #if R18_DECODER_TARGET_PRIORITY
     assert(timing.decoder_priority.policy == SCHED_RR && timing.decoder_priority.before == 10 &&
            timing.decoder_priority.after == 11 && timing.decoder_priority.error == 0);
@@ -333,9 +369,13 @@ static void check_pipeline(const char *dir)
     assert(timing.ve_worst.ticket == 10 && timing.ve_worst.idr == 1 &&
            timing.ve_worst.bytes == ve_size[0] && timing.ve_worst.service_ns == 16000);
 #endif
-    for (unsigned i = 9; i <= 11; ++i)
+    for (unsigned i = 9; i <= 11; ++i) {
+        if (!AID_VIDEO_800X480 && i == 11)
+            nanosleep(&pending_expiry, NULL);
         feed(worker, 7, i, 950 + i * 50, dir);
-    assert(r18_transcode_timing_snapshot(worker, &timing) && timing.replaced == 4);
+    }
+    assert(r18_transcode_timing_snapshot(worker, &timing) &&
+           timing.replaced == (AID_VIDEO_800X480 ? 4u : 3u));
     pthread_mutex_lock(&lock);
     assert(calls == 6);
     pthread_mutex_unlock(&lock);
@@ -363,13 +403,15 @@ static void check_pipeline(const char *dir)
     wait_call(10, 15);
     r18_transcode_reset(worker, 8);
     feed(worker, 8, 0, 2000, dir);
+    if (!AID_VIDEO_800X480)
+        nanosleep(&pending_expiry, NULL);
     feed(worker, 8, 1, 2050, dir);
     release_call(10);
     wait_call(11, 1);
     release_call(11);
     expect_au(worker, 8, 2050, 1);
     assert(r18_transcode_timing_snapshot(worker, &timing));
-    assert(timing.generation == 8 && timing.replaced == 1);
+    assert(timing.generation == 8 && timing.replaced == (AID_VIDEO_800X480 ? 1u : 0u));
 
     /* Keep the current VE and phone references, but suppress the old P
      * and force one IDR at/after the recovery timestamp. */
@@ -414,9 +456,14 @@ static void check_pipeline(const char *dir)
     resync_on_picture = worker;
     pthread_mutex_unlock(&lock);
     feed(worker, 8, 8, 2400, dir);
-    wait_call(17, 8);
+    unsigned fresh = 8;
+    if (!AID_VIDEO_800X480) {
+        fresh = 9;
+        feed(worker, 8, fresh, 2450, dir);
+    }
+    wait_call(17, fresh);
     release_call(17);
-    expect_au(worker, 8, 2400, 1);
+    expect_au(worker, 8, 2400 + 50 * (fresh - 8), 1);
     r18_transcode_close(worker);
     assert(!active && opened == 5 && closed == opened);
     printf("PASS input credits precede VE; %d fps, immutable NV12, freshest pending frame, four ordered outputs\n",
@@ -469,8 +516,8 @@ static void drive_receipt(struct r16_engine *s, unsigned gen, unsigned ticket, u
     assert(!"missing real codec receipt");
 }
 
-static void drive_output(struct r16_engine *s, unsigned type, unsigned gen, uint64_t captured,
-                         uint64_t now)
+static uint64_t expect_engine_output(struct r16_engine *s, unsigned type, unsigned gen,
+                                    uint64_t captured, uint64_t now, unsigned flags)
 {
     for (unsigned i = 0; i < 1500; ++i) {
         assert(r16_engine_step(s, now * MS) >= 0);
@@ -480,13 +527,21 @@ static void drive_output(struct r16_engine *s, unsigned type, unsigned gen, uint
             assert(!memcmp(record.data, "R16P", 4) && r16_u32(record.data + 4) == type);
             assert(r16_u32(record.data + 8) == gen && r16_u64(record.data + 16) == captured * MS);
             assert(r16_u32(record.data + 32) == record.size - R16_PES_HEADER);
-            assert(r16_u32(record.data + 36) == R16_FLAG_IDR);
+            assert(r16_u32(record.data + 36) == flags);
+            uint64_t pts = r16_u64(record.data + 24);
             assert(aa_ring_consume(s->output, &record) == AA_RING_OK);
-            return;
+            return pts;
         }
         nanosleep(&poll_interval, NULL);
     }
     assert(!"missing output-ring record");
+    return 0;
+}
+
+static void drive_output(struct r16_engine *s, unsigned type, unsigned gen, uint64_t captured,
+                         uint64_t now)
+{
+    (void)expect_engine_output(s, type, gen, captured, now, R16_FLAG_IDR);
 }
 
 static void check_engine(const char *dir)
@@ -554,11 +609,14 @@ static void check_engine(const char *dir)
     p_size = read_phone(dir, 2, p, sizeof(p));
     drive_receipt(s, 2, wire(in, 2, INPUT_DATA, 3300, p, p_size), 3300);
     release_call(call_base + 5);
-    for (unsigned i = 0; i < 50; ++i) {
+    struct aa_ring_snapshot depth;
+    for (unsigned i = 0; i < 1500; ++i) {
         assert(r16_engine_step(s, 3300 * MS) >= 0);
+        assert(aa_ring_snapshot(out, &depth) == AA_RING_OK);
+        if (depth.available == 16)
+            break;
         nanosleep(&poll_interval, NULL);
     }
-    struct aa_ring_snapshot depth;
     assert(aa_ring_snapshot(out, &depth) == AA_RING_OK && depth.available == 16);
     pthread_mutex_lock(&lock);
     assert(calls == call_base + 5);
@@ -576,6 +634,128 @@ static void check_engine(const char *dir)
     free(out);
     puts("PASS real input receipts, changed CONFIG, STOP-to-slate, next generation and R16P boundaries");
 }
+
+#if !AID_VIDEO_800X480
+static void check_cadence_queue(const char *dir)
+{
+    const unsigned base = calls;
+    struct r18_transcode *worker;
+    assert(r18_transcode_create(&worker, "/unused") == R18_TRANSCODE_START_OK);
+    r18_transcode_reset(worker, 7);
+    feed(worker, 7, 0, 1000, dir);
+    wait_call(base + 1, 0);
+    release_call(base + 1);
+    expect_au(worker, 7, 1000, 1);
+    const uint64_t first_slot = observed_slot;
+
+    /* Stage two completed pictures before the next dispatch with output
+     * room closed. Both are still within the one-frame-plus-jitter budget
+     * at their respective turns, so VE receives them in order. */
+    r18_transcode_set_output_room(worker, 0);
+    wait_until(first_slot + 40 * MS);
+    feed(worker, 7, 1, 1040, dir);
+    feed(worker, 7, 2, 1045, dir);
+    pthread_mutex_lock(&lock);
+    assert(calls == base + 1);
+    pthread_mutex_unlock(&lock);
+    r18_transcode_set_output_room(worker, 4);
+    wait_call(base + 2, 1);
+    release_call(base + 2);
+    expect_au(worker, 7, 1040, 0);
+    assert(observed_slot == first_slot + 50 * MS);
+    wait_call(base + 3, 2);
+
+    /* Overrun a turn. A queued picture expires while VE is held. A
+     * later picture remains eligible, followed by another regular turn. */
+    feed(worker, 7, 3, 1100, dir);
+    nanosleep(&pending_expiry, NULL);
+    feed(worker, 7, 4, 1175, dir);
+    release_call(base + 3);
+    expect_au(worker, 7, 1045, 0);
+    assert(observed_slot == first_slot + 100 * MS);
+    wait_call(base + 4, 4);
+    feed(worker, 7, 5, 1210, dir);
+    release_call(base + 4);
+    expect_au(worker, 7, 1175, 0);
+    const uint64_t resumed_slot = observed_slot;
+    assert(resumed_slot >= first_slot + 200 * MS);
+    wait_call(base + 5, 5);
+    assert(call_started[base + 5] - call_started[base + 4] >= 34 * MS);
+    release_call(base + 5);
+    expect_au(worker, 7, 1210, 0);
+    assert(observed_slot == resumed_slot + 50 * MS);
+
+    /* Reopening credits alone cannot send a picture that aged out. */
+    r18_transcode_set_output_room(worker, 0);
+    feed(worker, 7, 6, 1250, dir);
+    nanosleep(&pending_expiry, NULL);
+    r18_transcode_set_output_room(worker, 4);
+    nanosleep(&pending_expiry, NULL);
+    pthread_mutex_lock(&lock);
+    assert(calls == base + 5);
+    pthread_mutex_unlock(&lock);
+    struct r18_transcode_au au;
+    assert(r18_transcode_poll(worker, &au) == R18_TRANSCODE_EMPTY);
+    r18_transcode_close(worker);
+    puts("PASS two fresh pending pictures, expired pictures skipped, no catch-up after VE overrun");
+}
+
+static void check_cadence(const char *dir)
+{
+    const unsigned call_base = calls;
+    struct aa_ring *in = ring_new(8, AA_RING_INPUT_PAYLOAD);
+    struct aa_ring *out = ring_new(16, AA_RING_OUTPUT_PAYLOAD);
+    struct r16_engine *s = calloc(1, sizeof(*s));
+    assert(s && !r16_engine_init(s, in, out, boot, 1, r14_tables,
+                                 r16_slate_au, sizeof(r16_slate_au), 4000 * MS));
+    assert(r18_transcode_create(&s->transcoder, "/unused") == R18_TRANSCODE_START_OK);
+    drive_output(s, R16_SOURCE_SLATE, 0, 0, 4000);
+    assert(aa_ring_begin(in, 1, 4000) == AA_RING_OK);
+    wire(in, 1, INPUT_START, 0, NULL, 0);
+    wire(in, 1, INPUT_RUN, 0, NULL, 0);
+
+    uint64_t pts = 0;
+    /* Jitter upstream of the decoder groups three capture times in one
+     * old 50 ms interval, but independent presentation slots admit all. */
+    for (unsigned i = 0; i < 3; ++i) {
+        uint8_t input[R18_TRANSCODE_INPUT_MAX];
+        size_t bytes = read_phone(dir, i, input, sizeof(input));
+        uint64_t capture = 4000 + 20 * i;
+        unsigned ticket = wire(in, 1, INPUT_DATA, capture, input, bytes);
+        drive_receipt(s, 1, ticket, capture);
+        wait_call(call_base + i + 1, i);
+        release_call(call_base + i + 1);
+        uint64_t next = expect_engine_output(s, R16_SOURCE_AA, 1, capture, capture,
+                                             i ? 0 : R16_FLAG_IDR);
+        if (i)
+            assert(next - pts == 4500);
+        pts = next;
+    }
+
+    uint8_t input[R18_TRANSCODE_INPUT_MAX];
+    size_t bytes = read_phone(dir, 3, input, sizeof(input));
+    drive_receipt(s, 1, wire(in, 1, INPUT_DATA, 4040, input, bytes), 4040);
+    const struct timespec pause = {.tv_sec = 1, .tv_nsec = 100 * MS};
+    nanosleep(&pause, NULL);
+    assert(!r16_engine_step(s, 5150 * MS) && s->live && s->published_slate == 1);
+    pthread_mutex_lock(&lock);
+    assert(calls == call_base + 3);
+    pthread_mutex_unlock(&lock);
+    bytes = read_phone(dir, 4, input, sizeof(input));
+    drive_receipt(s, 1, wire(in, 1, INPUT_DATA, 5150, input, bytes), 5150);
+    wait_call(call_base + 4, 4);
+    release_call(call_base + 4);
+    uint64_t next = expect_engine_output(s, R16_SOURCE_AA, 1, 5150, 5150, 0);
+    assert(next > pts + 90000 && (next - pts) % 4500 == 0);
+    assert(!s->first_fail_stage && s->published_phone == 4);
+    assert(!r16_engine_stop(s, AA_RING_REASON_SHUTDOWN, 5150 * MS));
+    r18_transcode_close(s->transcoder);
+    free(s);
+    free(in);
+    free(out);
+    puts("PASS aid-10 same-bin input, independent 4500-tick PTS, idle pause and P continuation");
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -595,5 +775,9 @@ int main(int argc, char **argv)
     assert(fclose(signatures) == 0);
     check_pipeline(argv[1]);
     check_engine(argv[1]);
+#if !AID_VIDEO_800X480
+    check_cadence(argv[1]);
+    check_cadence_queue(argv[1]);
+#endif
     return 0;
 }

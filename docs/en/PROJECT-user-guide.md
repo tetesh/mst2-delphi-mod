@@ -54,7 +54,7 @@ diagnostics_duration_sec=180
 
 Normal operation needs no SD after testing. To capture a later problem, set `action=collect` and `diagnostics=debug` on the computer. Boot with the card in the HU’s SD1 slot, reproduce the problem within the observation window, and wait for `successfully` before removing the card. Check the result files below for the collection outcome.
 
-For 0.0.4, `aid-10` is the default on a fresh install. To try the experimental 800×480 profile for a 12-inch AID, set `video_profile=aid-12` in `config.ini` before installation or update. That video profile has not been tested in a vehicle with this package.
+For 0.0.6, `aid-10` is the default on a fresh install. If your package includes the experimental 800×480 profile for a 12.3-inch AID, set `video_profile=aid-12` in `config.ini` before installation or update to select it. Vehicle validation of `aid-12` with 0.0.6 remains open.
 
 `aid-10` draws the detected Yandex Maps speed limit while the speed widget is visible on the head unit's main Android Auto screen in full view or split view. The mod reads the sign from the image because this Android Auto connection carries no separate speed-limit value from the phone. The sign appears to the right of the arrival information. About two seconds after the last successful reading, newly encoded frames omit the sign. If the cluster is still displaying a frozen frame, the sign can remain visible until the picture refreshes.
 

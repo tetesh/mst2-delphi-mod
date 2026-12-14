@@ -152,6 +152,15 @@ def patch_oem(args, work):
 def build_members(args, work):
     dependencies = [args.oem_api, args.jdsi, args.dsi_api]
     navigation = sorted((SOURCES / "aidnav").rglob("*.java"))
+    if args.compass:
+        session = SOURCES / "aidnav/NavSession.java"
+        staged_session = work / session.name
+        source = session.read_text(encoding="utf-8")
+        flag = "private static final boolean COMPASS_ENABLED=false;"
+        if source.count(flag) != 1:
+            raise ValueError("NavSession compass build flag not found exactly once")
+        staged_session.write_text(source.replace(flag, flag.replace("false", "true")), encoding="utf-8")
+        navigation[navigation.index(session)] = staged_session
     nav_legacy_names = ("NavBootstrapTarget", "NavStartupHook")
     main_dir = work / "navigation"
     members = compile_java(args, navigation, main_dir, dependencies)
@@ -175,7 +184,6 @@ def build_members(args, work):
         )),
         ("session-companion", "aidnav/NavSession.java", ("aidnav/NavSession$1.class",)),
         ("owner-callback", "aidnav/NavHmiUnit.java", ("aidnav/NavHmiUnit$1.class",)),
-        ("wire-callback", "aidnav/NavWire.java", ("aidnav/NavWire$1.class",)),
         ("guidance-packet", "aidnav/guidance/GuidanceIngress.java",
          ("aidnav/guidance/GuidanceIngress$Packet.class",)),
     ):
@@ -220,6 +228,7 @@ def build(args):
                    *NAV.rglob("*.java"), *RESOURCES.rglob("*")]
         report = {
             "sha256": file_sha256(candidate),
+            "compass": args.compass,
             "size": candidate.stat().st_size,
             "python": sys.version.split()[0],
             "zlib": zlib.ZLIB_RUNTIME_VERSION,
@@ -246,6 +255,7 @@ def main():
         parser.add_argument("--" + name.replace("_", "-"), type=Path, required=True)
     parser.add_argument("--jdk-home", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--compass", action="store_true", help="enable CompassInfo for the NAR 17264 build")
     parser.add_argument("--reference", type=Path, action="append", default=[],
                         help="Optional release JAR to compare after the source build; repeatable")
     args = parser.parse_args()

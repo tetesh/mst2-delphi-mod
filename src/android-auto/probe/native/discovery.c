@@ -34,16 +34,22 @@ struct edit {
 };
 
 /* UiConfig.1 is measured from the full coded frame; .2 and .3
- * measure content and stable UI from the viewport. Zero top/bottom values
- * in .2 and .3 are omitted under the protobuf default. */
+ * measure content and stable UI from the viewport. Zero insets use the
+ * protobuf default, including all four sides of UiConfig.1 on AID 12. */
 enum {
     UI_VIEWPORT_SIDE_INSET = R22_LAYOUT_UI_SIDE_INSET,
     UI_VIEWPORT_TOP_INSET = R22_LAYOUT_UI_TOP_INSET,
     UI_VIEWPORT_BOTTOM_INSET = R22_LAYOUT_UI_BOTTOM_INSET,
     UI_FRAME_VERTICAL_INSET = R22_LAYOUT_SOURCE_Y,
     UI_FRAME_SIDE_INSET = R22_LAYOUT_SOURCE_X,
-#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
-    UI_FULL_RECT_BYTES = 10,
+#if AID10_WIDGETS
+    UI_FULL_RECT_BYTES = 8,
+    UI_CONTENT_RECT_BYTES = 6,
+#elif AID10_INPUT_480P
+    UI_FULL_RECT_BYTES = 4,
+    UI_CONTENT_RECT_BYTES = 6,
+#elif AID_VIDEO_800X480
+    UI_FULL_RECT_BYTES = 0,
     UI_CONTENT_RECT_BYTES = 8,
 #else
     UI_FULL_RECT_BYTES = 12,
@@ -52,19 +58,33 @@ enum {
     UI_CONFIG_BYTES = (2 + UI_FULL_RECT_BYTES) + 2 * (2 + UI_CONTENT_RECT_BYTES)
 };
 #define VARINT2(n) (((n) & 127u) | 128u), ((n) >> 7)
+#if AID10_WIDGETS
+_Static_assert(UI_FRAME_SIDE_INSET > 0 && UI_FRAME_SIDE_INSET < 128,
+               "widget frame horizontal insets use one byte");
+#elif AID10_INPUT_480P || AID_VIDEO_800X480
+_Static_assert(UI_FRAME_SIDE_INSET == 0,
+               "480p UI frame horizontal insets use the protobuf default");
+#else
 _Static_assert(UI_FRAME_SIDE_INSET >= 128 && UI_FRAME_SIDE_INSET < 16384,
                "UI frame horizontal insets use two bytes");
-#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+#endif
+#if AID_VIDEO_800X480
 _Static_assert(UI_VIEWPORT_SIDE_INSET > 0 && UI_VIEWPORT_SIDE_INSET < 128 &&
                UI_VIEWPORT_TOP_INSET > 0 && UI_VIEWPORT_TOP_INSET < 128 &&
                UI_VIEWPORT_BOTTOM_INSET > 0 && UI_VIEWPORT_BOTTOM_INSET < 128,
                "800x480 content insets use one byte");
-_Static_assert(UI_FRAME_VERTICAL_INSET > 0 && UI_FRAME_VERTICAL_INSET < 128,
-               "800x480 vertical insets use one byte");
 #else
 _Static_assert(UI_VIEWPORT_SIDE_INSET >= 128 && UI_VIEWPORT_SIDE_INSET < 16384 &&
                UI_VIEWPORT_TOP_INSET == 0 && UI_VIEWPORT_BOTTOM_INSET == 0,
-               "default content has only two-byte horizontal insets");
+               "UI content has only two-byte horizontal insets");
+#endif
+#if AID_VIDEO_800X480
+_Static_assert(UI_FRAME_VERTICAL_INSET == 0,
+               "AID 12 uses the full height of the phone frame");
+#elif AID10_INPUT_480P
+_Static_assert(UI_FRAME_VERTICAL_INSET > 0 && UI_FRAME_VERTICAL_INSET < 128,
+               "UI frame vertical insets use one byte");
+#else
 _Static_assert(UI_FRAME_VERTICAL_INSET >= 128 && UI_FRAME_VERTICAL_INSET < 16384,
                "default vertical insets use two bytes");
 #endif
@@ -75,13 +95,19 @@ _Static_assert(R22_LAYOUT_CONTENT_HEIGHT > UI_VIEWPORT_TOP_INSET + UI_VIEWPORT_B
 static const uint8_t ui_wire[] = {
     0x5a, UI_CONFIG_BYTES,
     0x0a, UI_FULL_RECT_BYTES,
-#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+#if !AID_VIDEO_800X480
+#if AID10_INPUT_480P
     0x08, UI_FRAME_VERTICAL_INSET, 0x10, UI_FRAME_VERTICAL_INSET,
 #else
     0x08, VARINT2(UI_FRAME_VERTICAL_INSET), 0x10, VARINT2(UI_FRAME_VERTICAL_INSET),
 #endif
+#if AID10_WIDGETS
+    0x18, UI_FRAME_SIDE_INSET, 0x20, UI_FRAME_SIDE_INSET,
+#elif !AID10_INPUT_480P
     0x18, VARINT2(UI_FRAME_SIDE_INSET), 0x20, VARINT2(UI_FRAME_SIDE_INSET),
-#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+#endif
+#endif
+#if AID_VIDEO_800X480
     0x12, UI_CONTENT_RECT_BYTES,
     0x08, UI_VIEWPORT_TOP_INSET, 0x10, UI_VIEWPORT_BOTTOM_INSET,
     0x18, UI_VIEWPORT_SIDE_INSET, 0x20, UI_VIEWPORT_SIDE_INSET,
@@ -189,7 +215,8 @@ static const uint8_t depth_wire[2] = {0x30, 0x03};
 static enum ui_config_shape ui_config_shape(const struct field *config)
 {
     const uint32_t expected[] = {
-        2, 2, R22_LAYOUT_MARGIN_WIDTH, R22_LAYOUT_MARGIN_HEIGHT, AA_SECONDARY_DISPLAY_DPI
+        AA_SECONDARY_VIDEO_RESOLUTION, AA_SECONDARY_VIDEO_FRAME_RATE,
+        R22_LAYOUT_MARGIN_WIDTH, R22_LAYOUT_MARGIN_HEIGHT, AA_SECONDARY_DISPLAY_DPI
     };
     unsigned seen = 0;
     enum ui_config_shape shape = UI_NO_EXTENSION;
@@ -218,7 +245,11 @@ static enum ui_config_shape ui_config_shape(const struct field *config)
             }
         }
     }
-    return seen == 31u ? shape : UI_UNSUPPORTED;
+    /* A serializer may omit either zero margin. Values and duplicates
+     * have already been checked for fields that were present. */
+    const unsigned required = 31u & ~((R22_LAYOUT_MARGIN_WIDTH == 0 ? 1u << 2 : 0u) |
+                                     (R22_LAYOUT_MARGIN_HEIGHT == 0 ? 1u << 3 : 0u));
+    return (seen & required) == required ? shape : UI_UNSUPPORTED;
 }
 
 static bool descriptor_edit(const struct field *descriptor, unsigned role,

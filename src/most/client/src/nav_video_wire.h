@@ -15,6 +15,7 @@ size_t nav_video_encode(unsigned char *out,size_t capacity,uint64_t nonce,
 size_t nav_video_end(unsigned char *out,size_t capacity,uint64_t nonce,
  uint32_t sequence);
 #define NAV_VIDEO_TIMED_BYTES 48
+#define NAV_VIDEO_TIMED_TTL_MS 1500u
 /* ANV3: ANV1 fields + big-endian CLOCK_MONOTONIC ms at 32, continuity
  * epoch at 40 and CRC32 at 44. Timed ANV2 uses the same slot width. */
 size_t nav_video_encode_timed(unsigned char *,size_t,uint64_t,uint32_t,

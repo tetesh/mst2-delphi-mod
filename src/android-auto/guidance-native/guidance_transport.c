@@ -16,6 +16,10 @@ enum { QUEUE_SIZE = 16, RESERVE = 3 };
 struct frame { uint64_t generation, at; unsigned channel, kind, size; unsigned char body[CG_TRANSPORT_BODY]; };
 struct cg_transport {
     int fd, anchor_fd, claim_fd, stopped, failed;
+#if AID10_WIDGETS
+    int route_status_fd;
+    char route_status_path[256];
+#endif
     pid_t owner_pid;
     char claim_path[256];
     uint64_t boot, serial, generation_floor, producer_generation;
@@ -77,6 +81,36 @@ static int recover(struct cg_transport*t){
     /* A new producer must witness a new real open, never resume old readiness. */
     return 1;
 }
+#if AID10_WIDGETS
+static int remove_linked(const char *path, int fd);
+
+static void discard_route_status(struct cg_transport *t)
+{
+    if (t->route_status_fd < 0) return;
+    (void)ftruncate(t->route_status_fd, 0);
+    (void)remove_linked(t->route_status_path, t->route_status_fd);
+    close(t->route_status_fd);
+    t->route_status_fd = -1;
+}
+
+/* A late video reader can recover the last explicit status after it has
+ * left the ring. Invalidate at every lifecycle boundary. Keep this optional
+ * checkpoint separate from the Java ring and never publish from the sink. */
+static void remember_route_status(struct cg_transport *t, const struct frame *f,
+                                  const unsigned char *packet)
+{
+    if (t->route_status_fd < 0) return;
+    if (!open_kind(f->kind) && f->kind != 2 && f->kind != 3 && f->kind != 0x8003u)
+        return;
+    const unsigned char zero_magic[4] = {0};
+    if (!write_at(t->route_status_fd, zero_magic, sizeof zero_magic, 0) ||
+        (f->kind == 0x8003u &&
+         (!write_at(t->route_status_fd, packet + 4, CG_TRANSPORT_HEADER + f->size, 4) ||
+          !write_at(t->route_status_fd, packet, 4, 0))))
+        discard_route_status(t);
+}
+#endif
+
 static int emit_record(struct cg_transport*t,const struct frame*f){
     if(open_kind(f->kind)&&t->written_open&&f->generation==t->written_generation&&f->channel==t->written_channel)return 1;
     if(t->serial>=INT64_MAX)return 0;
@@ -85,6 +119,9 @@ static int emit_record(struct cg_transport*t,const struct frame*f){
     p[37]=(unsigned char)f->channel;p[38]=(unsigned char)(f->kind>>8);p[39]=(unsigned char)f->kind;w32(p+40,f->size);
     if(f->size)memcpy(p+44,f->body,f->size);
     w32(p+44+f->size,crc(p,44+f->size));
+#if AID10_WIDGETS
+    remember_route_status(t, f, p);
+#endif
     off_t offset=(off_t)((t->serial-1)%CG_TRANSPORT_SLOTS)*CG_TRANSPORT_STRIDE;const unsigned char clear[4]={0};
     if(!write_at(t->fd,clear,4,offset)||!write_at(t->fd,p+4,44+f->size,offset+4)||!write_at(t->fd,p,4,offset))return 0;
     if(open_kind(f->kind)||f->kind==2){
@@ -246,6 +283,9 @@ struct cg_transport *cg_transport_open(const char *directory, uint64_t boot)
     struct cg_transport *t = calloc(1, sizeof *t);
     if (!t) return NULL;
     t->fd = t->anchor_fd = t->claim_fd = -1;
+#if AID10_WIDGETS
+    t->route_status_fd = -1;
+#endif
     t->boot = boot;
     t->owner_pid = getpid();
     char path[256], anchor[256];
@@ -264,6 +304,18 @@ struct cg_transport *cg_transport_open(const char *directory, uint64_t boot)
     if (t->anchor_fd < 0) goto error;
     if (ftruncate(t->fd, (off_t)CG_TRANSPORT_SLOTS * CG_TRANSPORT_STRIDE) ||
         ftruncate(t->anchor_fd, 48) || !recover(t)) goto error;
+#if AID10_WIDGETS
+    int s = snprintf(t->route_status_path, sizeof t->route_status_path,
+                     "%s/aa-companion-guidance-%016llx.route-status", directory, token);
+    if (s > 0 && (size_t)s < sizeof t->route_status_path) {
+        t->route_status_fd = owned_file(t->route_status_path, CG_TRANSPORT_STRIDE);
+        const unsigned char zero_magic[4] = {0};
+        if (t->route_status_fd >= 0 &&
+            (!write_at(t->route_status_fd, zero_magic, sizeof zero_magic, 0) ||
+             ftruncate(t->route_status_fd, CG_TRANSPORT_STRIDE)))
+            discard_route_status(t);
+    }
+#endif
     if (pthread_mutex_init(&t->mutex, NULL) != 0) goto error;
     if (pthread_cond_init(&t->wake, NULL) != 0) {
         pthread_mutex_destroy(&t->mutex);
@@ -276,6 +328,9 @@ struct cg_transport *cg_transport_open(const char *directory, uint64_t boot)
     }
     return t;
 error:
+#if AID10_WIDGETS
+    discard_route_status(t);
+#endif
     if (t->fd >= 0) close(t->fd);
     if (t->anchor_fd >= 0) close(t->anchor_fd);
     if (t->claim_fd >= 0) {
@@ -332,6 +387,9 @@ int cg_transport_close(struct cg_transport *t)
     int okay = !t->failed;
     close(t->fd);
     close(t->anchor_fd);
+#if AID10_WIDGETS
+    discard_route_status(t);
+#endif
     okay = remove_linked(t->claim_path, t->claim_fd) && okay;
     close(t->claim_fd);
     pthread_cond_destroy(&t->wake);

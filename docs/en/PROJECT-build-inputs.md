@@ -1,6 +1,8 @@
 # Build-input checklist before SD preparation
 
-Prepare the local inputs for a source build of 0.0.4. The same setup covers MU0879 EU 17263, MU0883 EU 17263 and MU0883 NAR → EU 17264. Installing an already prepared SD package requires no SDK or compiler. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installation](PROJECT-user-guide.md)
+Prepare the local inputs for a source build. The same setup covers MU0879 EU 17263, MU0883 EU 17263 and MU0883 NAR → EU 17264. Installing an already prepared SD package requires no SDK or compiler. [Source build](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) · [Installation](PROJECT-user-guide.md)
+
+NAR to EU variant `17264` also requires the pinned external compass helper. It is not required by either EU profile. Follow the [profile-specific input instructions](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md). The default all-profile preflight checks this input as well.
 
 ## 1. Identify the firmware and local workspace
 
@@ -137,7 +139,7 @@ The script checks the SHA-256 of the JXE and the converter files, runs the conve
 
 Download the FFmpeg and x264 archives from the URLs in [`upstream.json`](../../src/video/ffmpeg/dependency-build/upstream.json) and place both files in `inputs/video/`. If an upstream URL is unavailable, obtain the same files from the corresponding release's `ffmpeg-upstream-sources.tar.gz` attachment. The builder rejects any archive whose SHA-256 differs from the pinned value, so either source supplies identical build inputs. [Corresponding release source](../../THIRD_PARTY_NOTICES.md#corresponding-source-for-a-release)
 
-Use paths without whitespace. The 0.0.4 release builder compiles FFmpeg 6.1.5 for QNX ARMv7, applies the QNX and ARM NEON decoder patches in the source tree, and enables GPL version 3 for this dependency. The pinned x264 snapshot supplies a dependency at FFmpeg configuration time. The runtime video path uses FFmpeg for H.264 decoding and the HU's hardware encoder for output. [NEON patch provenance](../../src/video/ffmpeg/neon/README.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+Use paths without whitespace. The release builder compiles FFmpeg 6.1.5 for QNX ARMv7, applies the QNX and ARM NEON decoder patches in the source tree, and enables GPL version 3 for this dependency. The pinned x264 snapshot supplies a dependency at FFmpeg configuration time. The runtime video path uses FFmpeg for H.264 decoding and the HU's hardware encoder for output. [NEON patch provenance](../../src/video/ffmpeg/neon/README.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 
 The release command reads the source archives from `video.ffmpeg_archive` and `video.x264_archive`. It compiles the dependency and writes its build receipt and `profile-build-config.json` in the output tree. The latter records the resulting path as `video.ffmpeg` for direct profile builds. Use the same source tag, toolchain and QNX SDK for a byte-for-byte comparison, then check the output hashes. [Release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 
@@ -153,6 +155,8 @@ python3 -B tools/video_build_ffmpeg.py \
 ```
 
 In the local config for `tools/build.py --portable`, set `video.ffmpeg` to the absolute path of `../ffmpeg-dependency/sources/ffmpeg-6.1.5`. Keep the dependency's `BUILD.json` with the profile reports.
+
+The release builder also produces an FFmpeg build for widget artwork from the same upstream archives. For a direct portable build with `aid-10`, repeat the command above with `--with-widget-art` and a separate output directory. Set `video.ffmpeg_widgets` to the absolute path of that directory’s `sources/ffmpeg-6.1.5`. This build enables PNG and JPEG decoding for album artwork and links the pinned QNX SDK zlib.
 
 ## 3. Identify inputs still read from the project tree
 
@@ -238,7 +242,7 @@ Before building, verify each prepared copy: its size and CRC32 must equal the pr
 
 ## 4. Verify the supported profile on the computer
 
-Run the startup check from the project root to verify the prepared files before compiling. It compares size, installed CRC32 and SHA-256 against each selected profile. From the 0.0.4 checkout, the loop checks all three using their adapter copies.
+Run the startup check from the project root to verify the prepared files before compiling. It compares size, installed CRC32 and SHA-256 against each selected profile. The loop checks all three profiles using their adapter copies.
 
 ```sh
 (
@@ -271,7 +275,7 @@ After supplying the pinned inputs, use the [release command](HU-MST2-Delphi-MU08
 ```sh
 python3 -B tools/build.py --portable \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
-  --config ../mst2-delphi-mod-0.0.4-build/profile-build-config.json \
+  --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build
 ```
 

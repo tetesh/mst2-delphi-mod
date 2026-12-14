@@ -88,6 +88,6 @@
     "installer-engine": "4810a2eef13d0b60e4f9e77b894c193ad8cf13c74449ec8aabf57088fca6ca2f",
     "identity-reader": "19d5927852124cc5a98787038301bf99b4e4ef9c30b8300b5f6f432879e93616",
     "package-io": "ead1417a4ec7b9b3e42e5abfe4f7d89148d7a227a1399e51bf79f8cac198389a",
-    "diag-collector": "f3b8b66336d169af50a250a84f84d7feedc3e726d51f638f93f3d67a60c890bb"
+    "diag-collector": "2544b24eb5158741e902fc33e468af1e8a7d2b14012923851fa211512e9654e1"
   }
 }

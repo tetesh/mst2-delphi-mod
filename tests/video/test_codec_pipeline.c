@@ -600,10 +600,14 @@ static void check_engine(const char *dir)
     drive_output(s, R16_SOURCE_AA, 2, 3200, 3200);
     assert(s->published_phone == 2);
 
-    /* The last free slot belongs to the picture already in VE. The newer
-     * decoded picture must stay replaceable until MOST frees another slot. */
-    for (unsigned i = 0; i < 15; ++i)
+    /* The last pre-encode credit belongs to the picture already in VE.
+     * The newer decoded picture stays replaceable until MOST makes room. */
+    const unsigned window = AID_VIDEO_800X480 ? 16u : 3u;
+    for (unsigned i = 0; i < window - 1u; ++i) {
         assert(aa_ring_publish(out, AA_RING_DATA, R16_ENGINE_GENERATION, "x", 1) == AA_RING_OK);
+        /* Under aid-10 model 17 known blocks plus one in-flight unknown. */
+        s->output_blocks[s->next_output_ticket++ % R16_OUTPUT_MAX_AUS] = i ? 9 : 8;
+    }
     drive_receipt(s, 2, wire(in, 2, INPUT_DATA, 3250, p, p_size), 3250);
     wait_call(call_base + 5, 1);
     p_size = read_phone(dir, 2, p, sizeof(p));
@@ -613,11 +617,11 @@ static void check_engine(const char *dir)
     for (unsigned i = 0; i < 1500; ++i) {
         assert(r16_engine_step(s, 3300 * MS) >= 0);
         assert(aa_ring_snapshot(out, &depth) == AA_RING_OK);
-        if (depth.available == 16)
+        if (depth.available == window)
             break;
         nanosleep(&poll_interval, NULL);
     }
-    assert(aa_ring_snapshot(out, &depth) == AA_RING_OK && depth.available == 16);
+    assert(aa_ring_snapshot(out, &depth) == AA_RING_OK && depth.available == window);
     pthread_mutex_lock(&lock);
     assert(calls == call_base + 5);
     pthread_mutex_unlock(&lock);
@@ -681,12 +685,14 @@ static void check_cadence_queue(const char *dir)
     assert(resumed_slot >= first_slot + 200 * MS);
     wait_call(base + 5, 5);
     assert(call_started[base + 5] - call_started[base + 4] >= 34 * MS);
+    /* Close admission while the last encoded reference is in flight.
+     * Polling its result must leave the pre-encode window closed. */
+    r18_transcode_set_output_room(worker, 0);
     release_call(base + 5);
     expect_au(worker, 7, 1210, 0);
     assert(observed_slot == resumed_slot + 50 * MS);
 
     /* Reopening credits alone cannot send a picture that aged out. */
-    r18_transcode_set_output_room(worker, 0);
     feed(worker, 7, 6, 1250, dir);
     nanosleep(&pending_expiry, NULL);
     r18_transcode_set_output_room(worker, 4);

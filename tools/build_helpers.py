@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild early-runtime, utility and monotonic-clock components unchanged."""
+"""Prepare early-runtime, utility and monotonic-clock components."""
 import argparse
 import hashlib
 import json
@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPASS_EARLY_HELPER_PIN = 'db3f91bd61198e7edb278b0e1b5ce626b95cf309d8969c27c4c781041b8ff4ad'
 EARLY_NAMES = ['live.c', 'sha256.c', 'qnx_backend.c', 'boot_gate.c', 'boot_snapshot.c', 'early.c', 'entry.S']
 EARLY_FLAGS = ['-std=c11', '-marm', '-mcpu=cortex-a8', '-mfloat-abi=soft', '-mno-unaligned-access',
                '-Os', '-ffreestanding', '-fno-builtin', '-fno-unwind-tables',
@@ -29,6 +30,7 @@ def main():
     parser.add_argument('--toolchain-bin', type=Path, required=True)
     parser.add_argument('--target-libc', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--compass-early-helper', type=Path, help='pinned external MU0883 compass helper')
     args = parser.parse_args()
     out = args.output.resolve()
     if out.exists() or out.is_relative_to(ROOT):
@@ -36,6 +38,17 @@ def main():
     libc = args.target_libc.resolve()
     if sha(libc) != '76ff9b07201a77ad231905741b25a97fd722a163c26a7ca0e36f17331bd12e9b':
         parser.error('target libc does not match the verified ABI input')
+    compass_data = None
+    if args.compass_early_helper is not None:
+        if args.mu != '0883':
+            parser.error('compass early helper requires MU0883')
+        try:
+            compass_data = args.compass_early_helper.read_bytes()
+        except OSError as error:
+            parser.error(str(error))
+        actual = hashlib.sha256(compass_data).hexdigest()
+        if actual != COMPASS_EARLY_HELPER_PIN:
+            parser.error(f'{args.compass_early_helper}: SHA-256 {actual}, expected {COMPASS_EARLY_HELPER_PIN}')
     out.mkdir(parents=True)
     subprocess.run([sys.executable, ROOT / 'tools/build_overlay.py', '--mu', args.mu,
                     '--toolchain-bin', args.toolchain_bin.resolve(), '--output', out / 'overlay-source'],
@@ -57,34 +70,38 @@ def main():
     def note(path):
         run(path.name + '-note', [sys.executable, ROOT / 'tools/add_qnx_note.py', path])
 
-    common = ROOT / 'src/platform/delphi/common/early'
-    adapter = ROOT / ('src/platform/delphi/mu' + args.mu + '-std2plus/early')
-    early_dir = out / 'early'
-    early_dir.mkdir()
-    objects = []
-    for name in EARLY_NAMES:
-        src = adapter / name if (adapter / name).exists() else common / name
-        obj = early_dir / (name + '.o')
-        run('early-' + name, [gcc, *EARLY_FLAGS, '-I', adapter, '-I', common, '-c', src, '-o', obj])
-        objects.append(obj)
-    link = early_dir / 'link-only'
-    link.mkdir()
-    stub = link / 'libc.c'
-    stub.write_text('/* LINK ONLY; NEVER SHIP. */\n' + '\n'.join('long %s(void){return -1;}' % s for s in IMPORTS) + '\n')
-    run('early-link-stub', [gcc, '-marm', '-mcpu=cortex-a8', '-fno-builtin', '-nostdlib', '-shared', '-fPIC',
-                            stub, '-Wl,-soname,libc.so.3', '-Wl,--hash-style=sysv', '-o', link / 'libc.so.3'])
     early = out / 'navsd-cold-early'
-    run('early-link', [gcc, *EARLY_FLAGS, '-nostdlib', *objects, '-L' + str(link), '-l:libc.so.3', '-lgcc',
-                       '-Wl,-dynamic-linker,/usr/lib/ldqnx.so.2', '-Wl,--hash-style=sysv',
-                       '-Wl,-Ttext-segment=0x100000', '-e', '_start', '-o', early])
-    note(early)
-    symbols = run('target-libc-exports', [readelf, '--use-dynamic', '-s', libc])
-    dynamic = run('early-elf', [readelf, '-Ws', '-l', '-d', early])
-    undefined = sorted({line.split()[7].split('@')[0] for line in dynamic.splitlines()
-                        if len(line.split()) >= 8 and line.split()[6] == 'UND'})
-    for symbol in undefined:
-        if not re.search(r'\bFUNC\s+GLOBAL\s+DEFAULT\s+\S+\s+' + re.escape(symbol) + r'\s*$', symbols, re.M):
-            raise RuntimeError('missing target export ' + symbol)
+    if compass_data is not None:
+        early.write_bytes(compass_data)
+        early.chmod(0o755)
+    else:
+        common = ROOT / 'src/platform/delphi/common/early'
+        adapter = ROOT / ('src/platform/delphi/mu' + args.mu + '-std2plus/early')
+        early_dir = out / 'early'
+        early_dir.mkdir()
+        objects = []
+        for name in EARLY_NAMES:
+            src = adapter / name if (adapter / name).exists() else common / name
+            obj = early_dir / (name + '.o')
+            run('early-' + name, [gcc, *EARLY_FLAGS, '-I', adapter, '-I', common, '-c', src, '-o', obj])
+            objects.append(obj)
+        link = early_dir / 'link-only'
+        link.mkdir()
+        stub = link / 'libc.c'
+        stub.write_text('/* LINK ONLY; NEVER SHIP. */\n' + '\n'.join('long %s(void){return -1;}' % s for s in IMPORTS) + '\n')
+        run('early-link-stub', [gcc, '-marm', '-mcpu=cortex-a8', '-fno-builtin', '-nostdlib', '-shared', '-fPIC',
+                                stub, '-Wl,-soname,libc.so.3', '-Wl,--hash-style=sysv', '-o', link / 'libc.so.3'])
+        run('early-link', [gcc, *EARLY_FLAGS, '-nostdlib', *objects, '-L' + str(link), '-l:libc.so.3', '-lgcc',
+                           '-Wl,-dynamic-linker,/usr/lib/ldqnx.so.2', '-Wl,--hash-style=sysv',
+                           '-Wl,-Ttext-segment=0x100000', '-e', '_start', '-o', early])
+        note(early)
+        symbols = run('target-libc-exports', [readelf, '--use-dynamic', '-s', libc])
+        dynamic = run('early-elf', [readelf, '-Ws', '-l', '-d', early])
+        undefined = sorted({line.split()[7].split('@')[0] for line in dynamic.splitlines()
+                            if len(line.split()) >= 8 and line.split()[6] == 'UND'})
+        for symbol in undefined:
+            if not re.search(r'\bFUNC\s+GLOBAL\s+DEFAULT\s+\S+\s+' + re.escape(symbol) + r'\s*$', symbols, re.M):
+                raise RuntimeError('missing target export ' + symbol)
 
     util = ROOT / 'src/common/util'
     util_dir = out / 'util'
@@ -116,8 +133,14 @@ def main():
                        '-lgcc', '-Wl,-z,defs', '-Wl,--hash-style=sysv', '-Wl,-soname,aidnav-clock.so', '-o', clock])
     run('clock-strip', [objcopy, '-R', '.ARM.exidx', clock])
     outputs = {p.name: {'sha256': sha(p), 'bytes': p.stat().st_size} for p in (early, utility, clock)}
-    (out / 'BUILD.json').write_text(json.dumps({'mu': args.mu, 'outputs': outputs,
-        'target_libc_sha256': sha(libc), 'link_stubs_shipped': False}, indent=2) + '\n')
+    report = {'mu': args.mu, 'outputs': outputs,
+              'target_libc_sha256': sha(libc), 'link_stubs_shipped': False}
+    if compass_data is not None:
+        report['external_inputs'] = {
+            early.name: {'path': str(args.compass_early_helper.resolve()),
+                         'sha256': COMPASS_EARLY_HELPER_PIN},
+        }
+    (out / 'BUILD.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(outputs, indent=2))
 
 

@@ -2,8 +2,8 @@
 set -eu
 
 case ${2:-aid-10} in
-    aid-10) aid12=0; geometry=1010x376; fps=20 ;;
-    aid-12) aid12=1; geometry=800x480; fps=25 ;;
+    aid-10) aid12=0; input=1280x720; geometry=1010x376; fps=20 ;;
+    aid-12) aid12=1; input=800x480; geometry=800x480; fps=25 ;;
     *) echo "unknown video profile: $2" >&2; exit 2 ;;
 esac
 mkdir -p "$1"
@@ -11,7 +11,7 @@ output=$(CDPATH= cd -- "$1" && pwd)
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 codec="$root/src/video/codec"
 
-"${FFMPEG:-ffmpeg}" -nostdin -v error -f lavfi -i "testsrc2=s=1280x720:r=$fps" -frames:v 16 \
+"${FFMPEG:-ffmpeg}" -nostdin -v error -f lavfi -i "testsrc2=s=$input:r=$fps" -frames:v 16 \
     -c:v libx264 -preset ultrafast -tune zerolatency -x264-params aud=1:keyint=20 \
     -f h264 "$output/phone.h264"
 "${FFMPEG:-ffmpeg}" -nostdin -v error -i "$output/phone.h264" -pix_fmt yuv420p -f rawvideo "$output/phone.yuv"
@@ -19,7 +19,7 @@ codec="$root/src/video/codec"
     -c:v libx264 -profile:v baseline -level:v 3.1 -preset ultrafast -tune zerolatency \
     -x264-params aud=1:keyint=20 \
     -f h264 "$output/ve.h264"
-python3 -B - "$output" "$aid12" <<'PY'
+python3 -B - "$output" "$aid12" "$input" <<'PY'
 import re
 import sys
 import zlib
@@ -45,35 +45,38 @@ for start, end in zip(starts, starts[1:]):
 (path / 'phone-config.h264').write_bytes(config)
 (path / 'phone-idr.h264').write_bytes(idr)
 
-# Independent direct NV12 raster, including both chroma phases and stride
+# Independent direct NV12 raster, including odd/even source alignment and stride
 # padding. Compare the whole buffer for every job, not just its timestamp.
 raw = (path / 'phone.yuv').read_bytes()
-y_size, uv_size = 1280 * 720, 640 * 360
+input_width, input_height = map(int, sys.argv[3].split('x'))
+chroma_stride = input_width // 2
+y_size = input_width * input_height
+uv_size = chroma_stride * (input_height // 2)
 assert len(raw) == 16 * (y_size + 2 * uv_size)
 if sys.argv[2] == '1':
     stride, output_height = 800, 480
-    source_x, source_y, dest_x, dest_y, width, height = 240, 120, 0, 0, 800, 480
+    source_x, source_y, dest_x, dest_y, width, height = 0, 0, 0, 0, 800, 480
 else:
     stride, output_height = 1024, 376
-    source_x, source_y, dest_x, dest_y, width, height = 136, 209, 2, 34, 1008, 302
+    source_x, source_y, dest_x, dest_y, width, height = 136, 211, 2, 38, 1008, 298
 sigs = []
 for start in range(0, len(raw), y_size + 2 * uv_size):
     nv12 = bytearray(b'\x10' * (stride * output_height) + b'\x80' * (stride * output_height // 2))
     for row in range(height):
-        src = start + (source_y + row) * 1280 + source_x
+        src = start + (source_y + row) * input_width + source_x
         dst = (dest_y + row) * stride + dest_x
         nv12[dst:dst + stride - dest_x] = (
             raw[src:src + width] + bytes([raw[src + width - 1]]) * (stride - dest_x - width)
         )
     for row in range(height // 2):
-        src = start + y_size + (source_y // 2 + row) * 640 + source_x // 2
+        src = start + y_size + (source_y // 2 + row) * chroma_stride + source_x // 2
         dst = (output_height + dest_y // 2 + row) * stride + dest_x
         chroma = bytearray(width)
         for plane in range(2):
             offset = src + plane * uv_size
             pixels = raw[offset:offset + width // 2]
             if source_y & 1:
-                next_row = raw[offset + 640:offset + 640 + width // 2]
+                next_row = raw[offset + chroma_stride:offset + chroma_stride + width // 2]
                 pixels = bytes((a + b + 1) // 2 for a, b in zip(pixels, next_row))
             chroma[plane::2] = pixels
         nv12[dst:dst + stride - dest_x] = chroma + chroma[-2:] * ((stride - dest_x - width) // 2)

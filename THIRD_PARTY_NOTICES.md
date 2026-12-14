@@ -7,16 +7,17 @@ Project licensor for tetesh's original contributions: **tetesh**, <https://githu
 ## FFmpeg
 
 - Dependency: **FFmpeg 6.1.5**, with project changes to QNX/ARM handling and allocation. The source archive is pinned by the build recipe.
-- The 0.0.4 FFmpeg build sets `CONFIG_GPL=1` and `CONFIG_GPLV3=1`. The codec links selected objects from `libavcodec.a` and `libavutil.a` through a custom decoder/parser registry.
+- The portable FFmpeg build sets `CONFIG_GPL=1` and `CONFIG_GPLV3=1`. The codec links selected objects from `libavcodec.a` and `libavutil.a` through a custom decoder/parser registry.
 - The three donor patches for QNX-aligned loads, ARM32 NEON intra deblocking and the zero-strength deblocking shortcut come from AMDFX60's `mib-cluster-map` at commit `28bf16dfe7e4871490fe4ab889d1693fd799a5b0`. The donor GPL-3.0 notice and the separate local dispatch patch are preserved. [Patch provenance and license](src/video/ffmpeg/neon/README.md)
 - The patch under `src/video/ffmpeg/` contains upstream context. The generated allocator incorporates upstream `libavutil/mem.c`. These retain the applicable FFmpeg terms, not an NC restriction.
 - The offline [dependency recipe](tools/video_build_ffmpeg.py) builds the pinned x264 snapshot from source for FFmpeg configuration. Its source notices specify GPL version 2 or later; the original source archive retains those notices and `COPYING`. The current codec's custom registry does not link the x264 encoder objects.
+- The `aid-10` build also enables FFmpeg's MJPEG and PNG decoders for album artwork and links the pinned `libz.a` from the external QNX SDK. It uses the same pinned upstream FFmpeg archive.
 - Modified FFmpeg files and the generated allocator/registry data retain upstream notices and include dated project modification notices. The [build documentation](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md#ffmpeg-dependency-configuration) describes source inputs, configuration and the distinction between neutral metadata and exact historical hashes.
 - [Official licensing guidance](https://ffmpeg.org/legal.html), [upstream license texts](LICENSES/README.md), and [source/build details](docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md).
 
 ### Corresponding source for a release
 
-For `v0.0.3`, the [release attachments](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3) include `mst2-delphi-mod-0.0.3-ffmpeg-upstream-sources.tar.gz` and `SHA256SUMS`. The archive contains the pinned original FFmpeg and x264 source archives with their upstream notices. The matching [`v0.0.3` source tag](https://github.com/tetesh/mst2-delphi-mod/tree/v0.0.3) contains the codec sources, FFmpeg patch, preparation and build scripts, build configuration, and applicable license notices. Use the archive and tag together with the [build-input checklist](docs/en/PROJECT-build-inputs.md).
+In the [releases list](https://github.com/tetesh/mst2-delphi-mod/releases), select the release matching the SD package. Its FFmpeg source attachment contains the pinned upstream FFmpeg and x264 archives with their notices. The corresponding source tag contains the codec sources, patches, scripts, build configuration and applicable notices. Use the tag and attachment together to reproduce the build.
 
 For a local rebuild, the builder accepts the two original archives individually. Their names, upstream URLs, and SHA-256 values are recorded in [`upstream.json`](src/video/ffmpeg/dependency-build/upstream.json). The release attachment provides a copy of those same input files. See the [build-input checklist](docs/en/PROJECT-build-inputs.md#ffmpeg-and-x264) for either way to obtain them.
 
@@ -46,6 +47,10 @@ See the [README acknowledgements](README.md#acknowledgements) for consultations 
 ## Images
 
 tetesh supplied the demonstration images for the README. The project grant covers only rights tetesh holds in those images. Map rendering, application names, music artwork and the factory interface remain the respective owners' material.
+
+## Widget fonts
+
+The AID side panels use compact Manrope text and Onest numerals under SIL OFL 1.1, with DejaVu Sans and DejaVu Sans Bold as fallback glyphs. The [font notes](src/video/codec/widget_font.NOTES) record the source hashes and generation recipe. The [font notices](src/video/codec/widget_font.LICENSE) are included in SD packages containing the side panels.
 
 ## Contribution checks
 

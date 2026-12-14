@@ -30,7 +30,7 @@ Supply the SDK and factory files locally in the Git-ignored `inputs/` layout. Ob
 - QNX 6.5 ARMv7 sysroot: headers, CRT, libc and required libraries. The reader also links `armle-v7/usr/lib/libz.a`, SHA256 `b73b04433e5de49c97d470785a1cb6d657d5ccd27f1984504e3b2e120295c77b`.
 - ARM GCC/G++ and Binutils. The reference build uses Homebrew `arm-none-eabi-gcc` 16.2.0 and `arm-none-eabi-binutils` 2.47 (GNU Binutils 2.47.20260726) on macOS arm64. Use the ABI flags supplied by the builder. [Reference toolchain hashes](#reference-arm-toolchain)
 - Factory AndroidAuto, GAL and ClusterServices with the exact pins for the selected MU. The MU0883 adapter also uses the MU0879 AndroidAuto as a comparison input. The early helpers and `aavideo.so` take the pinned MU0883 `libc.so.3` by default. AA/media uses the selected firmware's libc and SDK builds use the SDK libraries. [MU0879 pins](../../src/android-auto/profiles/mu0879/inputs.json) · [MU0883 pins](../../src/platform/delphi/mu0883-std2plus/aa/inputs.json)
-- FFmpeg 6.1.5 and x264 source archives. The portable 0.0.4 build applies the QNX patch and the pinned ARM NEON decoder patch series and configures FFmpeg with GPL version 3 enabled. x264 is built for FFmpeg configuration. The deployed codec uses the software H.264 decoder and HU hardware encoder. [Source archive pins](../../src/video/ffmpeg/dependency-build/upstream.json) · [NEON patch provenance](../../src/video/ffmpeg/neon/README.md)
+- FFmpeg 6.1.5 and x264 source archives. The portable build applies the QNX patch and the pinned ARM NEON decoder patch series and configures FFmpeg with GPL version 3 enabled. x264 is built for FFmpeg configuration. The deployed codec uses the software H.264 decoder and HU hardware encoder. [Source archive pins](../../src/video/ffmpeg/dependency-build/upstream.json) · [NEON patch provenance](../../src/video/ffmpeg/neon/README.md)
 - The portable build wraps the checked-in H.264 slate in `test.ts` using the project’s MPEG-TS packetizer. The live codec and test clip alternate two IDR pictures with identical decoded pixels and different `idr_pic_id` values. Use the encoder script to regenerate and verify the H.264 header from the PNG. [Slate SVG](../../src/video/slate/waiting-slate.svg) · [H.264 header generator](../../tools/video_encode_slate.py) · [TS generator](../../tools/video_test_clip.c)
 - J9/OEM Java API, DSI, ASM and JDK. The builder generates the mod JAR from source. [Java input pins](../../src/navigation/README.md#external-inputs)
 
@@ -40,10 +40,12 @@ Use the ignored `inputs/` layout for the full release command. The standalone co
 
 The [release command](#package-a-release) prepares the pinned FFmpeg dependency and writes `profile-build-config.json`. To rebuild an individual profile using that dependency, run the following from the project root. For a build from scratch without packaging, use the [standalone FFmpeg step](PROJECT-build-inputs.md#ffmpeg-and-x264) and supply a local config with its output path.
 
+For `aid-10`, the same release command prepares the artwork dependency and records `video.ffmpeg_widgets` in the generated configuration. The profile builder selects it automatically using the video profile. [FFmpeg dependency variants](PROJECT-build-inputs.md#ffmpeg-build)
+
 ```sh
 python3 -B tools/build.py --portable \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
-  --config ../mst2-delphi-mod-0.0.4-build/profile-build-config.json \
+  --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build
 ```
 
@@ -79,7 +81,7 @@ FFmpeg assertions embed allocator `__FILE__` in read-only data. The public defau
 | EU 17263 with `MST2_EU_VW_P0883D` | [MU0883 EU](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/build.json) | `aid-10` default, `aid-12` optional |
 | NAR → EU 17264 with `MST2_EU_VW_P0883D` | [MU0883 NAR → EU](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json) | `aid-10` default, `aid-12` optional |
 
-The 0.0.4 portable build uses the pipelined decoder and hardware encoder. `aid-10` targets 20 fps at 6 Mbps and the experimental `aid-12` targets 25 fps at 5 Mbps. Each adapter supplies the Android Auto bindings for its firmware and selects its MOST recovery implementation. [AA/media internals](HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md) · [Compatibility matrix](PROJECT-compatibility-matrix.md)
+The portable build uses the pipelined decoder and hardware encoder. `aid-10` targets 20 fps at 6 Mbps and the experimental `aid-12` targets 25 fps at 5 Mbps. Each adapter supplies the Android Auto bindings for its firmware and selects its MOST recovery implementation. [AA/media internals](HU-MST2-Delphi-MU0879-08-aa-and-media-internals.md) · [Compatibility matrix](PROJECT-compatibility-matrix.md)
 
 `src/components.json` maps HU files to build products. The adapter supplies the prepared `rc`, `runHMI.sh` and `procman_core.cfg` under `runtime/`. Before compiling, the build checks their size, CRC32 and SHA-256 against `profile.json`. The profile's `mode` field sets their permissions. [File roles and verification](PROJECT-build-inputs.md#prepared-startup-files)
 
@@ -107,11 +109,13 @@ The reference Homebrew `arm64_tahoe` bottle archives were GCC `eca2997512a4b0350
 
 Prepare the ignored `inputs/` tree with the [input checklist](PROJECT-build-inputs.md). Run these commands from the project root. Use your release version and a fixed ZIP date. To reproduce a published ZIP, use the commands and exact configuration from that release’s source tag. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP.
 
+Set `RELEASE_VERSION` to the mod version in `X.Y.Z` format and `ZIP_DATE` to the archive date in `YYYY-MM-DD` format before running these commands.
+
 ```sh
 python3 -B tools/build_release.py --check-inputs
 python3 -B tools/build_release.py \
-  --version 0.0.4 --zip-date 2026-12-10 \
-  --output ../mst2-delphi-mod-0.0.4-build
+  --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
+  --output ../mst2-delphi-mod-build
 ```
 
 ### Release build options
@@ -127,7 +131,7 @@ python3 -B tools/build_release.py \
 
 The packager lists the defaults and available choices in `MANIFEST.json`.
 
-By default the command builds all three profiles and their declared alternatives in one ZIP. Repeat `--profile ID` to build a subset. The build prepares FFmpeg, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains `mst2-delphi-mod-0.0.4.zip`, dependency and profile build logs, and per-profile comparison reports. [Profile schema](PROJECT-profile-schema.md)
+By default the command builds all three profiles and their declared alternatives in one ZIP. Repeat `--profile ID` to build a subset. The build prepares FFmpeg, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains `mst2-delphi-mod-<version>.zip`, dependency and profile build logs, and per-profile comparison reports. [Profile schema](PROJECT-profile-schema.md)
 
 The packager reads `PROJECT-user-guide.md` and `PROJECT-profile-schema.md` from `docs/en` and `docs/ru`. The archive contains them as `RUNBOOK_EN.md`, `RUNBOOK_RU.md`, `PROFILE_SCHEMA_EN.md` and `PROFILE_SCHEMA_RU.md`. Links between bundled documents work locally. Other project links point to the GitHub tag `v<version>`.
 
@@ -135,16 +139,16 @@ To package the output of the individual profile build above, pass its verified o
 
 ```sh
 python3 -B tools/package_sd.py \
-  --version 0.0.4 --zip-date 2026-12-10 \
+  --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
   --build delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 ../mu0879-source-build \
-  --output ../mst2-delphi-mod-0.0.4-mu0879.zip
+  --output "../mst2-delphi-mod-${RELEASE_VERSION}-mu0879.zip"
 ```
 
 Repeat `--build PROFILE BUILD_DIR` for each profile and video build to include. For an exact comparison, use the reference archive’s build order and add `--reference /path/to/accepted.zip`. If using archived documentation, `--docs-dir` points to the directory containing the four bundled filenames listed above. The packager copies those files as supplied. For historical releases, use their source snapshots and original documentation and settings.
 
 For a controlled speed-sign comparison, add `--without-speed-limit` to an AID 10 portable profile build. This disables capture of the sign from the primary display and leaves the NV12 compositor, encoder target and MOST sender identical. Build and package the control in a separate directory.
 
-For standalone component builds, `build_video.py --video-backend` selects `delphi-1010x376` or `delphi-800x480`. `--speed-limit-overlay` enables the portable AID 10 overlay. `--cm-owner-recovery cm22-r1` includes the Connection Manager recovery code. `build.py` derives these settings from the selected video profile and adapter. The portable pipeline is enabled by `--portable`. The video dependency can also be built on its own. [FFmpeg build command](PROJECT-build-inputs.md#ffmpeg-build)
+For standalone component builds, `build_video.py --video-backend` selects `delphi-1010x376-input-480p` or `delphi-800x480`. `--speed-limit-overlay` enables the portable AID 10 overlay. `--cm-owner-recovery cm22-r1` includes the Connection Manager recovery code. `build.py` derives these settings from the selected video profile and adapter. The portable pipeline is enabled by `--portable`. The video dependency can also be built on its own. [FFmpeg build command](PROJECT-build-inputs.md#ffmpeg-build)
 
 In the portable build, the FFmpeg configuration text uses stable labels. The test clip and its metadata are generated from the project slate and the production transport packetizer. The build reproduces the PAT/PMT bytes and updates the codec checksum in the runtime table and its hashes in the launcher builds. Packaged profiles preserve identity rules, install paths, file modes and enforced startup CRCs. The SHA-256 values for regenerated files are taken from the verified build.
 

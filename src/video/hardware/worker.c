@@ -242,9 +242,9 @@ static int finish_after_failure(struct worker *w, const struct hwve_command *cmd
     return result;
 }
 
-static int params_match_open(const struct worker *w)
+static int params_match_open(const struct worker *w, const struct ve_params *params)
 {
-    const uint32_t *p = w->params.words;
+    const uint32_t *p = params->words;
     return p[VE_PARAM_HEIGHT] == w->geometry.height &&
            p[VE_PARAM_WIDTH] == w->geometry.width &&
            p[VE_PARAM_REF_FPS] == w->fps_milli &&
@@ -258,10 +258,12 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
                  struct hwve_completion *rsp)
 {
     struct ve_easy_api api;
+    const uint32_t intra_interval = hwve_intra_interval(cmd->tuned_intra);
     rsp->safe_release = 1;
     if (hwve_geometry_init(&w->geometry, cmd->width, cmd->height) || !cmd->fps_milli ||
-        !cmd->bitrate || cmd->tuned_intra > 1 ||
-        (cmd->idr_interval && (!cmd->tuned_intra || cmd->idr_interval != HWVE_IDR_INTERVAL)))
+        !cmd->bitrate || !intra_interval ||
+        (cmd->idr_interval &&
+         (cmd->tuned_intra != HWVE_TUNE_LEGACY || cmd->idr_interval != HWVE_IDR_INTERVAL)))
         return VE_E_ARGUMENT;
 
     w->fps_milli = cmd->fps_milli;
@@ -272,8 +274,8 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
         result = open_session(w, &api, cmd, rsp);
     if (result)
         return result;
-    if (!cmd->tuned_intra) {
-        rsp->intra_interval = HWVE_OPEN_INTRA;
+    if (cmd->tuned_intra == HWVE_TUNE_DEFAULT) {
+        rsp->intra_interval = intra_interval;
         return VE_OK;
     }
 
@@ -281,25 +283,41 @@ static int start(struct worker *w, const char *path, const struct hwve_command *
     rsp->status = UINT32_MAX;
     result = ve_get_params(&w->client, &w->params, cmd->deadline, &rsp->status);
     if (!result) {
-        if (!params_match_open(w))
+        if (!params_match_open(w, &w->params))
             return finish_after_failure(w, cmd, rsp, VE_E_REPLY);
-        w->params.words[VE_PARAM_INTRA] = HWVE_INTRA_INTERVAL;
+        w->params.words[VE_PARAM_INTRA] = intra_interval;
         rsp->stage = HWVE_SET_INTRA;
         rsp->status = UINT32_MAX;
         result = ve_set_params(&w->client, &w->params, cmd->deadline, &rsp->status);
     }
-    if (!result) {
-        rsp->intra_interval = HWVE_INTRA_INTERVAL;
+    if (!result && cmd->tuned_intra == HWVE_TUNE_INTRA10) {
+        struct ve_params readback;
+        rsp->stage = HWVE_VERIFY_INTRA;
+        rsp->status = UINT32_MAX;
+        result = ve_get_params(&w->client, &readback, cmd->deadline, &rsp->status);
+        if (!result) {
+            /* A fallback requires a correlated reply whose other settings
+             * still identify this Open and the parameter block we sent. */
+            if (!params_match_open(w, &readback) ||
+                readback.words[VE_PARAM_INTER] != w->params.words[VE_PARAM_INTER])
+                return VE_E_REPLY;
+            if (readback.words[VE_PARAM_INTRA] != intra_interval)
+                rsp->params_fallback_status = HWVE_INTRA_READBACK_MISMATCH;
+        }
+    }
+    if (params_rejected(result, rsp))
+        rsp->params_fallback_status = rsp->status;
+    else if (result)
+        return result;
+
+    if (!rsp->params_fallback_status) {
+        rsp->intra_interval = intra_interval;
         w->params_valid = 1;
         w->idr_interval = rsp->idr_interval = cmd->idr_interval;
         return VE_OK;
     }
-    if (!params_rejected(result, rsp))
-        return result;
-
-    /* A correlated refusal can leave changed parameters. Use the original
-     * Open defaults only after confirmed Close, Deinit and EasyLink finish. */
-    rsp->params_fallback_status = rsp->status;
+    /* A correlated refusal or differing intra can leave changed parameters.
+     * Restore Open defaults only after confirmed Close, Deinit and EasyLink finish. */
     result = finish(w, cmd, rsp);
     if (result)
         return result;
@@ -334,7 +352,7 @@ static int encode(struct worker *w, const struct hwve_command *cmd, struct hwve_
         int result = ve_get_params(&w->client, &w->params, cmd->deadline, &rsp->status);
         if (result)
             return params_rejected(result, rsp) ? finish_after_failure(w, cmd, rsp, result) : result;
-        if (!params_match_open(w))
+        if (!params_match_open(w, &w->params))
             return finish_after_failure(w, cmd, rsp, VE_E_REPLY);
         w->params_valid = 1;
     }
@@ -392,6 +410,7 @@ int main(int argc, char **argv)
     struct hwve_command cmd;
     struct stat info;
     uint32_t sequence = 0;
+    int stop_only = 0;
     ssize_t n;
     if (argc != 2 || argv[1][0] != '/' || init_watchdog())
         return 2;
@@ -415,6 +434,7 @@ int main(int argc, char **argv)
         } while (n < 0 && errno == EINTR);
         if (n != (ssize_t)sizeof(cmd) || cmd.sequence != sequence + 1 ||
             cmd.op < HWVE_START || cmd.op > HWVE_STOP || (!sequence) != (cmd.op == HWVE_START) ||
+            (stop_only && cmd.op != HWVE_STOP) ||
             cmd.force_idr > 1 || (cmd.force_idr && cmd.op != HWVE_FRAME))
             break;
         sequence = cmd.sequence;
@@ -452,7 +472,12 @@ int main(int argc, char **argv)
         } while (n < 0 && errno == EINTR);
         if (n != (ssize_t)sizeof(rsp))
             break;
-        if (rsp.result || cmd.op == HWVE_STOP)
+        /* A rejected synchronous encode with an authenticated reply
+         * has no outstanding frame. Keep the owner solely for its STOP
+         * with a fresh cleanup deadline. Never encode another picture. */
+        stop_only = cmd.op == HWVE_FRAME && rsp.stage == HWVE_ENCODE &&
+                    rsp.result == VE_E_PEER_STATUS && rsp.status == VE_ENCODE_REJECTED;
+        if ((rsp.result && !stop_only) || cmd.op == HWVE_STOP)
             _exit(rsp.result != VE_OK);
     }
     /* Loss of the supervisor is not authority for another remote exchange. */

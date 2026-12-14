@@ -80,9 +80,11 @@ static int disconnect_forward(unsigned long caller, int coid, const struct probe
                release_read(&disconnect_scope,&scope) && scope.endpoint == (unsigned)coid &&
                disconnect_ack_decode(&ack,scope.generation,scope.endpoint,v[0].base,v[1].base,v[1].len);
  int result = real_send(coid,v,n,reply,reply_len);
- /* QNX MsgSendvs_r reports ESRCH as -3. Normal delivery keeps using SAL.
-  * The syscall path never waits for the worker or the other callback. */
- if (capture && result == -3 && __sync_bool_compare_and_swap(&disconnect_writer,0u,1u)) {
+ /* Preserve the received terminal reply even when SAL accepted it locally.
+  * It can still be lost before the waiting client handles it. ESRCH also
+  * leaves the peer's reply intact. Forwarding and its return are unchanged. */
+ if (capture && (result >= 0 || result == -3) &&
+     __sync_bool_compare_and_swap(&disconnect_writer,0u,1u)) {
   struct release_record prior;
   if (!release_read(&disconnect_observed,&prior) || ack.generation > prior.generation ||
       (ack.generation == prior.generation && ack.tag >= prior.tag))

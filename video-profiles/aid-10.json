@@ -3,17 +3,17 @@
   "id": "aid-10",
   "aid_part_number": "5NA920790D",
   "aid_software": "1701",
-  "backend": "delphi-1010x376",
-  "aa_dpi": 134,
+  "backend": "delphi-1010x376-input-480p",
+  "aa_dpi": 130,
   "input_pixels": [
-    1280,
-    720
+    800,
+    480
   ],
   "viewport": {
-    "x": 136,
-    "y": 209,
-    "width": 1008,
-    "height": 302
+    "x": 48,
+    "y": 91,
+    "width": 704,
+    "height": 298
   },
   "coded_pixels": [
     1024,
@@ -24,14 +24,33 @@
     376
   ],
   "map_destination": {
-    "x": 2,
-    "y": 34
+    "x": 154,
+    "y": 38,
+    "width": 704,
+    "height": 298
   },
   "black_rows": {
-    "top": 34,
+    "top": 38,
     "bottom": 40
   },
   "fps_target": 20,
   "encoder_bit_rate": 6000000,
-  "role": "Describes the pinned source implementation. These values are verified build bindings, not a generic runtime reconfiguration API."
+  "role": "Shared portable build layout for the 10-inch AID on all supported HU profiles.",
+  "ui_insets": {
+    "left": 222,
+    "right": 222,
+    "top": 0,
+    "bottom": 0
+  },
+  "widget_panels": {
+    "width": 192,
+    "minimum_visible_map_width": 628,
+    "height": 298
+  },
+  "speed_sign_center": [
+    646,
+    306
+  ],
+  "encoder_intra_interval": 10,
+  "encoder_intra_fallback": 5
 }

@@ -35,8 +35,8 @@ size_t nav_video_end(unsigned char *out,size_t capacity,uint64_t nonce,uint32_t 
 size_t nav_video_encode_timed(unsigned char *out,size_t capacity,uint64_t nonce,
  uint32_t serial,uint32_t token,uint16_t label,uint16_t width,unsigned flags,
  uint64_t sampled_ms,uint32_t epoch){
- if(capacity<NAV_VIDEO_TIMED_BYTES||sampled_ms>0x7ffffffffffffe0bULL||!epoch||
-    !nav_video_encode(out,capacity,nonce,serial,token,label,width,500,flags))return 0;
+ if(capacity<NAV_VIDEO_TIMED_BYTES||sampled_ms>0x7fffffffffffffffULL-NAV_VIDEO_TIMED_TTL_MS||!epoch||
+    !nav_video_encode(out,capacity,nonce,serial,token,label,width,NAV_VIDEO_TIMED_TTL_MS,flags))return 0;
  out[3]=51;
  w32(out+32,(uint32_t)(sampled_ms>>32));w32(out+36,(uint32_t)sampled_ms);
  w32(out+40,epoch);w32(out+44,checksum(out,44));

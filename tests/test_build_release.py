@@ -14,6 +14,7 @@ BUILD = ROOT / 'tools/build_release.py'
 sys.path.insert(0, str(ROOT / 'tools'))
 import build
 import build_inputs
+import build_release
 import package_sd
 
 
@@ -39,6 +40,9 @@ class ReleaseInputTests(unittest.TestCase):
             with self.subTest(profile=binding['profile_id']):
                 self.assertEqual(build.select_video_profile(binding), 'aid-10')
                 self.assertEqual(build.select_video_profile(binding, 'aid-12'), 'aid-12')
+                self.assertEqual(build.select_video_backend(binding, portable=True), build.AID10_480P_VIDEO_BACKEND)
+                self.assertEqual(build.select_video_backend(binding, portable=False), build.DEFAULT_VIDEO_BACKEND)
+                self.assertEqual(build.select_video_backend(binding, 'aid-12', portable=True), build.AID12_VIDEO_BACKEND)
 
     def test_aid_12_requires_a_complete_set_of_matching_launcher_and_video_assets(self):
         launchers = {'/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most'}
@@ -64,6 +68,38 @@ class ReleaseInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changes a shared file'):
             package_sd.video_asset_overrides(base, candidate(assets), 'aid-12')
 
+    def test_release_build_selects_ffmpeg_recipes_by_selected_backend(self):
+        profiles = sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
+        checks = [([profile], video, {recipe}) for profile in profiles
+                  for video, recipe in (('aid-10', 'ffmpeg-widgets'), ('aid-12', 'ffmpeg'))]
+        checks.append((profiles, None, {'ffmpeg', 'ffmpeg-widgets'}))
+        for selected, video, expected in checks:
+            with self.subTest(profiles=selected, video=video), tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary).resolve() / 'build'
+                args = Namespace(profile=selected, video_profile=video, pipeline_aid10=False,
+                                 with_video=None, check_inputs=False, output=output,
+                                 version='0.0.7', zip_date='2026-12-13', jobs=1)
+                config = {'qnx_sysroot': '/sdk', 'toolchain_bin': '/toolchain',
+                          'video': {'ffmpeg_archive': '/ffmpeg.tar.gz', 'x264_archive': '/x264.tar.bz2'}}
+                recipes = set()
+
+                def mock_run(command, **_):
+                    command = list(map(str, command))
+                    if command[2].endswith('/video_build_ffmpeg.py'):
+                        dependency = Path(command[command.index('--out') + 1])
+                        self.assertEqual('--with-widget-art' in command, dependency.name == 'ffmpeg-widgets')
+                        dependency.mkdir()
+                        (dependency / 'BUILD.json').write_text('{"ffmpeg_tree": "ffmpeg-source"}')
+                        recipes.add(dependency.name)
+
+                with (patch.object(build_release, 'release_input_config', return_value=(config, {})),
+                      patch.object(build_release, 'verify_release_inputs'),
+                      patch.object(build_release.subprocess, 'run', side_effect=mock_run)):
+                    build_release.build_release(args)
+                self.assertEqual(recipes, expected)
+                paths = json.loads((output / 'profile-build-config.json').read_text())['video']
+                self.assertEqual(set(paths), {name.replace('-', '_') for name in expected})
+
     def test_package_groups_video_builds_under_one_hu_identity(self):
         hu = 'test-hu'
         default = 'default-aid'
@@ -78,13 +114,14 @@ class ReleaseInputTests(unittest.TestCase):
                       'sha256': sha256(b'shared data').hexdigest()}
                      for path in sorted(build.PORTABLE_OUTPUTS)]
             profile = {'id': hu, 'files': files, 'directories': []}
-            binding = {'components': '../../components.json', 'video_profile': default,
+            binding = {'components': '../../components.json', 'profile_id': hu, 'video_profile': default,
                        'video_profiles': [default, alternative]}
             videos = root / 'video-profiles'
             videos.mkdir()
-            example = json.loads((ROOT / 'video-profiles/aid-10.json').read_text())
+            example = {'schema': 1, 'backend': build.DEFAULT_VIDEO_BACKEND,
+                       **build.VIDEO_BACKENDS[build.DEFAULT_VIDEO_BACKEND]}
 
-            def fixture(video, changed=clip):
+            def fixture(video, changed=clip, backend=build.DEFAULT_VIDEO_BACKEND):
                 (videos / (video + '.json')).write_text(json.dumps({**example, 'id': video}))
                 target = root / video
                 hashes = {}
@@ -98,6 +135,7 @@ class ReleaseInputTests(unittest.TestCase):
                     hashes[path] = sha256(data).hexdigest()
                 (target / 'BUILD_COMPARISON.json').write_text(json.dumps({
                     'pass': True, 'portable_hashes': hashes, 'profile_id': hu, 'video_profile': video,
+                    'video_backend': backend,
                 }))
                 return target
 
@@ -119,6 +157,9 @@ class ReleaseInputTests(unittest.TestCase):
                 self.assertEqual(installed['video_variants'], {alternative: {clip: sha256(b'alt data').hexdigest()}})
                 self.assertEqual(members[f'{prefix}/payload/video/{alternative}{clip}'][0], b'alt data')
                 self.assertIn(b'\nvideo_profile=auto\n', members['config.ini'][0])
+                fixture(alternative, backend=build.AID10_480P_VIDEO_BACKEND)
+                with self.assertRaisesRegex(ValueError, 'does not match the profile video backend'):
+                    package_sd.build_entries(args)
                 fixture(alternative, '/extbin/apps/bin/AndroidAuto')
                 with self.assertRaisesRegex(ValueError, 'changes a shared file'):
                     package_sd.build_entries(args)
@@ -191,7 +232,9 @@ class ReleaseInputTests(unittest.TestCase):
             video = json.loads((ROOT / 'video-profiles' / (default + '.json')).read_text())
             (root / 'video-profiles' / (default + '.json')).write_text(json.dumps(video))
             alt_path = root / 'video-profiles' / (alternate + '.json')
-            alt_path.write_text(json.dumps({**video, 'id': alternate}))
+            legacy_layout = {'schema': 1, 'id': alternate, 'backend': build.DEFAULT_VIDEO_BACKEND,
+                             **build.VIDEO_BACKENDS[build.DEFAULT_VIDEO_BACKEND]}
+            alt_path.write_text(json.dumps(legacy_layout))
             binding = {'video_profile': default}
             with patch.object(build, 'ROOT', root):
                 self.assertEqual(build.select_video_profile(binding), default)
@@ -199,7 +242,11 @@ class ReleaseInputTests(unittest.TestCase):
                     build.select_video_profile(binding, alternate)
                 binding['video_profiles'] = [default, alternate]
                 self.assertEqual(build.select_video_profile(binding, alternate), alternate)
-                alt_path.write_text(json.dumps({**video, 'id': alternate, 'visible_pixels': [800, 480]}))
+                (root / 'video-profiles' / (default + '.json')).write_text(
+                    json.dumps({**legacy_layout, 'id': default}))
+                with self.assertRaisesRegex(ValueError, 'AID 10 video identity and backend must match'):
+                    build.select_video_profile(binding)
+                alt_path.write_text(json.dumps({**legacy_layout, 'visible_pixels': [800, 480]}))
                 with self.assertRaisesRegex(ValueError, 'geometry'):
                     build.select_video_profile(binding, alternate)
 

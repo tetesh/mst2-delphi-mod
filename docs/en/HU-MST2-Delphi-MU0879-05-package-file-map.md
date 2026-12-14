@@ -79,6 +79,8 @@ JSON `managed_paths` tracks NavSD preparation logs, runtime state and rearm temp
 
 Video rings and volatile statuses use `/dev/shmem` and do not survive reboot. Additional diagnostic results and backup copies reside on SD. The main HU installer journal/backup belongs to deployment, not frame transport.
 
+The recovery writer creates `/persistence/mst2-delphi-mod/recovery-0.txt` and `recovery-1.txt` as needed. They contain bounded fault summaries for later read-only collection and do not ship as part of the payload. [Persistent diagnostics](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md#persistent-recovery-record)
+
 ## Where the package files come from
 
 `profiles/<ID>/build.json` selects the HU adapter and component map. MU0879 uses `src/platform/delphi/mu0879-std2plus/`. MU0883 uses `src/platform/delphi/mu0883-std2plus/`, including the NAR → EU profile. The tables below cover all shipped HU and SD files. [Component map](../../src/components.json) · [Profile builder](../../tools/build.py) · [SD packager](../../tools/package_sd.py) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
@@ -89,7 +91,7 @@ The first column gives destination paths on the HU. Inside the ZIP they are unde
 
 | Package files | Source and build inputs |
 |---|---|
-| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java source and generators in `src/navigation/`, built by `tools/build_java.py`. Inputs include the external factory HMI Java API and selected transformed factory classes. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java source and generators in `src/navigation/`, built by `tools/build_java.py`. Inputs include the external factory HMI Java API and selected transformed factory classes. The profile binding enables optional compass only for NAR to EU MU0883/17264. |
 | `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | AA probe source in `src/android-auto/`; built by `tools/build_aa_media.py` and `tools/aa_media_probe.py` with inputs for the selected firmware. |
 | `/extbin/apps/lib/aavideo.so` | Sender source in `src/most/sender/` and shared MOST modules; built by `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C source in `src/media/`; built by `tools/build_aa_media.py` with configuration for the selected firmware. |
@@ -99,7 +101,7 @@ The first column gives destination paths on the HU. Inside the ZIP they are unde
 | `/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker` | Hardware video helper C source in `src/video/hardware/`; built by `tools/build_video.py`. |
 | `/extbin/aavideo/ready-observer` | C source in `src/most/observer/`; built by `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util`<br>`/extbin/apps/hmi/HMI/jar/aidnav-util` | `src/common/util/qnx_aa_util.c` and `entry.S`; built by `tools/build_helpers.py`. The same binary ships under both names. |
-| `/ffs/sbin/navsd-cold-early` | C and assembly source in `src/platform/delphi/common/early/` and the selected adapter's `early/` and `overlay/` trees. Built by `tools/build_helpers.py` and `tools/build_overlay.py`. |
+| `/ffs/sbin/navsd-cold-early` | C and assembly source in `src/platform/delphi/common/early/` and the selected adapter's `early/` and `overlay/` trees. Built by `tools/build_helpers.py` and `tools/build_overlay.py`. NAR to EU MU0883/17264 instead uses a pinned external compass-enabled helper; both EU profiles retain this source build. [Profile inputs](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md). |
 | `/extbin/apps/bin/AndroidAuto`<br>`/extbin/apps/bin/Most`<br>`/extbin/apps/bin/ClusterServices` | C source in `src/launchers/`; built by `tools/build_aa_media.py`. Configuration headers and dependency hashes are generated from the selected factory inputs and build outputs. |
 | `/extbin/aavideo/test.ts`<br>`/extbin/aavideo/test.meta`<br>`/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin` | `tools/build_video.py` generates the clip from the slate in `src/video/slate/` for the selected video profile, computes metadata and extracts MPEG-TS tables. |
 | `/extbin/apps/bin/AndroidAuto.aa0879.orig`<br>`/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original`<br>`/extbin/apps/lib/libautoreceiver.so.1` | Copies of factory `AndroidAuto`, `ClusterServices` and `libautoreceiver.so.1` from local `oem_dirs` for the selected firmware. These are firmware inputs, rather than outputs compiled from project source. |

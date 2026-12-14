@@ -15,7 +15,7 @@ int send_probe_entry(unsigned,unsigned long out[4]);
 void send_probe_capture_enable(unsigned long app_connection_slot);
 int send_probe_copy(unsigned i,unsigned char header[32],unsigned char payload[1048],unsigned *length);
 struct release_record;
-/* Permanent mode retains just a failed local delivery of Disconnect Op13. */
+/* Permanent mode retains matching Disconnect Op13 observations for cleanup. */
 void send_probe_disconnect_enable(void);
 void send_probe_disconnect_arm(unsigned generation, unsigned coid);
 int send_probe_disconnect_ack(struct release_record *ack);

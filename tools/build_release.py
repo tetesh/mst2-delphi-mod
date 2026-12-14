@@ -8,10 +8,10 @@ import re
 import subprocess
 import sys
 
-from build import AID10_ID, ROOT, load_profile, select_video_profile
+from build import AID10_ID, ROOT, load_profile, select_video_backend, select_video_profile
 from build_inputs import adapter_inputs, release_input_config, verify_release_inputs
 from package_sd import zip_date
-from build_video import require_new_output
+from build_video import AID10_480P_VIDEO_BACKEND, require_new_output
 
 
 def build_release(args):
@@ -32,6 +32,7 @@ def build_release(args):
             raise ValueError(f'duplicate --with-video for {profile}: {video}')
         alternatives[profile].append(video)
     requirements = []
+    backends = set()
     for profile in profiles:
         _, definition, binding, adapter = load_profile(profile)
         default = select_video_profile(binding, args.video_profile)
@@ -40,7 +41,9 @@ def build_release(args):
         for video in alternatives[profile]:
             if select_video_profile(binding, video) == default:
                 raise ValueError(f'{profile}: --with-video must select an alternative to {default}')
-        requirements.append(adapter_inputs(adapter, definition['target']))
+        backends.update(select_video_backend(binding, video, portable=True)
+                        for video in (default, *alternatives[profile]))
+        requirements.append(adapter_inputs(adapter, definition['target'], binding))
     config, upstream = release_input_config(args, requirements)
     verify_release_inputs(config, requirements, upstream)
     if args.check_inputs:
@@ -58,12 +61,19 @@ def build_release(args):
         subprocess.run([sys.executable, '-B', ROOT / 'tools' / script, *options], check=True)
 
     output.mkdir(parents=True)
-    dependency = output / 'ffmpeg'
-    run('video_build_ffmpeg.py', '--archive', video['ffmpeg_archive'], '--x264-archive', video['x264_archive'],
-        '--sdk', config['qnx_sysroot'], '--toolchain-bin', config['toolchain_bin'],
-        '--out', dependency, '--jobs', str(args.jobs))
-    recipe = json.loads((dependency / 'BUILD.json').read_text())
-    config['video'] = {'ffmpeg': str(dependency / recipe['ffmpeg_tree'])}
+    def ffmpeg_tree(directory, *options):
+        dependency = output / directory
+        run('video_build_ffmpeg.py', '--archive', video['ffmpeg_archive'], '--x264-archive', video['x264_archive'],
+            '--sdk', config['qnx_sysroot'], '--toolchain-bin', config['toolchain_bin'],
+            '--out', dependency, '--jobs', str(args.jobs), *options)
+        recipe = json.loads((dependency / 'BUILD.json').read_text())
+        return str(dependency / recipe['ffmpeg_tree'])
+
+    config['video'] = {}
+    if backends - {AID10_480P_VIDEO_BACKEND}:
+        config['video']['ffmpeg'] = ffmpeg_tree('ffmpeg')
+    if AID10_480P_VIDEO_BACKEND in backends:
+        config['video']['ffmpeg_widgets'] = ffmpeg_tree('ffmpeg-widgets', '--with-widget-art')
     profile_config = output / 'profile-build-config.json'
     profile_config.write_text(json.dumps(config, indent=2) + '\n')
 

@@ -29,6 +29,8 @@ These display messages are UI states, not unique fault codes. A diagnosis needs 
 
 For a reproducible issue, prepare the diagnostic boot before reproducing it and save the recorded data before your next reboot. RAM-only data is lost on reboot. Check the collection status before drawing conclusions from missing records. [Diagnostic procedure](PROJECT-user-guide.md#diagnostics)
 
+For a rare freeze during a drive without SD, note whether the AID stayed on activation, showed the waiting screen or recovered. Record whether switching the AID view or reconnecting the phone helped. After return or reboot, either diagnostic mode can export a saved serious fault under `previous-recovery`, if the head unit completed the write. [Result collection](PROJECT-user-guide.md#diagnostics)
+
 ## Flicker after installation with SD left inserted
 
 If the map repeatedly switches to the placeholder on a diagnostic boot, SD writes can add load. Wait for collection to finish, save the results and repeat the check on a boot without the card. In the observed case, the flicker disappeared without SD and the map returned after turning AID off and back on. If the flicker persists, use the symptoms table above.

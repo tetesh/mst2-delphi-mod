@@ -66,7 +66,7 @@ public final class NavSourceRecoveryTest {
         source.nativeState(50, 1, 24003);
         source.sourceState(true, 2, false, 24004);
         phase(source, "STOP_ACK");
-        expect(port.reset == 2 && !port.video && port.running == 1, "keep one pending reset");
+        expect(port.reset == 4 && !port.video && port.running == 1, "repeat only the pending reset");
         String trace = source.diagnostic();
         expect(trace.indexOf("receiver_cleanup_wait") >= 0 &&
                trace.indexOf("receiver_cleanup_wait") == trace.lastIndexOf("receiver_cleanup_wait"),
@@ -75,15 +75,17 @@ public final class NavSourceRecoveryTest {
         source.acknowledge(50, 0, 20, 30000);
         phase(source, "AUDIO_READY");
         source.acknowledge(50, 0, 20, 30001);
+        source.acknowledge(50, 0, 20, 30002);
         phase(source, "AUDIO_READY");
-        runningFromAudio(source, 30002);
+        runningFromAudio(source, 30003);
         expect(!port.video, "do not replay the old video state");
 
         source.audioState(49, 0, 40000);
         source.tick(70000);
         source.acknowledge(50, 0, 20, 70001);
-        runningFromAudio(source, 70002);
-        expect(port.reset == 3 && port.running == 3, "second sleep/wake recovers");
+        source.acknowledge(50, 0, 20, 70002);
+        runningFromAudio(source, 70003);
+        expect(port.reset == 6 && port.running == 3, "second sleep/wake recovers");
     }
 
     private static void readinessLostWhileStarting(String at, boolean nativeLoss) {
@@ -110,10 +112,13 @@ public final class NavSourceRecoveryTest {
         phase(source, at);
         source.acknowledge(50, list ? 3 : 0, list ? 0 : 20, 9002);
         phase(source, "STOP_ACK");
-        expect(port.reset == 2 && port.running == hmi2AtLoss, "finish the old command, then reset");
+        expect(port.reset == 2 && port.running == hmi2AtLoss + (at.equals("HMI2_ACK") ? 1 : 0),
+               "finish retries of the old command, then reset");
         source.tick(50000);
         source.acknowledge(50, 0, 20, 50001);
-        runningFromAudio(source, 50002);
+        source.acknowledge(50, 0, 20, 50002);
+        source.acknowledge(50, list ? 3 : 0, list ? 0 : 20, 50003);
+        runningFromAudio(source, 50004);
     }
 
     private static void cleanupStopsWhenCancelled(boolean persistent, boolean transportError) {
@@ -121,9 +126,16 @@ public final class NavSourceRecoveryTest {
         NavSource source = start(port, persistent);
         runningFromAudio(source, 2);
         source.nativeState(50, 0, 10);
-        if (transportError)
+        if (transportError) {
             source.transportError("transport lost", 11);
-        else if (persistent)
+            source.tick(5010);
+            phase(source, "STOP_ACK");
+            expect(port.reset == 3, "transport error cannot permanently wedge pending recovery");
+            source.acknowledge(50, 0, 20, 5011);
+            source.acknowledge(50, 0, 20, 5012);
+            runningFromAudio(source, 5013);
+            return;
+        } else if (persistent)
             source.stop(11);
         source.tick(16000);
         source.acknowledge(50, 0, 20, 17000);
@@ -181,20 +193,23 @@ public final class NavSourceRecoveryTest {
         source.tick(20000);
         expect(port.audioQueries == audio + 3, "continue after multiple unanswered observations");
         source.audioState(49, 1, 20100);
+        source.acknowledge(50, 3, 0, 20101);
         source.tick(25000);
-        expect(port.audioQueries == audio + 3, "stop health queries after both replies");
+        expect(port.audioQueries == audio + 4 && port.nativeQueries == nativeCount + 2,
+               "resume periodic queries of both services after both replies");
         phase(source, "RUNNING");
 
         source.tick(35000);
-        expect(port.nativeQueries == nativeCount + 2 && port.audioQueries == audio + 4,
+        expect(port.nativeQueries == nativeCount + 3 && port.audioQueries == audio + 5,
                "new wake starts a new check");
         source.nativeState(50, 0, 35001);
         phase(source, "STOP_ACK");
         source.tick(41000);
-        expect(port.nativeQueries == nativeCount + 2 && port.audioQueries == audio + 4,
+        expect(port.nativeQueries == nativeCount + 3 && port.audioQueries == audio + 5,
                "wake probes stop during ordered cleanup");
         source.acknowledge(50, 0, 20, 50000);
-        runningFromAudio(source, 50001);
+        source.acknowledge(50, 0, 20, 50001);
+        runningFromAudio(source, 50002);
     }
 
     public static void main(String[] args) {

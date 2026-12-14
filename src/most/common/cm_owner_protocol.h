@@ -20,7 +20,12 @@ enum cmoc_flags {
     CMOC_VALID = 1u << 6,
     /* Request-only: a separately correlated native CM Remove terminal was
      * received. This is not inferred from an owner reconciliation. */
-    CMOC_REMOVE_SEEN = 1u << 7
+    CMOC_REMOVE_SEEN = 1u << 7,
+    /* Reset-only flags. The old epoch is immutable. RESET_EPOCH and
+     * RESET_SERIAL name a distinct observed native initialization. */
+    CMOC_ALLOCATED = 1u << 8,
+    CMOC_NATIVE_RELEASE = 1u << 9,
+    CMOC_D6_REGISTERED = 1u << 10
 };
 
 enum cmoc_error {

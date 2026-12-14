@@ -50,6 +50,13 @@ PORTABLE_ARCHIVE_PINS = {
     "libavcodec/libavcodec.a": "1026119423326fce94369c8c6877fd303624750841d04f34e032aafeb701c659",
     "libavutil/libavutil.a": "35eacd1b3f1af073e75b6926c6dce824818ea907ecbb24701213013668386faf",
 }
+WIDGET_FFMPEG_PINS = {
+    "libavcodec/libavcodec.a": "a61e7fe4c6b4af116e2119a486d7b697dcb5de98c29842e3ca01546b107b81c4",
+    "libavutil/libavutil.a": "a21bef8a8ae73b387c0626b54e40a92f2326cd5161452468f7c02668983ea36d",
+    "libavcodec/codec_list.c": "71d9ee93108fc74b720d6eeccc575a11f22ad07ec4c3d7747e6071adcbfb36f9",
+    "config_components.h": "0808e99cc9f1ecf16d79291ac73637f9a79281b37cb225db3995e957e10676b8",
+}
+WIDGET_ZLIB_PIN = "b73b04433e5de49c97d470785a1cb6d657d5ccd27f1984504e3b2e120295c77b"
 PRODUCTION_TABLES_SHA256 = "8ee0a323a753c847b31297bc75305d59aaaa60c12aae1756d017162154eaa611"
 SDK_PINS = {
     "crt1.o": "e5e663aaa5512242b00124464a1964b46745d39038071e6e1d430882b5b0ca92",
@@ -71,8 +78,10 @@ POSIX_PIC = ("-D_FILE_OFFSET_BITS=64", "-mfloat-abi=soft", "-fPIC", "-fvisibilit
              *NO_UNWIND, "-fno-stack-protector")
 DEFAULT_VIDEO_BACKEND = "delphi-1010x376"
 AID12_VIDEO_BACKEND = "delphi-800x480"
+AID10_480P_VIDEO_BACKEND = "delphi-1010x376-input-480p"
 VIDEO_BACKEND_FLAGS = {
     DEFAULT_VIDEO_BACKEND: (),
+    AID10_480P_VIDEO_BACKEND: ("-DAID10_INPUT_480P=1", "-DAID10_WIDGETS=1"),
     AID12_VIDEO_BACKEND: ("-DAID_VIDEO_800X480=1",),
 }
 CLIENT_DEFINES = (
@@ -206,6 +215,9 @@ class Build:
         if self.clip is not None:
             pins[self.clip] = CLIP_PIN
         ffmpeg_pins = FFMPEG_PINS | PORTABLE_ARCHIVE_PINS if self.portable else FFMPEG_PINS
+        if self.video_backend == AID10_480P_VIDEO_BACKEND:
+            ffmpeg_pins = ffmpeg_pins | WIDGET_FFMPEG_PINS
+            pins[self.sdk / "armle-v7/usr/lib/libz.a"] = WIDGET_ZLIB_PIN
         pins.update({self.ffmpeg / name: pin for name, pin in ffmpeg_pins.items()})
         pins.update({self.sdk_libs / name: pin for name, pin in SDK_PINS.items()})
         for path, pin in pins.items():
@@ -319,10 +331,18 @@ class Build:
         if self.speed_limit_overlay:
             flags += ("-DAID10_SPEED_LIMIT=1",)
             sources += (CODEC / "speed_sign.c",)
+        if self.video_backend == AID10_480P_VIDEO_BACKEND:
+            media = PROJECT / "src/media"
+            flags += (f"-I{media}",)
+            sources += (CODEC / "widget_runtime.c", CODEC / "widget_media.c", CODEC / "widget_route.c",
+                        CODEC / "widget_render.c", media / "art_consumer.c",
+                        MOST_COMMON / "process_identity.c")
         objects = [self.compile(self.qnx, flags, source, directory / f"{source.stem}.o", "int") for source in sources]
         registry = self.compile_registry(directory)
         allocator = self.compile_allocator(directory)
         deps = (self.ffmpeg / "libavcodec/libavcodec.a", self.ffmpeg / "libavutil/libavutil.a", hardware)
+        if self.video_backend == AID10_480P_VIDEO_BACKEND:
+            deps += (self.sdk / "armle-v7/usr/lib/libz.a",)
         binary = self.out / "aa-live-codec"
         self.qnx_link(flags, (*objects, registry, allocator, "-Wl,--start-group", *deps, "-Wl,--end-group",
                               "-lsocket", "-lm", "-Wl,-z,noexecstack", "-Wl,--fatal-warnings",
@@ -390,6 +410,7 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         older = [SENDER / f"{name}.c" for name in ("live_posix", "live_map_posix", "permanent_control_posix", "permanent_media")]
         older += [SHARED / "bounded_ring.c", MOST_COMMON / "ring_posix.c"]
         newer = (TS / "r16_ts.c", TS / "r14_focus_posix.c", SENDER / "tx_executor.c",
+                 SENDER / "recovery_fault_writer.c",
                  MOST_COMMON / "process_identity.c", MOST_COMMON / "owner_lease.c")
         if self.cm_owner_recovery:
             newer += (*CM_OWNER_COMMON, SENDER / "cm_owner_native.c", SENDER / "cm_owner_proc.c")
@@ -555,7 +576,7 @@ def main():
         parser.error("--cm-owner-recovery requires --portable")
     if args.video_backend != DEFAULT_VIDEO_BACKEND and not args.portable:
         parser.error("--video-backend requires --portable for alternative geometry")
-    if args.speed_limit_overlay and (not args.portable or args.video_backend != DEFAULT_VIDEO_BACKEND):
+    if args.speed_limit_overlay and (not args.portable or args.video_backend == AID12_VIDEO_BACKEND):
         parser.error("--speed-limit-overlay requires the portable AID 10 geometry")
     if args.pipeline_aid10 and not args.speed_limit_overlay:
         parser.error("--pipeline-aid10 requires the portable AID 10 overlay backend")

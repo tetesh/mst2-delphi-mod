@@ -9,9 +9,19 @@
 
 #define R18_TRANSCODE_INPUT_MAX 262144u
 #define R18_TRANSCODE_AU_MAX R16_TS_MAX_AU_BYTES
+#define R18_VIDEO_MAX_CAPTURE_AGE_NS UINT64_C(1800000000)
 
 struct r18_transcode;
+struct aid_widget_runtime;
+void r18_transcode_set_widgets(struct r18_transcode *worker, struct aid_widget_runtime *widgets);
 struct aa_h264_snapshot;
+struct hwve_fault;
+struct hwve_intra_result;
+/* Preserve the first hardware failure across subsequent generations.
+ * Unresolved shutdown is separate from historical failure. */
+void r18_transcode_hw_snapshot(struct r18_transcode *worker, struct hwve_fault *first,
+                               struct hwve_fault *last, unsigned *blocked,
+                               struct hwve_intra_result *intra);
 
 #if AID10_SPEED_LIMIT
 struct aa_ring;
@@ -163,7 +173,9 @@ int r18_transcode_timing_snapshot(struct r18_transcode *worker, struct r18_codec
  * under the existing backend timeout. Call only after the engine stops. */
 void r18_transcode_close(struct r18_transcode *worker);
 
-/* Like close, retaining the final snapshot after any in-flight call returns. */
-void r18_transcode_close_h264_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out);
+/* Join both workers and collect final status, including cleanup. Nonzero
+ * means a latched quarantine, even if engine shutdown itself was clean. */
+int r18_transcode_close_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out,
+                                  struct hwve_fault *first, struct hwve_fault *last);
 
 #endif

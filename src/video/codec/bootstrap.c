@@ -1,11 +1,16 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "bootstrap_data.h"
+#include "../hardware/hwve.h"
 #include "../../common/codec_bootstrap_exit.h"
 #include "h264_annexb_r22.h"
 #include "r16_engine.h"
 #include "waiting_slate.h"
 #include "ring_posix.h"
+#include "r22_layout.h"
+#if AID10_WIDGETS
+#include "widget_runtime.h"
+#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +43,13 @@
     ((stat).count ? (stat).total_us / (stat).count : UINT64_C(0)), (stat).max_us
 
 static struct r16_engine engine;
+static struct hwve_fault ve_first, ve_last;
+static unsigned ve_blocked;
+#define VE_FAULT_FMT "%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u/%u"
+#define VE_FAULT_VALUES(f) (unsigned)(f).op, (unsigned)(f).sequence, (unsigned)(f).stage, \
+    (unsigned)(f).status, (unsigned)(f).result, (unsigned)(f).late, (unsigned)(f).safe_release, \
+    (unsigned)(f).stop_sent, (unsigned)(f).stop_result, (unsigned)(f).stop_safe, \
+    (unsigned)(f).lease_released, (unsigned)(f).lease_busy
 
 static int valid_tables(const char *path)
 {
@@ -85,6 +97,9 @@ static void status(const char *state, const char *boot, uint32_t generation, uin
 #else
     char line[2048];
 #endif
+    struct hwve_intra_result intra = {0};
+    if (engine.transcoder)
+        r18_transcode_hw_snapshot(engine.transcoder, &ve_first, &ve_last, &ve_blocked, &intra);
     const char *failure = engine.first_fail_stage;
     if (!failure)
         failure = reason == AA_RING_REASON_CORRUPT ? "engine" : "none";
@@ -97,11 +112,15 @@ static void status(const char *state, const char *boot, uint32_t generation, uin
 #endif
                           "slate=%u aa=%u dropped=%u overflow=%u resync=%u "
                           "fail_stage=%s fail_gen=%u max_output_au_bytes=%" PRIu32
-                          " last_oversize_attempt_bytes=%" PRIu32,
+                          " last_oversize_attempt_bytes=%" PRIu32
+                          " ve_blocked=%u ve_first=" VE_FAULT_FMT " ve_last=" VE_FAULT_FMT
+                          " aa_hwve_intra_effective=%" PRIu32 " aa_hwve_intra_fallback=%" PRIu32,
                           state, generation, engine.phone_generation, reason, boot,
                           engine.published_slate, engine.published_phone, engine.dropped,
                           engine.overflow, engine.resync, failure, engine.first_fail_generation,
-                          snapshot->max_output_au_bytes, snapshot->last_oversize_attempt_bytes);
+                          snapshot->max_output_au_bytes, snapshot->last_oversize_attempt_bytes,
+                          ve_blocked, VE_FAULT_VALUES(ve_first), VE_FAULT_VALUES(ve_last),
+                          intra.effective, intra.fallback_status);
     static const char tail[] = " complete=1\n";
     if (length > 0 && (size_t)length <= sizeof(line) - sizeof(tail)) {
         if (timing) {
@@ -327,6 +346,9 @@ int main(int argc, char **argv)
 
     struct aa_ring_mapping input = AA_RING_MAPPING_INIT, output = AA_RING_MAPPING_INIT;
     struct r18_transcode *transcoder = NULL;
+#if AID10_WIDGETS
+    struct aid_widget_runtime *widgets = NULL;
+#endif
     const char *failure = "startup_input_attach";
     int exit_code = 3;
     if (aa_ring_attach(&input, argv[2], boot, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD))
@@ -370,6 +392,10 @@ int main(int argc, char **argv)
 #if AID10_SPEED_LIMIT
     r18_transcode_set_speed_limit_source(transcoder, input.ring);
 #endif
+#if AID10_WIDGETS
+    widgets = aid_widget_runtime_create(boot);
+    r18_transcode_set_widgets(transcoder, widgets);
+#endif
     reason = run(argv[4], disable_path, parent);
     uint64_t stopped_ns = now_ns();
     struct r18_codec_timing timing;
@@ -377,14 +403,20 @@ int main(int argc, char **argv)
     int timed = r18_transcode_timing_snapshot(transcoder, &timing);
     int stopped = r16_engine_stop(&engine, reason, stopped_ns);
     struct aa_h264_snapshot snapshot;
-    r18_transcode_close_h264_snapshot(transcoder, &snapshot);
+    ve_blocked = r18_transcode_close_snapshot(transcoder, &snapshot, &ve_first, &ve_last);
+#if AID10_WIDGETS
+    aid_widget_runtime_destroy(widgets);
+#endif
+    if (ve_blocked && !engine.first_fail_stage)
+        engine.first_fail_stage = "ve_close";
     (void)h264_status(argv[4], &snapshot);
     engine.transcoder = NULL;
     aa_ring_detach(&output);
     aa_ring_detach(&input);
     if (timed && aa_debug_timing_epoch(argv[4], now_ns()) != timing.selection)
         timed = 0;
-    int clean = !stopped && (reason == AA_RING_REASON_SHUTDOWN || reason == AA_RING_REASON_WRITER_LOST);
+    int clean = !stopped && !ve_blocked &&
+        (reason == AA_RING_REASON_SHUTDOWN || reason == AA_RING_REASON_WRITER_LOST);
     status(clean ? "terminated" : "quarantined", argv[4], R16_ENGINE_GENERATION, reason,
            &snapshot, timed ? &timing : NULL);
     return clean ? 0 : 4;

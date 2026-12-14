@@ -1,8 +1,41 @@
-# Delphi MU0879: identity and HU variants
+# How to identify your Delphi MST2 head unit
+
+## 1. Manufacturer, class and installed software version
+
+Open the software version information on the head unit. Hold **MENU** to enter the service menu, then open **Software update / Versions**. Menu labels may vary.
+
+- Record the full **Software train**, for example `MST2_EU_VW_P0879D`. The `MST2` prefix and final `D` in this train identify Delphi MST2.
+- Record the separate **MU** number, for example `0879`. The MU number alone is insufficient to select a profile.
+- Look for the class in the full software version string: `STD2` (Standard), `STD2Plus` or `STD2Nav`. If the menu does not show the class, read `Device type` in the activator log as described below.
+
+The installed software class and region may differ from the original configuration after conversion. Read the factory Variant from the board report.
+
+## 2. Factory Variant and installed software from the activator SD card
+
+Open `backup/device_info.txt` and `log.txt` on the Congo and Duke activator SD card. The fields may be distributed differently between files depending on the activator version; identify them by their field names.
+
+| What to identify | File and field | NAR → EU example |
+|---|---|---|
+| Factory Variant | `backup/device_info.txt` → `Board variant` | `17264` |
+| Factory region | Same file → `Board region` | `NAR` |
+| Installed software class | `log.txt` → `Device type` | `STD2Plus` |
+| Installed software region | Same file → `Device region` | `EU` |
+| Full train | Same file → `FW ver` | `MST2_EU_VW_P0883D` |
+| MU | Same file → `FW MU ver` | `0883` |
+
+This example identifies an original **NAR, Variant 17264** head unit running **EU, STD2 Plus, MU0883** software. These fields were read from a report captured after the NAR → EU conversion. A pre-conversion report was not needed to identify the Variant in this case. The IPL remains `STD2Plus_NAR_VW`, while the other components listed in the report are `STD2Plus_EU_VW`.
+
+**Variant, software class and MU are separate characteristics.** These fields contain no separate numeric “firmware Variant”. An EU train does not establish that the head unit was originally European.
+
+## 3. Match the data to the matrix
+
+Find the row in the [compatibility matrix](PROJECT-compatibility-matrix.md) matching the factory Variant, factory region, installed software class, region and version. Then open the result for your mod version and check the AID model and tested scenarios.
+
+Only the listed **STD2 Plus configurations with Android Auto** are supported. **STD2 Standard is unsupported, with no support planned**, because of platform limitations and the lack of factory App-Connect support. **STD2 Nav** and **Apple CarPlay** are currently unsupported; support may be added later.
 
 ## Verified combination
 
-This encyclopedia covers a Volkswagen Delphi MST2 STD2Plus running `MST2_EU_VW_P0879D`, MU `0879`, factory variant `17263`, factory region EU, with AID `5NA920790D`, SW `1701` / HW `508`. It describes a specific combination, not every MIB2 unit. Actual validation scope is recorded in the [compatibility matrix](PROJECT-compatibility-matrix.md).
+This encyclopedia covers a Volkswagen Delphi MST2 STD2 Plus running `MST2_EU_VW_P0879D`, MU `0879`, factory variant `17263`, factory region EU, with AID `5NA920790D`, SW `1701` / HW `508`. It describes a specific combination, not every MIB2 unit. Actual validation scope is recorded in the [compatibility matrix](PROJECT-compatibility-matrix.md).
 
 The HU part number and hardware revision are not inferred from the profile name. `STD2Plus` alone does not establish a processor model, memory capacity or accelerator inventory for another board.
 
@@ -30,7 +63,7 @@ A NAR → EU conversion can retain factory `variant=17264`, `factory_region=NAR`
 
 The profile therefore compares factory identity, installed software and declared component types together. An archive filename, SD label or MU number alone cannot establish this combination. Facts from a converted unit do not authorize using its payload on stock NAR software.
 
-## Standard, STD2Plus and NAV
+## STD2 Standard, STD2 Plus and STD2 Nav
 
 These labels are not interchangeable with factory variant numbers or region tokens. A port needs actual component types, filesystem layout and interface checks for its exact software set. Equal MU numbers across classes do not prove equal VIP images, AA libraries, hooks or video buffers. This project has not established a universal hardware-difference table for all three classes.
 

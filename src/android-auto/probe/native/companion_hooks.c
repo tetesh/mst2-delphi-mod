@@ -198,14 +198,25 @@ static uintptr_t request_caller, response_caller;
 static const uintptr_t *response_slot;
 static struct aa_protocol_observation protocol_observation;
 static uint32_t protocol_oversize, protocol_truncated;
+/* Guarded by lifecycle. Only the two counts enter the status file. */
+static uint32_t next_valid, next_changed;
+static int previous_next = -1;
 
-void aa_companion_protocol_observation(struct aa_protocol_observation *out)
+void aa_companion_protocol_snapshot(struct aa_protocol_observation *out,
+                                    uint32_t *valid, uint32_t *changed)
 {
     pthread_mutex_lock(&lifecycle);
     *out = protocol_observation;
+    *valid = next_valid;
+    *changed = next_changed;
     pthread_mutex_unlock(&lifecycle);
     out->oversize = __atomic_load_n(&protocol_oversize, __ATOMIC_RELAXED);
     out->truncated = __atomic_load_n(&protocol_truncated, __ATOMIC_RELAXED);
+}
+void aa_companion_protocol_observation(struct aa_protocol_observation *out)
+{
+    uint32_t valid, changed;
+    aa_companion_protocol_snapshot(out, &valid, &changed);
 }
 static struct version_session {
     const void *controller, *router;
@@ -259,6 +270,8 @@ int queue_unencrypted(void *router, unsigned channel, void *data, unsigned size)
                     .choice = AA17_VERSION_MINOR, .requested = AA17_VERSION_MINOR,
                     .sequence = version.sequence
                 };
+                next_valid = next_changed = 0;
+                previous_next = -1;
             }
             sequence = version.sequence;
         }
@@ -372,6 +385,7 @@ static void open_guidance(void *endpoint, unsigned channel)
                                 .generation = generation, .channel = channel};
 #if AA_PROTOCOL_EXPERIMENTAL
     nav.modern = modern;
+    previous_next = -1;
 #endif
     starting = generation;
     starting_thread = pthread_self();
@@ -449,6 +463,8 @@ int navigation_route(void *endpoint, uint8_t channel, uint16_t kind, const struc
                 uint32_t *count = &protocol_observation.nav_count[kind - COMPANION_GUIDANCE_STATUS];
                 if (*count != UINT32_MAX)
                     ++*count;
+                if (kind == COMPANION_GUIDANCE_STATUS)
+                    previous_next = -1;
             }
         }
 #endif
@@ -472,6 +488,21 @@ int navigation_route(void *endpoint, uint8_t channel, uint16_t kind, const struc
                 (void)__atomic_fetch_add(&protocol_truncated, 1u, __ATOMIC_RELAXED);
             else if (size > COMPANION_GUIDANCE_MAX_BODY)
                 (void)__atomic_fetch_add(&protocol_oversize, 1u, __ATOMIC_RELAXED);
+            if (modern && observed_generation && kind == COMPANION_GUIDANCE_POSITION) {
+                int meters = aa17_next_meters(body, size);
+                pthread_mutex_lock(&lifecycle);
+                if (observed_generation == nav.generation && current(&nav, endpoint, channel) &&
+                    nav.router == version.router) {
+                    if (meters >= 0) {
+                        if (next_valid != UINT32_MAX)
+                            ++next_valid;
+                        if (previous_next >= 0 && meters != previous_next && next_changed != UINT32_MAX)
+                            ++next_changed;
+                    }
+                    previous_next = meters;
+                }
+                pthread_mutex_unlock(&lifecycle);
+            }
 #endif
             (void)companion_guidance_packet(guidance, generation, COMPANION_GUIDANCE_SERVICE,
                                             channel, endpoint, kind, body, size);

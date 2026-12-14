@@ -7,8 +7,10 @@
 
 /* Extension bytes plus the largest increase in the three edited prefixes and
  * existing cluster annotations. Used to bound the marshaller's allocation. */
-#if defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
-enum { AA_CLUSTER_UI_GROWTH = 46 };
+#if defined(AID10_INPUT_480P) && AID10_INPUT_480P
+enum { AA_CLUSTER_UI_GROWTH = 40 };
+#elif defined(AID_VIDEO_800X480) && AID_VIDEO_800X480
+enum { AA_CLUSTER_UI_GROWTH = 36 };
 #else
 enum { AA_CLUSTER_UI_GROWTH = 44 };
 #endif

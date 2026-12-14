@@ -26,6 +26,7 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  private long tracedClock(int site){trace(2,-1,site);long now=clock.now();trace(3,now,site);return now;}
  private volatile long sequence,commandSequence;
  private volatile long receiverReadyFloor,receiverAppliedToken;
+ private long highestObservedToken;
  private long seenAt,lastTime,observedAt,lastNativeAt=-1,lastEpoch;
  private int ttl,flags,pending=-1;
  private boolean seen,closed,observed,clockSeen,finite,hadPositive,batch,timedOnly,cleanOnClose;
@@ -116,9 +117,10 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  synchronized boolean persistent(){return batch&&!finite;}
  /** Owner-loop boundary. Keep readiness tied to the current RAM publication
   * even when the video callback for that publication has not yet run. */
- synchronized void revokeReadyThrough(long token){
-  receiverReadyFloor=token;
+ synchronized long revokeReadyThrough(long token){
+  receiverReadyFloor=Math.max(receiverReadyFloor,Math.max(highestObservedToken,token));
   if(pending==3)cancelPending("receiver_loss");
+  return receiverReadyFloor;
  }
  /** Written by the owner after setting readiness for the applied token. */
  void receiverTokenApplied(long token){if(token>receiverAppliedToken)receiverAppliedToken=token;}
@@ -148,6 +150,7 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
    Snapshot s=publication;
    if(closed||s==null||!s.fresh(now)||(s.flags&17)!=17)return false;
    if(token!=0&&(!s.valid||s.token!=token))return false;
+   if(type==3&&batch&&!finite&&s.token<=receiverReadyFloor)return false;
   if(pending==3){mapDropped=mapCount(mapDropped);mapLastDrop="superseded";}
    pending=type;if(type==3)mapQueued=mapCount(mapQueued);return true;
    }
@@ -281,6 +284,7 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
         if(observedRecovery>0){recoveryToken=token;recoveryAt=observedRecovery;}
        }
        if(seen&&((lastEpoch!=0&&epoch!=lastEpoch)||rgSourceToken!=token||!positive))cancelPending("source_boundary");
+       if(positive&&token>highestObservedToken)highestObservedToken=token;
        lastEpoch=epoch;lastNativeAt=timed?anchor:-1;
        seenAt=anchor;seen=true;ttl=advertised;flags=b[4]&255;rgSourceToken=token;rgStatusValid=true;
        appendVideo(new Video(b,anchor,readAt,serial));
@@ -324,11 +328,14 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   * a new positive observation awaiting its callback is not an HMI withdrawal. */
  private int readinessType(Snapshot s,long now){
   if(readiness==null||!s.seen||now<s.seenAt||!batch&&!s.fresh(now))return -1;
-  long floor=receiverReadyFloor;
-  if(floor!=0){
-   if(!s.valid||!s.fresh(now))return -1;
-   if(s.token<=floor||(s.flags&1)==0)return 0;
-   if(receiverAppliedToken!=s.token)return -1;
+  if(batch&&!finite){
+   if(!s.valid||!s.fresh(now)||(s.flags&1)==0)return -1;
+   // A permanent ready0 explicitly withdraws a prior positive lease.
+   // Silence during initial attach, source expiry or staged recovery leaves
+   // the native waiter in control of its own deadline.
+   if(s.token<=receiverReadyFloor)return 0;
+   if(receiverAppliedToken!=s.token||!readiness.ready())return -1;
+   return 3;
   }
   return readiness.ready()?3:0;
  }

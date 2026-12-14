@@ -4,16 +4,42 @@ title: "[Profile] "
 body:
   - type: markdown
     attributes:
-      value: >-
-        Read the [compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md)
-        first and include the HU profile ID if it is already listed. Share only redacted device facts or test excerpts. Leave firmware images,
-        complete backups, VINs, serial numbers, and keys out of the issue.
-  - type: input
+      value: |-
+        Before submitting, read [How to identify your HU, software version and Variant](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-hu-identification.md),
+        the [Compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md),
+        and the [Installation guide](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-user-guide.md).
+
+        Only the listed Delphi MST2 **STD2 Plus** configurations with Android Auto are supported.
+        **STD2** Standard is unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support.
+        **STD2** Nav and Apple CarPlay are currently unsupported; support may be added later.
+
+        Share only relevant, redacted device facts or diagnostic excerpts. Remove VINs,
+        serial numbers, account or phone data, private paths, and keys. Keep firmware
+        images, complete device backups, and raw diagnostics off the issue.
+  - type: dropdown
+    id: request_type
+    attributes:
+      label: Request type
+      options:
+        - New HU profile request
+        - Compatibility test report
+    validations:
+      required: true
+  - type: textarea
     id: hu
     attributes:
       label: Head-unit identity
-      description: Enter the model, full software train/MU, equipment class, factory variant ID, factory region, and any change of firmware region.
-      placeholder: "Delphi MST2, MST2_EU_VW_P0883D / MU0883, STD2Plus, 17263, EU/VW"
+      description: Copy the available values from the device report using the identification guide above. Keep factory identity and installed software separate. State any region conversion as its original and current regions, or say unknown.
+      placeholder: |-
+        Model / hardware version (if known):
+        Full software train:
+        MU:
+        Software class:
+        Board variant:
+        Board region (factory):
+        Installed software region:
+        Has the software region changed? (no / yes: from -> to / unknown):
+        HU profile ID (if known):
     validations:
       required: true
   - type: input
@@ -23,6 +49,12 @@ body:
       description: Enter the part number, software and hardware versions, or say unknown.
     validations:
       required: true
+  - type: input
+    id: video_profile
+    attributes:
+      label: Video profile (optional)
+      description: For a compatibility test, give the selected video profile ID, or say unknown. For a new profile request, describe the intended video layout if known.
+      placeholder: "aid-10, aid-12, or unknown"
   - type: dropdown
     id: testing
     attributes:
@@ -38,7 +70,12 @@ body:
     id: results
     attributes:
       label: Version and results
-      description: For a tested setup, give the exact release or commit and list the scenarios you ran and their results. For an untested request, describe the intended HU and AID combination.
+      description: For a tested setup, give the exact release or commit and list the scenarios you ran and their results. Include relevant phone and app versions. Keep build, host, bench and vehicle results separate. For an untested request, describe the intended HU and AID combination.
+      placeholder: |-
+        Mod version / commit:
+        Archive SHA-256 (if available):
+        Scenarios and results:
+        Not tested:
     validations:
       required: true
   - type: textarea

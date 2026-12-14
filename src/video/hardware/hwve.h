@@ -9,15 +9,35 @@
  * encoding and keeps ownership guards; caller never silently switches codec.
  */
 struct hwve;
+/* Owner-thread only. A copy can be published after the call returns.
+ * Keep the first operation failure separate from its teardown result. */
+struct hwve_fault {
+    uint32_t op, sequence, stage, status, late, result, safe_release;
+    uint32_t stop_sent, stop_result, stop_safe, lease_released, lease_busy;
+};
+enum hwve_tuning {
+    HWVE_TUNE_DEFAULT = 0, /* Open defaults (intra 5). */
+    HWVE_TUNE_LEGACY = 1,  /* Intra 25 and optional periodic IDR. */
+    HWVE_TUNE_INTRA10 = 10 /* Readback-verified intra 10, with no periodic IDR. */
+};
+/* Worker-local fallback status for a successful, correlated parameter
+ * readback with only intra differing. The wire status for rejection is 19. */
+enum { HWVE_INTRA_READBACK_MISMATCH = 0x10000 };
+struct hwve_intra_result {
+    uint32_t effective; /* Zero until START is accepted on time. */
+    uint32_t fallback_status; /* Zero when the requested profile is active. */
+};
 struct hwve_config {
     uint32_t image_width, image_height;
     uint32_t fps_milli, bitrate;
     const char *library_path;
     const char *worker_path; /* absolute package-owned executable, posix_spawn */
     const char *lease_path;
-    uint32_t call_timeout_ms;
+    uint32_t call_timeout_ms; /* limit for publishing a frame or accepting START */
     FILE *log;
-    uint32_t tuned_intra; /* Opt in to the experimental 25-frame intra profile. */
+    uint32_t tuned_intra; /* enum hwve_tuning */
+    struct hwve_fault *fault; /* Optional. Must outlive this encoder. */
+    struct hwve_intra_result *intra_result; /* Optional output for hwve_create only. */
 };
 struct hwve_packet {
     const unsigned char *data;

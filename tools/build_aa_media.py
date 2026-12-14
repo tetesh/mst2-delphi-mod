@@ -12,7 +12,7 @@ from aa_media_inputs import (AA, COMMON, LAUNCHERS, MEDIA, NATIVE_RECIPES,
                              PROJECT, RUNTIME, RUNTIME_FILES, SDK_LIBRARIES, Toolchain,
                              checked, definitions, identity)
 from aa_media_probe import build_probe
-from build_video import DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
+from build_video import AID12_VIDEO_BACKEND, DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
 
 
 MEDIA_IMPORTS = set(
@@ -206,7 +206,7 @@ def main():
         parser.error('rebuilt codec and runtime pin digests must be given together')
     if args.video_backend != DEFAULT_VIDEO_BACKEND and args.rebuilt_codec_sha256 is None:
         parser.error('alternative video geometry requires rebuilt codec and runtime pin digests')
-    if args.speed_limit_overlay and (args.video_backend != DEFAULT_VIDEO_BACKEND
+    if args.speed_limit_overlay and (args.video_backend == AID12_VIDEO_BACKEND
                                     or args.rebuilt_codec_sha256 is None):
         parser.error('--speed-limit-overlay requires the portable AID 10 geometry')
     if args.without_speed_limit and not args.speed_limit_overlay:

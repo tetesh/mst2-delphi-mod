@@ -1,6 +1,6 @@
 /* Exact-image in-process CM observer. Only the two writable import slots are
  * redirected; native text, CM timers, readiness and integrity policy stay stock.
- * All journal and source operations below run while the real CM mutex is held. */
+ * The CM and allocator journals each follow their original native mutex. */
 #include "cm_owner_native.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -49,10 +49,15 @@ struct native_owner {
     uint32_t incarnation[10], epoch, serial, origin;
     uint32_t installed, enabled, scope, bound, error, source, sink;
     uint32_t event, source_retired, released;
+    uint32_t registration_slots, watch_version, watch_epoch, reset_serial, reset_seen, reset_finished;
+    struct cmoc_record watched;
+    unsigned char reset_source[8], reset_sink[4];
+    uint32_t old_source_index, old_sink_index;
     unsigned config_length, config_original_length, config_caller;
     unsigned char config_payload[256];
 };
 static struct native_owner owner;
+#include "cm_allocator_observer.inc"
 
 static uint16_t le16(const unsigned char *p)
 { return (uint16_t)((unsigned)p[0] | (unsigned)p[1]<<8); }
@@ -95,7 +100,7 @@ static int pins_valid(void)
  * Registry guard 154210(object+58) locks object+5c. Try only: CM and
  * registry must never wait in reverse order. Retain the successful lock
  * through the CM mutation, not just through the membership snapshot. */
-static int registration(const struct cmoc_record *id)
+static int registry_lock(void)
 {
     uint32_t app=*(volatile const uint32_t *)(uintptr_t)0x24c274u;
     if(!app || (app&3u) || app>UINT32_MAX-0x160u) return -1;
@@ -104,6 +109,13 @@ static int registration(const struct cmoc_record *id)
     void *mutex=(void *)(uintptr_t)(dispatcher+0x5cu);
     if(owner.trylock(mutex)) return 0;
     owner.registry_held=mutex;
+    return 1;
+}
+static int registration(const struct cmoc_record *id)
+{
+    int locked=registry_lock();
+    if(locked!=1) return locked;
+    uint32_t dispatcher=CMOWN_APP+0xf0u;
     uint32_t begin=*(volatile const uint32_t *)(uintptr_t)(dispatcher+8u);
     uint32_t end=*(volatile const uint32_t *)(uintptr_t)(dispatcher+12u);
     if((begin&3u) || end<begin || (end-begin)%68u || (end-begin)/68u>1024u ||
@@ -122,21 +134,29 @@ static int registration(const struct cmoc_record *id)
 static void leave(void)
 {
     if(owner.registry_held) {
-        owner.unlock(owner.registry_held); owner.registry_held=0;
+        if(owner.unlock(owner.registry_held)) {
+            fault(CMOC_ERROR_NATIVE_UNSTABLE);
+            publish_word(&allocator_unstable,1);
+        }
+        owner.registry_held=0;
     }
-    owner.unlock(CM_MUTEX);
+    if(owner.unlock(CM_MUTEX)) publish_word(&allocator_unstable,1);
 }
+#include "cm_reset_journal.inc"
 static void journal(const unsigned char *before,const unsigned char *after,unsigned origin)
 {
-    if(origin==0x133fd8u) {
-        if(!bump(&owner.epoch)) return;
+    int reset=origin==0x133fd8u;
+    if(reset) {
+        if(!bump(&owner.epoch) || !bump(&owner.reset_serial)) return;
+        if(owner.watch_epoch) reset_journal(before,after);
+        else if(owner.bound) fault(CMOC_ERROR_RESET);
         memset(owner.events,0,sizeof owner.events);
-        if(owner.bound) fault(CMOC_ERROR_RESET);
-    }
+    } else if(owner.reset_seen && !owner.reset_finished &&
+              !reset_graph_absent(after)) fault(CMOC_ERROR_MUTATION);
     for(unsigned i=0;i<10;i++) {
         if(memcmp(before+SOURCES+i*8,after+SOURCES+i*8,8)) {
             if(!bump(&owner.incarnation[i])) return;
-            if(owner.bound && i==owner.source) fault(CMOC_ERROR_MUTATION);
+            if(owner.bound && !reset && i==owner.source) fault(CMOC_ERROR_MUTATION);
         }
     }
     for(unsigned i=0;i<3;i++) {
@@ -190,7 +210,11 @@ static void journal(const unsigned char *before,const unsigned char *after,unsig
 __attribute__((used,noinline)) static int cmown_lock_impl(void *mutex,const uint32_t *sp,uint32_t lr)
 {
     int rc=owner.lock(mutex);
-    if(rc || mutex!=CM_MUTEX || !owner.enabled) return rc;
+    if(mutex!=CM_MUTEX) {
+        if(observed(&owner.enabled)) allocation_lock(mutex,sp,lr,rc);
+        return rc;
+    }
+    if(rc || !observed(&owner.enabled)) return rc;
     if(lr!=0x1ea130u || sp[7]!=0x148518u || sp[11]!=0x1a5e38u || sp[15]!=0x17390cu || owner.scope) {
         fault(CMOC_ERROR_NATIVE_PIN); return rc;
     }
@@ -211,7 +235,17 @@ __attribute__((used,noinline)) static int cmown_lock_impl(void *mutex,const uint
 }
 __attribute__((used,noinline)) static int cmown_unlock_impl(void *mutex,const uint32_t *sp,uint32_t lr)
 {
-    if(mutex==CM_MUTEX && owner.enabled) {
+    if(mutex!=CM_MUTEX) {
+        int tracked=observed(&owner.enabled) && allocation_unlock(mutex,sp,lr);
+        if(tracked) __atomic_add_fetch(&pending_unlocks,1,__ATOMIC_RELEASE);
+        int rc=owner.unlock(mutex);
+        if(tracked) {
+            if(rc) publish_word(&allocator_unstable,1);
+            __atomic_sub_fetch(&pending_unlocks,1,__ATOMIC_RELEASE);
+        }
+        return rc;
+    }
+    if(observed(&owner.enabled)) {
         if(lr!=0x1ea2b8u || sp[7]!=0x14853cu || sp[11]!=0x1a5e80u || sp[15]!=0x173928u || !owner.scope) {
             fault(CMOC_ERROR_NATIVE_PIN);
         } else {
@@ -222,7 +256,9 @@ __attribute__((used,noinline)) static int cmown_unlock_impl(void *mutex,const ui
         }
         owner.scope=0;
     }
-    return owner.unlock(mutex);
+    int rc=owner.unlock(mutex);
+    if(rc) publish_word(&allocator_unstable,1);
+    return rc;
 }
 __attribute__((naked)) static void cmown_lock_entry(void)
 { __asm__ volatile("mov r1,sp\nmov r2,lr\nb cmown_lock_impl\n"); }
@@ -243,7 +279,7 @@ int cmown_install(const struct cmown_diag_io *diag)
     ((void(*)(unsigned))(uintptr_t)0x1738f8u)(0x1d);
     ((void(*)(unsigned))(uintptr_t)0x173914u)(0x1d);
     if(*GOT_LOCK!=(uint32_t)(uintptr_t)lock || *GOT_UNLOCK!=(uint32_t)(uintptr_t)unlock || lock(CM_MUTEX)) return 0;
-    owner.lock=lock; owner.unlock=unlock;owner.trylock=trylock;owner.epoch=1;owner.enabled=1;
+    owner.lock=lock; owner.unlock=unlock;owner.trylock=trylock;owner.epoch=1;publish_word(&owner.enabled,1);
     if(diag) owner.diag=*diag;
     snapshot(owner.last);
     for(unsigned i=0;i<10;i++) owner.incarnation[i]=1;
@@ -255,20 +291,21 @@ int cmown_install(const struct cmown_diag_io *diag)
             expected=(uint32_t)(uintptr_t)cmown_unlock_entry;
             (void)__atomic_compare_exchange_n(GOT_UNLOCK,&expected,(uint32_t)(uintptr_t)unlock,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);
         }
-        owner.enabled=0;unlock(CM_MUTEX);return 0;
+        publish_word(&owner.enabled,0);unlock(CM_MUTEX);return 0;
     }
     owner.installed=1;unlock(CM_MUTEX);return 1;
 }
 int cmown_installed(void)
 {
-    return owner.installed && owner.enabled &&
+    return owner.installed && observed(&owner.enabled) &&
         *GOT_LOCK==(uint32_t)(uintptr_t)cmown_lock_entry &&
         *GOT_UNLOCK==(uint32_t)(uintptr_t)cmown_unlock_entry;
 }
 static int enter(void)
 {
     if(!cmown_installed() || owner.lock(CM_MUTEX)) return 0;
-    if(owner.bound && !(owner.source_retired && owner.released)) {
+    if(observed(&allocator_unstable)) fault(CMOC_ERROR_NATIVE_UNSTABLE);
+    if(owner.bound && !owner.reset_seen && !(owner.source_retired && owner.released)) {
         int registered=registration(&owner.identity);
         if(!registered) {leave();return 0;}
         if(registered<0) fault(CMOC_ERROR_OWNER);
@@ -282,11 +319,18 @@ static int enter(void)
 }
 static int native_ready(void)
 { return READ8(0x26dda5u)==1 && READ8(0x26ddabu)==1; }
+#include "cm_reset_service.inc"
 int cmown_prepare(uint32_t *epoch)
 {
-    if(!epoch || !enter()) return -1;
+    if(!epoch || !cmown_installed()) return -1;
+    if(!enter()) return 0;
     int result=0;
     if(owner.error) {result=-1;goto done;}
+    /* The previous child may already have published CLEAN while its
+     * final CLOSE was in the lane. An intervening native init cannot
+     * create a debt for an already retired, acknowledged source. */
+    if(owner.reset_seen && !owner.reset_finished &&
+       !(owner.bound && owner.source_retired && owner.released)) goto done;
     if(!native_ready() || !all_idle(owner.last)) goto done;
     if(owner.bound && (!owner.source_retired || !owner.released)) goto done;
     for(unsigned i=0;i<10;i++) {
@@ -294,6 +338,7 @@ int cmown_prepare(uint32_t *epoch)
         if(s[4]==0xcd && s[5]==1 && s[6]==20 && s[7]!=0xff) {result=-1;goto done;}
     }
     owner.bound=owner.error=owner.event=owner.source_retired=owner.released=0;
+    owner.watch_epoch=owner.reset_seen=owner.reset_finished=0;
     *epoch=owner.epoch;result=1;
  done: leave();return result;
 }
@@ -345,9 +390,13 @@ int cmown_service(const struct cmoc_record *request,int release_acked,struct cmo
 {
     if(!request || !out || !enter()) return 0;
     *out=*request; FIELD(out,FLAGS)=0;FIELD(out,STATE)=CMOC_STATE_NONE;FIELD(out,ERROR)=0;
+    if(owner.reset_seen && owner.bound && cmoc_identity_same(&owner.identity,request) &&
+       FIELD(request,OWNER_EPOCH)==owner.watch_epoch) {
+        reset_notice(out);goto done;
+    }
     if(!owner.bound || !cmoc_identity_same(&owner.identity,request) ||
        FIELD(request,OWNER_EPOCH)!=owner.epoch) {fault(CMOC_ERROR_OWNER);goto done;}
-    if(owner.error) goto done;
+    if(owner.error || native_revoked(out)) goto done;
     struct removal *e=&owner.events[owner.source];
     FIELD(out,SOURCE_INDEX)=owner.source;FIELD(out,SINK_INDEX)=owner.sink;
     FIELD(out,OWNER_EPOCH)=owner.epoch;FIELD(out,SLOT)=UINT32_MAX;
@@ -411,13 +460,16 @@ int cmown_close(const struct cmoc_record *id)
 {
     if(!id || !enter()) return 0;
     int ok=owner.bound && !owner.error && owner.source_retired && owner.released && cmoc_identity_same(id,&owner.identity);
-    if(ok) owner.bound=0;
+    if(ok) {
+        owner.bound=0;
+        owner.watch_epoch=owner.reset_seen=owner.reset_finished=0;
+    }
     leave();return ok;
 }
 void cmown_deactivate(void)
 {
     if(!enter()) return;
-    owner.bound=0;owner.enabled=0;
+    owner.bound=0;publish_word(&owner.enabled,0);
     /* Forwarding functions remain mapped for the lifetime of the preload.
      * Do not detach a thunk while another thread may be returning through it. */
     leave();

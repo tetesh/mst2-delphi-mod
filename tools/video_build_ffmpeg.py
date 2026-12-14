@@ -53,20 +53,24 @@ def historical_configuration(path):
     return match[1]
 
 
-def configure_arguments(cc, assembler, binutils, prefix, *, historical=False):
+def configure_arguments(cc, assembler, binutils, prefix, *, historical=False, widget_zlib=None):
     components = list(FFMPEG_COMPONENT_FLAGS)
+    ldflags = f"-L{prefix}/lib"
     if not historical:
         components.insert(components.index("--enable-gpl") + 1, "--enable-version3")
+    if widget_zlib is not None:
+        components.extend(("--enable-decoder=mjpeg,png", "--enable-zlib"))
+        ldflags += f" -L{widget_zlib}"
     return [
         f"--cc={cc}", f"--as={assembler}", f"--ld={cc}",
         *(f"--{name}={binutils}arm-none-eabi-{name}" for name in ("ar", "nm", "ranlib", "strip")),
         *FFMPEG_TARGET_FLAGS,
-        f"--extra-cflags=-I{prefix}/include", f"--extra-ldflags=-L{prefix}/lib",
+        f"--extra-cflags=-I{prefix}/include", f"--extra-ldflags={ldflags}",
         *components,
     ]
 
 
-def record_configuration(tree, metadata, *, historical=False):
+def record_configuration(tree, metadata, *, historical=False, with_widget_art=False):
     config = tree / "config.h"
     text = config.read_text()
     required = {
@@ -74,11 +78,16 @@ def record_configuration(tree, metadata, *, historical=False):
         "HAVE_NEON": 1, "HAVE_NEON_EXTERNAL": 1, "HAVE_NEON_INLINE": 0,
         "HAVE_FAST_UNALIGNED": 0,
     }
+    if with_widget_art:
+        required["CONFIG_ZLIB"] = 1
     for key, value in required.items():
         if f"#define {key} {value}" not in text.splitlines():
             raise ValueError(f"unexpected FFmpeg configuration: {key}")
     components = (tree / "config_components.h").read_text().splitlines()
-    for key in ("CONFIG_H264_DECODER", "CONFIG_H264_PARSER", "CONFIG_LIBX264_ENCODER"):
+    enabled = ("CONFIG_H264_DECODER", "CONFIG_H264_PARSER", "CONFIG_LIBX264_ENCODER")
+    if with_widget_art:
+        enabled += ("CONFIG_MJPEG_DECODER", "CONFIG_PNG_DECODER")
+    for key in enabled:
         if f"#define {key} 1" not in components:
             raise ValueError(f"unexpected FFmpeg component configuration: {key}")
     text, count = CONFIGURATION.subn(lambda match: f"#define FFMPEG_CONFIGURATION {metadata}", text)
@@ -142,11 +151,15 @@ def build(args, out, upstream, reference, log):
     ffmpeg = out / "sources" / RELEASE
     ffmpeg_env = {key: value for key, value in env.items() if key not in ("CC", "AR", "RANLIB")}
     ffmpeg_env.update(PKG_CONFIG_LIBDIR=str(prefix / "lib/pkgconfig"), PKG_CONFIG_PATH="")
-    options = configure_arguments(cc, assembler, f"{compiler}/", prefix, historical=historical)
+    zlib_path = sdk / "armle-v7/usr/lib" if args.with_widget_art else None
+    options = configure_arguments(cc, assembler, f"{compiler}/", prefix, historical=historical,
+                                  widget_zlib=zlib_path)
     run(["./configure", *options], ffmpeg, ffmpeg_env, log)
     neutral = shlex.join(configure_arguments("qnx_cc.sh", "qnx-neon-as.sh", "", "x264-prefix",
-                                             historical=historical))
-    record_configuration(ffmpeg, reference or json.dumps(neutral), historical=historical)
+                                             historical=historical,
+                                             widget_zlib="qnx-sdk/armle-v7/usr/lib" if zlib_path else None))
+    record_configuration(ffmpeg, reference or json.dumps(neutral), historical=historical,
+                         with_widget_art=args.with_widget_art)
     run(["make", f"-j{args.jobs}", *ARCHIVES], ffmpeg, ffmpeg_env, log)
     pins = {}
     for name, expected in FFMPEG_PINS.items():
@@ -160,10 +173,19 @@ def build(args, out, upstream, reference, log):
         "ffmpeg_inputs": pins,
         "all_historical_ffmpeg_input_pins_match": all(item["historical_sha256_equal"] for item in pins.values()),
     }
+    if args.with_widget_art:
+        receipt["widget_art"] = {
+            "decoders": ["mjpeg", "png"],
+            "qnx_zlib_sha256": digest(zlib_path / "libz.a"),
+        }
     (out / "BUILD.json").write_text(json.dumps(receipt, indent=2) + "\n")
     for path in ARCHIVES:
         print(f"{pins[path]['sha256']}  {path}")
     expected_inputs = FFMPEG_PINS if historical else FFMPEG_PINS | PORTABLE_ARCHIVE_PINS
+    if args.with_widget_art:
+        # The registry, config and archive contents reflect additional codecs.
+        expected_inputs = {name: expected_inputs[name] for name in
+                           ("libavcodec/allcodecs.c", "libavutil/mem.c")}
     if any(pins[name]["sha256"] != expected for name, expected in expected_inputs.items()):
         raise ValueError("FFmpeg input comparison failed; see BUILD.json")
     print(ffmpeg)
@@ -179,9 +201,13 @@ def main():
     parser.add_argument("--jobs", default=6, type=int, help="parallel make jobs (default: 6)")
     parser.add_argument("--historical-config-header", type=Path,
                         help="local historical FFmpeg config.h, used for its configuration string only")
+    parser.add_argument("--with-widget-art", action="store_true",
+                        help="include static PNG and JPEG decode for the widgets experiment")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.with_widget_art and args.historical_config_header:
+        parser.error("widget artwork decoders require a portable build")
     try:
         out = require_new_output(args.out, PROJECT)
         upstream = json.loads((BUILD_FILES / "upstream.json").read_text())

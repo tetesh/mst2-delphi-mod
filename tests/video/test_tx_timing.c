@@ -60,7 +60,13 @@ int main(void)
     atomic_store(&held, 0);
     assert(tx_executor_wait(executor, 500) == 0 && tx_executor_collect(executor, &job));
     assert(job.id == 4 && job.result == 1 && atomic_load(&ticks) == 7);
+    const struct aa_perm_tx_fence final_aa = {.record_accepted_aa = 1};
+    assert(tx_executor_submit(executor, 1, 5, 2, -1, data, sizeof(data), &final_aa, 0));
+    assert(tx_executor_wait(executor, 500) == 0 && tx_executor_collect(executor, &job));
+    assert(job.id == 5 && job.result == 1 && job.timing.returned_ns == 8000000);
+    assert(!job.timing.epoch && !job.timing.queued_ns && !job.timing.entered_ns && !job.timing.call_ns);
+    assert(atomic_load(&ticks) == 8);
     assert(tx_executor_stop(executor));
-    puts("PASS TX timestamps correlate with one job, debug off adds no clock calls, expired skips driver");
+    puts("PASS TX timestamps correlate with one job and accepted final AA gets one sample with debug disabled");
     puts("PASS TX completion wakes the controller; a pending driver keeps the short timeout");
 }

@@ -79,6 +79,8 @@
 
 Видеокольца и оперативные статусы используют `/dev/shmem`; после ребута они не сохраняются. Дополнительные результаты диагностики и копии бэкапов располагаются на SD. Основной журнал и бэкап установщика на ГУ относятся к механизму установки, а не к передаче кадров.
 
+Фоновый журнал создаёт `/persistence/mst2-delphi-mod/recovery-0.txt` и `recovery-1.txt` по мере необходимости. В них хранятся короткие сводки ошибок для последующего чтения. Файлы не входят в пакет. [Журнал восстановления](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md#persistent-recovery-record)
+
 ## Откуда берутся файлы пакета
 
 `profiles/<ID>/build.json` выбирает адаптер ГУ и карту компонентов. Для MU0879 используется `src/platform/delphi/mu0879-std2plus/`, для MU0883 — `src/platform/delphi/mu0883-std2plus/`, в том числе в профиле NAR → EU. Таблицы ниже охватывают все поставляемые файлы ГУ и SD. [Карта компонентов](../../src/components.json) · [Сборщик профиля](../../tools/build.py) · [Упаковщик SD](../../tools/package_sd.py) · [Руководство сборки](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
@@ -89,7 +91,7 @@
 
 | Файлы пакета | Исходники и входы сборки |
 |---|---|
-| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/`, сборка — `tools/build_java.py`. Используются внешний Java API штатного HMI и отдельные преобразованные штатные классы. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/`, сборка — `tools/build_java.py`. Используются внешний Java API штатного HMI и отдельные преобразованные штатные классы. Привязка профиля включает необязательный компас только для NAR → EU MU0883/17264. |
 | `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | Исходники AA-probe в `src/android-auto/`; сборка — `tools/build_aa_media.py` и `tools/aa_media_probe.py` с входами выбранной версии ПО. |
 | `/extbin/apps/lib/aavideo.so` | Исходники отправителя в `src/most/sender/` и общие модули MOST; сборка — `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C-исходники в `src/media/`; сборка — `tools/build_aa_media.py` с настройками выбранной версии ПО. |
@@ -99,7 +101,7 @@
 | `/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker` | C-исходники аппаратного видеопомощника в `src/video/hardware/`; сборка — `tools/build_video.py`. |
 | `/extbin/aavideo/ready-observer` | C-исходники в `src/most/observer/`; сборка — `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-live-permanent-r1/aa0879-util`<br>`/extbin/apps/hmi/HMI/jar/aidnav-util` | `src/common/util/qnx_aa_util.c` и `entry.S`; сборка — `tools/build_helpers.py`. Один бинарник поставляется под двумя именами. |
-| `/ffs/sbin/navsd-cold-early` | C-исходники и ассемблер в `src/platform/delphi/common/early/`, `early/` и `overlay/` выбранного адаптера. Сборка — `tools/build_helpers.py` и `tools/build_overlay.py`. |
+| `/ffs/sbin/navsd-cold-early` | C-исходники и ассемблер в `src/platform/delphi/common/early/`, `early/` и `overlay/` выбранного адаптера. Сборка — `tools/build_helpers.py` и `tools/build_overlay.py`. Профиль NAR → EU MU0883/17264 использует вместо этой сборки закреплённый внешний помощник с компасом; оба EU-профиля сохраняют сборку из исходников. [Входы профиля](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md). |
 | `/extbin/apps/bin/AndroidAuto`<br>`/extbin/apps/bin/Most`<br>`/extbin/apps/bin/ClusterServices` | C-исходники в `src/launchers/`; сборка — `tools/build_aa_media.py`. Заголовки конфигурации и хеши зависимостей формируются из выбранных штатных входов и результатов сборки. |
 | `/extbin/aavideo/test.ts`<br>`/extbin/aavideo/test.meta`<br>`/extbin/apps/bin/.aa-live-permanent-r1/ts-tables.bin` | `tools/build_video.py` создаёт клип из заставки в `src/video/slate/` для выбранного видеопрофиля, вычисляет метаданные и извлекает таблицы MPEG-TS. |
 | `/extbin/apps/bin/AndroidAuto.aa0879.orig`<br>`/extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original`<br>`/extbin/apps/lib/libautoreceiver.so.1` | Копии штатных `AndroidAuto`, `ClusterServices` и `libautoreceiver.so.1` из локального `oem_dirs` для выбранной версии ПО. Это входы из прошивки, а не результаты компиляции исходников проекта. |

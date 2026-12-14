@@ -1,0 +1,31 @@
+# AID widget glyph atlas
+
+The atlas contains compact Manrope glyphs for text, Onest numerals for distance
+and roundabout exits, and DejaVu Sans/DejaVu Sans Bold glyphs where the primary
+faces lack coverage. The complete upstream notices are in [widget_font.LICENSE](widget_font.LICENSE).
+
+The input files and SHA-256 values are
+
+| Input | SHA-256 |
+| --- | --- |
+| [Manrope variable](https://github.com/google/fonts/tree/main/ofl/manrope) | `3ae11c49db0455a3cc33e37d380f20fdb8c7f8b41dc07625c177e3d87a9d6ae6` |
+| [Onest variable](https://github.com/google/fonts/tree/main/ofl/onest) | `966c5c29b4755da84b6854d5c21dd4eaa2420225d0e9874de602de176d4a9f31` |
+| DejaVuSans.ttf | `3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22` |
+| DejaVuSans-Bold.ttf | `b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167` |
+
+Generate the atlas on the host with FreeType 2.15.0. The DejaVu inputs are the
+files shipped by Matplotlib in the Homebrew krr 1.28.0 package.
+
+```sh
+cc -std=c11 -O2 widget_font_gen.c -o widget_font_gen $(pkg-config --cflags --libs freetype2)
+./widget_font_gen Manrope.ttf Onest.ttf DejaVuSans.ttf DejaVuSans-Bold.ttf > widget_font.inc
+```
+
+The three text faces cover basic Latin, Latin Extended-A, Greek, Cyrillic and
+selected Vietnamese letters and punctuation. The generator resolves fallbacks
+per glyph and the head unit receives one integrated atlas. Unsupported
+characters use the replacement glyph. The compact title uses 14 × 16 px
+Manrope at weight 675. The street label uses 14 × 15 px at weight 500. The
+artist uses 14 × 14 px at weight 450. Onest numbers use weight 780 at native
+sizes of 37, 29, 22 and 16 px. The head unit paints the cached bitmaps at their
+native sizes and rebuilds a panel when its data changes.

@@ -1,108 +1,153 @@
 # mst2-delphi-mod
 
-[Русский](README.ru.md)
+**Android Auto maps on the Volkswagen Active Info Display.**
 
-Bring Android Auto navigation to the Volkswagen Active Info Display. On a compatible Delphi MST2 head unit, the mod displays a live map on the instrument cluster while Android Auto stays available on the center screen. The cluster’s own widgets can show the next turn, remaining route information, and what’s playing, including album artwork.
+**English** · [Русский](README.ru.md)
 
-**Beta · For advanced users and developers.** Development continues; check the supported combination and release notes before installation.
+[⬇ Download](https://github.com/tetesh/mst2-delphi-mod/releases/latest) · [Compatibility](docs/en/PROJECT-compatibility-matrix.md) · [Installation](docs/en/PROJECT-user-guide.md)
 
-**Independent project.** This project is unaffiliated with, unendorsed by, and unsupported by Volkswagen AG or Volkswagen Group companies. Product names and trademarks identify compatible equipment and belong to their respective owners.
+The phone sends a second Android Auto video stream for AID. The main Android Auto screen stays available on the head unit. Route guidance, media information and album artwork also reach the cluster’s factory widgets.
 
-> [!WARNING]
-> **Use at your own risk.** To the extent permitted by applicable law, the software and documentation are provided “as is”, without warranties. To the same extent, the authors and contributors are not liable for damage, data loss, or malfunctions arising from installation or use of the mod.
+> **Beta · For advanced users and developers.** Check your equipment combination and your ability to restore the head unit before installation.
 
-![Yandex Maps on AID with a 60 km/h speed limit, album artwork, and turn guidance](docs/images/aid-yandex-readme.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme-flow.en.png">
+  <img src="docs/images/readme-flow.en.gif" alt="From the phone through Delphi MST2 to AID: second video stream, route guidance, media and artwork" width="760">
+</picture>
 
-## Features
+## ✨ Features
 
-- **Android Auto maps on AID.** See Google Maps, Yandex Maps or Waze on the cluster while Android Auto remains available on the center screen. The map layout follows the selected AID view.
-- **Navigation in factory widgets.** See the next turn and distance to it. Time and distance to the destination depend on the app.
-- **Yandex Maps speed limits on 10-inch AID.** The mod reads the sign while the Yandex Maps speed widget is visible on the main Android Auto screen in full or split view. The Android Auto feed available to the mod contains no separate speed-limit value.
-- **Music on the cluster.** See the track title, artist and album artwork from Android Auto in the factory media widgets.
-- **Waiting screen.** AID displays “Connect your phone” while the phone map is unavailable.
+- **Maps on AID:** Google Maps, Yandex Maps and Waze. The layout follows the selected cluster view.
+- **Route guidance:** the next maneuver and distance to it in factory AID widgets. Other route information depends on the navigation app.
+- **Side panels beside the map** in full-screen map view on 10-inch AID (`aid-10`) with all supported head units. The left panel shows the next maneuver, distance, street name and roundabout exit number when supplied by the navigation app. The right panel shows the track title, artist and album artwork from Android Auto. Other views use the factory cluster layout.
+- **Speed limits:** signs from Yandex Maps on 10-inch AID while the speed widget is visible on the main Android Auto screen.
+- **Waiting screen:** “Connect your phone” while the phone map is unavailable.
+
+<a id="in-the-vehicle"></a>
+
+## 🚘 In the vehicle
+
+![Yandex Maps on AID with a speed limit, album artwork and turn guidance](docs/images/aid-yandex-readme.png)
 
 <details>
-<summary>What was tested in the vehicle</summary>
+<summary>More photos and navigation app results</summary>
 
-| Navigation app | Map | Factory maneuver widgets | Remaining time and distance |
-|---|---|---|---|
-| Google Maps | Vehicle-tested | Observed | In factory widgets |
-| Yandex Maps | Vehicle-tested | Observed | Shown on the map |
-| Waze | Vehicle-tested | Observed | Unconfirmed |
+| Full-screen Yandex Maps | Waze between the gauges |
+|---|---|
+| ![Full-screen Yandex Maps on AID with maneuver and music panels](docs/images/aid-yandex-fullscreen.jpg) | ![Waze with media and maneuver widgets](docs/images/aid-waze-gauges.jpg) |
 
-Widget availability depends on the navigation app and selected AID view. The separate factory street-name line is omitted to keep the map and its guidance visible. CarPlay support is unavailable.
+| Yandex Maps with factory widgets | Google Maps with factory widgets |
+|---|---|
+| ![Yandex Maps with factory maneuver distance](docs/images/aid-yandex-wide.jpg) | ![Google Maps with factory time and distance to destination](docs/images/aid-google-wide.jpg) |
+
+| Google Maps between the gauges | Phone disconnected |
+|---|---|
+| ![Google Maps between the gauges](docs/images/aid-google-gauges.jpg) | ![Connect your phone waiting screen](docs/images/aid-connect-phone.jpg) |
+
+| Navigation app | Map and maneuver guidance on AID | Remaining time and distance |
+|---|---|---|
+| Google Maps | Vehicle-tested | In factory widgets |
+| Yandex Maps | Vehicle-tested | On the map |
+| Waze | Vehicle-tested | Unconfirmed |
+
+Widget availability depends on the app and selected AID view. The separate factory street-name line is omitted to keep the map and its guidance visible.
+
+Speed signs are read from the visible Yandex Maps widget on the main Android Auto screen, in full or split view. The Android Auto feed available to the mod contains no separate speed-limit value.
 
 </details>
 
-## Before installation
+## 🧩 Compatibility
 
-> **For advanced users and developers only.** This project modifies the head unit's software and is intended for people able to assess compatibility, preserve backups, diagnose failures and restore their device.
+The mod supports **Delphi MST2 STD2 Plus with Android Auto**, only for combinations of factory Variant and installed software listed in the matrix.
 
-**Author’s vehicle and reference configuration**
-
-Development and vehicle testing started on this configuration.
-
-| Component | Configuration |
+| Head unit | Status |
 |---|---|
-| HU | Delphi MST2 STD2Plus Volkswagen |
-| Installed software train / MU | `MST2_EU_VW_P0879D` / `0879` |
-| Factory identity | variant `17263`, EU |
-| AID | `5NA920790D`, SW `1701` / HW `508` |
-| Phone integration | Android Auto |
+| **STD2 Plus** | Supported profiles and tested AID combinations are listed in the matrix |
+| **STD2** Standard | Unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support |
+| **STD2** Nav | Currently unsupported; support may be added later |
 
-Find your HU profile and mod version in the matrix. Open the linked test report for the AID model and the scenarios tested. [Compatibility matrix](docs/en/PROJECT-compatibility-matrix.md)
+**Apple CarPlay is currently unsupported.** Support may be added later.
 
-- **Congo + Duke MST2 activator:** the installer depends on its SD `delphi.sh` execution capability. The activator is a separate prerequisite and is not included in this project.
-- **A matching HU profile and a compatible AID.** The installer matches the installed software and factory identity of the HU. Cluster compatibility is established through vehicle testing.
-- **Compass/navigation enabled in the cluster:** on the reference `5NA920790D SW1701 HW508`, used with a head unit without factory navigation, compass/navigation display must be enabled in module `17 — Dashboard`. This is separate vehicle coding, not an installer action. See the [CarScanner instructions](docs/en/AID-5NA920790D-02-coding-carscanner.md).
+→ [Identify your head unit, software version and Variant](docs/en/PROJECT-hu-identification.md)<br>
+→ [Compatibility matrix and test results](docs/en/PROJECT-compatibility-matrix.md)
 
-## Install, update or remove
+The head unit, software version and factory Variant must match the profile. Each linked test report identifies the cluster and the scenarios tested.
 
-1. Check the combination and prerequisites above, then read the [user guide](docs/en/PROJECT-user-guide.md).
-2. Read the notes for your release and download its SD ZIP when available. You can also build the package from source. [0.0.6 notes](docs/en/PROJECT-release-0.0.6.md) · [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build the SD package](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
-3. Follow the guide for SD preparation, `config.ini`, installation, diagnostics, updates, rollback or complete removal.
+<details>
+<summary><strong>📦 Installation and setup steps</strong></summary>
 
-If the package offers a choice of video profiles for your HU, use the compatibility matrix to check which option has been tested with your AID. [Configuration guide](docs/en/PROJECT-user-guide.md#configuration)
+### Requirements
 
-## In the vehicle
-
-| Full-screen Yandex Maps | Waze with media and maneuver widgets |
+| Dependency | Why it is needed |
 |---|---|
-| ![Full-screen Yandex Maps on AID, with factory top and bottom status bars](docs/images/aid-yandex-fullscreen.jpg) | ![Waze map between gauges, with media title and artwork on the left and factory maneuver guidance on the right](docs/images/aid-waze-gauges.jpg) |
+| **Congo + Duke MST2 activator, installed separately** | The installer uses its ability to run `delphi.sh` from SD. The activator is not included in this project |
+| **A matching HU profile and a compatible AID** | The installer checks the HU software and factory identity; cluster compatibility is established through vehicle testing |
+| **Navigation display enabled in the cluster** | The tested `5NA920790D SW1701 HW508`, paired with a head unit without factory navigation, requires compass/navigation display enabled in module `17 — Dashboard`. This is separate vehicle coding; the installer does not perform it |
 
-| Yandex Maps with side widgets | Google Maps with side widgets |
+[Code the tested AID with CarScanner](docs/en/AID-5NA920790D-02-coding-carscanner.md).
+
+### Steps
+
+1. Identify your head unit and find the exact combination in the compatibility matrix.
+2. Check the dependencies above and prepare a backup as described in the guide.
+3. Download the SD ZIP from the [release page](https://github.com/tetesh/mst2-delphi-mod/releases/latest) and read the selected release’s notes, if provided.
+4. Follow the [user guide](docs/en/PROJECT-user-guide.md) for SD preparation, `config.ini`, installation and the diagnostic boot.
+
+**Already installed?** The same [guide](docs/en/PROJECT-user-guide.md) covers updates, video profile selection, rollback and complete removal. Do not select a profile based only on a similar software number.
+
+</details>
+
+<a id="known-issues"></a>
+
+## Known limitations
+
+- When a new Android Auto session starts after an HU reboot while AID has remained powered, previous-session frames may briefly appear before the new image. The cause is not yet confirmed.
+- While the map is displayed on AID, the maneuver widget in the lower Android Auto bar on the head-unit screen may stop updating its turn and distance. A possible explanation is that Android is told by the HU that the vehicle’s native navigation is in use. This explanation has not yet been confirmed.
+
+## Independent project
+
+This project is unaffiliated with, unendorsed by, and unsupported by Volkswagen AG or Volkswagen Group companies. Product names and trademarks identify compatible equipment and belong to their respective owners.
+
+**Use at your own risk.** To the extent permitted by applicable law, the software and documentation are provided “as is”, without warranties. To the same extent, the authors and contributors are not liable for damage, data loss, or malfunctions arising from installation or use of the mod.
+
+## 📚 Documentation and development
+
+The documentation combines practical guides and Delphi MST2 research: HU startup, AID, BAP/MOST, video, guidance, media and recovery. It helps contributors understand the platform and add features.
+
+| Goal | Document |
 |---|---|
-| ![Yandex Maps with factory maneuver distance](docs/images/aid-yandex-wide.jpg) | ![Google Maps with factory remaining route time and distance](docs/images/aid-google-wide.jpg) |
+| Explore the platform | [Encyclopedia and documentation index](docs/en/README.md) |
+| Prepare local SDKs and factory inputs | [Build inputs](docs/en/PROJECT-build-inputs.md) |
+| Build an SD package from source | [Build and reproducibility guide](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) |
+| Understand package contents and file origins | [Package file map](docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md) |
+| Add a HU profile | [Porting guide](docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) · [Profile schema](docs/en/PROJECT-profile-schema.md) |
+| Contribute a fix or feature | [Contributor guide](CONTRIBUTING.md) |
 
-| Google Maps between gauges | Phone disconnected |
-|---|---|
-| ![Google Maps with factory route and maneuver widgets](docs/images/aid-google-gauges.jpg) | ![Connect your phone placeholder centered between the gauges](docs/images/aid-connect-phone.jpg) |
+<details>
+<summary>Build entry point and source layout</summary>
 
-## Known issues
+Prepare the local `inputs/` directory, then check the inputs:
 
-- **Previous-session image during startup:** if the HU reboots while AID remains powered, a few frames from the previous session may briefly appear before the new image or connection placeholder. The cause is not yet confirmed; see release notes for the issue's status in a particular release.
+```sh
+python3 -B tools/build_release.py --check-inputs
+```
 
-## Documentation and development
+Profile definitions live under `profiles/`, common code and firmware adapters under `src/`. Payload paths describe the release layout; ready payload binaries are not stored in profile directories. Build the package through `tools/build_release.py`.
 
-The project also shares accumulated knowledge, source code and reproducible techniques to make Delphi MST2 modding easier to enter. The documentation is intended as a growing community encyclopedia for understanding the platform, adding profiles and developing new features.
+**Profile preparation is experimental.** Use an activator backup and firmware image to investigate a new target. Another software version or Variant may require source-code changes; verify the resulting profile in a vehicle.
 
-- **Understand the platform:** [encyclopedia and documentation index](docs/en/README.md) — HU startup and integrity, AID activation, BAP/MOST, video/MCP, guidance, media and recovery.
-- **Build from a clean checkout:** prepare the ignored `inputs/` directory, then run `python3 -B tools/build_release.py --check-inputs`.
-- **Prepare build inputs:** [local files, preparation steps and verification](docs/en/PROJECT-build-inputs.md).
-- **Build from source:** [inputs, concrete build commands and reproducibility](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md). Build the SD package with `tools/build_release.py`.
-- **Add a profile:** [porting walkthrough](docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) and [profile schema](docs/en/PROJECT-profile-schema.md).
-- **Contribute a feature or fix:** [contributor guide](CONTRIBUTING.md), including evidence, regression checks and documentation requirements.
-- **Find what each file does:** [package and source file map](docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md).
+Build outputs, device backups, private firmware images, keys and internal plans stay outside the source project. Place the SDK and pinned factory inputs in the local `inputs/` directory or configure an external location. The [input checklist](docs/en/PROJECT-build-inputs.md#3-identify-inputs-still-read-from-the-project-tree) identifies OEM-derived inputs still read from the project tree.
 
-**Profile preparation is experimental.** Use an activator backup and firmware image to investigate a new target. Another firmware version or variant can require source-code changes. Verify the resulting profile in a vehicle.
-
-Profile definitions live under `profiles/`, common code and firmware adapters under `src/`. Payload paths describe the release layout; ready payload binaries are not stored in profile directories. Build outputs, device backups, private firmware images, keys and internal plans stay outside the source project. Place the SDK and pinned factory inputs in the ignored `inputs/` directory or configure an external location; the [input checklist](docs/en/PROJECT-build-inputs.md#3-identify-inputs-still-read-from-the-project-tree) identifies OEM-derived inputs still read from this tree.
+</details>
 
 ## Licensing
 
 **Licensing:** tetesh's independent contributions use PolyForm Noncommercial; listed codec sources use GPL and shared files offer alternative grants. Ordinary resale of your personal HU/vehicle is permitted. Selling the NC-covered mod or derivatives, or providing paid installation and commercial device preparation involving the NC-covered parts, requires permission. See [license scope](LICENSE.md) and [commercial policy](COMMERCIAL-POLICY.md). OEM and unresolved-origin material is not relicensed by this policy.
 
 ## Acknowledgements
+
+<details>
+<summary>People and projects behind this work</summary>
 
 Special thanks to **[perkthefox](https://github.com/perkthefox)** for consultations and explanations of how AID works.
 
@@ -117,3 +162,5 @@ Projects that helped us understand the protocols and platform:
 - **[mib2-android-auto-vc](https://github.com/adi961/mib2-android-auto-vc)** — **[adi961](https://github.com/adi961)** and contributors; Android Auto and instrument-cluster reference.
 - **[mib-cluster-map](https://github.com/MacsInSpace/mib-cluster-map)** — **[MacsInSpace](https://github.com/MacsInSpace)** and contributors; projection and navigation-protocol research.
 - **[FFmpeg](https://ffmpeg.org/)** and its contributors — the software H.264 decoder used by the video pipeline.
+
+</details>

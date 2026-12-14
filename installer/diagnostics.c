@@ -19,6 +19,7 @@
 #include "json.h"
 #include "sha256.h"
 #include "../src/common/aa_debug_timing.h"
+#include "../src/common/recovery_fault_file.h"
 
 enum {
     MIB = 1024 * 1024, PATH_CAP = 1024, SOURCE_PATH_CAP = 192,
@@ -185,8 +186,9 @@ static int read_source(const Json *json, int node, Profile *profile)
     uint64_t bound;
     size_t i;
     Source *source;
+    int recovery = path && !strcmp(path, AA_RECOVERY_FAULT_SOURCE);
     if (profile->sources_count == MAX_SOURCES || !safe_name(id) || !safe_name(group) ||
-        !safe_source_path(path, 0) || (!profile->boot_path[0] && strstr(path, "{boot}")) ||
+        (!recovery && !safe_source_path(path, 0)) || (!profile->boot_path[0] && strstr(path, "{boot}")) ||
         !level || (strcmp(level, "basic") && strcmp(level, "debug")) ||
         !batch || (strcmp(batch, "status") && strcmp(batch, "event")) ||
         !json_uint(json, json_get(json, node, "max_bytes"), &bound) || !bound || bound > MIB)
@@ -197,6 +199,10 @@ static int read_source(const Json *json, int node, Profile *profile)
     source = &profile->sources[profile->sources_count];
     if (!json_bool(json, json_get(json, node, "required"), &source->required) ||
         !json_bool(json, json_get(json, node, "fault_trigger"), &source->fault_trigger))
+        return 0;
+    if (recovery && (strcmp(id, "previous-recovery") || strcmp(level, "basic") ||
+        strcmp(batch, "event") || bound != AA_RECOVERY_FAULT_LIMIT || source->required ||
+        source->fault_trigger))
         return 0;
     strcpy(source->id, id);
     strcpy(source->group, group);
@@ -380,6 +386,68 @@ static ssize_t read_retry(int fd, void *data, size_t count)
     return got;
 }
 
+/* A single virtual source permits only the mod's two historical journal slots.
+   Their checksums and sequence select one complete record across reboot. */
+static void load_recovery_sample(Capture *capture, Sample *sample)
+{
+    const char *root = capture->options->root;
+    const char *const slots[] = {AA_RECOVERY_FAULT_SLOT_0, AA_RECOVERY_FAULT_SLOT_1};
+    char persist[PATH_CAP], directory[PATH_CAP];
+    struct stat info;
+    sample->status = READ_ERROR;
+    if (!join(persist, root, "persistence") ||
+        !join(directory, root, &AA_RECOVERY_FAULT_DIRECTORY[1])) {
+        sample->error = ENAMETOOLONG;
+        return;
+    }
+    if (lstat(persist, &info) != 0) {
+        sample->error = errno;
+        if (errno == ENOENT) sample->status = MISSING;
+        return;
+    }
+    if (!S_ISDIR(info.st_mode)) {
+        sample->error = EINVAL;
+        return;
+    }
+    if (lstat(directory, &info) != 0) {
+        sample->error = errno;
+        if (errno == ENOENT) sample->status = MISSING;
+        return;
+    }
+    if (!S_ISDIR(info.st_mode) || (info.st_mode & 0777) != 0700) {
+        sample->error = EINVAL;
+        return;
+    }
+    uint64_t newest = 0;
+    int error = ENOENT;
+    for (unsigned i = 0; i < sizeof(slots) / sizeof(*slots); ++i) {
+        char path[PATH_CAP];
+        unsigned char record[AA_RECOVERY_FAULT_LIMIT];
+        uint64_t sequence = 0;
+        if (!join(path, directory, slots[i])) {
+            error = ENAMETOOLONG;
+            continue;
+        }
+        size_t bytes = aa_recovery_fault_read_file(path, record, &sequence);
+        if (!bytes) {
+            if (errno != ENOENT) error = errno;
+            continue;
+        }
+        if (sequence > newest) {
+            newest = sequence;
+            sample->full_bytes = sample->bytes = bytes;
+            memcpy(capture->buffer, record, bytes);
+        }
+    }
+    if (!newest) {
+        sample->error = error;
+        if (error == ENOENT) sample->status = MISSING;
+        return;
+    }
+    sample->status = OK;
+    sample->saved = 1;
+}
+
 /* The target stat timestamps have one-second resolution. Confirm captured
    bytes with a second bounded pass so a same-size rewrite can be detected. */
 static int verify_sample(int fd, off_t start, const unsigned char *data, size_t bytes)
@@ -405,6 +473,10 @@ static int verify_sample(int fd, off_t start, const unsigned char *data, size_t 
 static void load_sample(Capture *capture, const char *logical_path, size_t bound,
                         int tail, Sample *sample)
 {
+    if (!strcmp(logical_path, AA_RECOVERY_FAULT_SOURCE)) {
+        load_recovery_sample(capture, sample);
+        return;
+    }
     struct stat expected, opened, checked;
     char path[PATH_CAP];
     int fd, verified, resolved = source_path(capture, logical_path, path);

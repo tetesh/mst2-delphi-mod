@@ -12,7 +12,35 @@ enum publication { PUBLISH_ERROR = -1, PUBLISH_STALE, PUBLISH_OK, PUBLISH_RETRY 
 
 #define NS_PER_MS UINT64_C(1000000)
 #define SLATE_INTERVAL_NS (500 * NS_PER_MS)
-#define FRAME_STALE_NS (1800 * NS_PER_MS)
+
+/* Reserve even a legal 44-block IDR while known pictures finish.
+ * At the sender's 13 ms/block and 40 ms decode budget, 61 blocks cost
+ * 833 ms of the 840 ms lead. The deadline checks remain authoritative.
+ * Only one unmeasured AU may enter VE. Polling its result debits that
+ * credit until its packetized cost is known. Keep capture-PTS aid12 as is. */
+enum { OUTPUT_BUDGET = (840u - 40u) / 13u, OUTPUT_DEPTH = 16u };
+
+static unsigned output_room(const struct r16_engine *s, unsigned available)
+{
+#if AID_VIDEO_800X480
+    unsigned occupied = available + (s->encoded_pending != 0);
+    return occupied < R16_OUTPUT_MAX_AUS ? R16_OUTPUT_MAX_AUS - occupied : 0;
+#else
+    if (available >= OUTPUT_DEPTH || s->encoded_pending)
+        return 0;
+    unsigned reserved = R16_TS_MAX_BLOCKS;
+    for (unsigned i = 0; i < available; ++i) {
+        uint32_t ticket = s->next_output_ticket - 1u - i;
+        unsigned blocks = s->output_blocks[ticket % R16_OUTPUT_MAX_AUS];
+        if (!blocks || blocks > R16_TS_MAX_BLOCKS)
+            return 0;
+        if (i + 1u == available)
+            blocks -= aa_ring_output_progress(s->output, R16_ENGINE_GENERATION, ticket, blocks);
+        reserved += blocks;
+    }
+    return reserved <= OUTPUT_BUDGET;
+#endif
+}
 
 _Static_assert(R16_PES_HEADER + R16_TS_MAX_BLOCKS * R16_TS_BLOCK_BYTES <= AA_RING_OUTPUT_PAYLOAD,
                "maximum PES must fit one output slot");
@@ -144,10 +172,14 @@ static int publish(struct r16_engine *s, uint32_t phone, uint64_t captured, uint
         if (confirmed.generation != phone || confirmed.state != AA_RING_ACTIVE)
             return PUBLISH_STALE;
     }
-    int rc = aa_ring_publish(s->output, AA_RING_DATA, R16_ENGINE_GENERATION, s->record,
-                             (uint32_t)ts_bytes + R16_PES_HEADER);
+    uint32_t ticket;
+    int rc = aa_ring_publish_parts_ticket(s->output, AA_RING_DATA, R16_ENGINE_GENERATION,
+                                          s->record, (uint32_t)ts_bytes + R16_PES_HEADER,
+                                          NULL, 0, &ticket);
     if (rc != AA_RING_OK)
         return PUBLISH_ERROR;
+    s->output_blocks[ticket % R16_OUTPUT_MAX_AUS] = (uint8_t)(ts_bytes / R16_TS_BLOCK_BYTES);
+    s->next_output_ticket = ticket + 1u;
     s->mux = next_mux;
     s->last_pts = pts;
     return PUBLISH_OK;
@@ -259,7 +291,7 @@ static int reject_input(struct r16_engine *s, const struct aa_ring_record *entry
 static int submit_phone(struct r16_engine *s, const struct aa_ring_record *entry,
                         const uint8_t *data, size_t size, uint64_t captured, uint64_t now)
 {
-    if ((now > captured && now - captured > FRAME_STALE_NS) ||
+    if ((now > captured && now - captured > R18_VIDEO_MAX_CAPTURE_AGE_NS) ||
         (captured > now && captured - now > NS_PER_MS * 1000))
         return reject_input(s, entry, "capture_time");
     int rc = r18_transcode_submit(s->transcoder, entry->generation, entry->ticket, data, size, captured, 1);
@@ -349,7 +381,7 @@ static int encoded_frame(struct r16_engine *s, uint32_t available, uint64_t now)
     if (!size_valid || type.bad_vcl ||
         type.vcl != (idr ? 5u : 1u) || (idr && !type.sets_before_vcl) || (recovery && !idr))
         failure = "encoded_annexb";
-    else if (!au->captured_ns || (now > au->captured_ns && now - au->captured_ns > FRAME_STALE_NS))
+    else if (!au->captured_ns || (now > au->captured_ns && now - au->captured_ns > R18_VIDEO_MAX_CAPTURE_AGE_NS))
         failure = "encoded_stale";
     else if (!s->live && !idr)
         failure = "encoded_resync";
@@ -489,11 +521,8 @@ int r16_engine_step(struct r16_engine *s, uint64_t now)
         return -1;
     change_phone(s, in.state == AA_RING_ACTIVE ? in.generation : 0);
     observe_recovery_request(s);
-    if (s->transcoder) {
-        unsigned occupied = out.available + (s->encoded_pending != 0);
-        r18_transcode_set_output_room(s->transcoder,
-                                      occupied < R16_OUTPUT_MAX_AUS ? R16_OUTPUT_MAX_AUS - occupied : 0);
-    }
+    if (s->transcoder)
+        r18_transcode_set_output_room(s->transcoder, output_room(s, out.available));
     if (s->need_slate && !out.available)
         return publish_slate(s, now);
     if (s->input_pending) {

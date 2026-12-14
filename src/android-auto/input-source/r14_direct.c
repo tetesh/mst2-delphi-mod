@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <process.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,9 +73,9 @@ static int disable_requested(void)
     return !access(disable_path, F_OK) || errno != ENOENT;
 }
 
-static int is_focus_page(const struct stat *st)
+static int is_focus_page(const struct stat *st, uid_t uid)
 {
-    return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
+    return S_ISREG(st->st_mode) && st->st_uid == uid &&
            (st->st_mode & 07777) == 0600 && st->st_nlink > 0 &&
            st->st_size == (off_t)sizeof(struct r14_focus_page);
 }
@@ -86,9 +87,69 @@ struct focus_mapping {
 
 enum focus_observation { FOCUS_ABSENT = 1, FOCUS_FILE, FOCUS_IDENTITY, FOCUS_CHANGED };
 
-static uint64_t observation_self_start, observation_child_start, observation_owner_start;
-static unsigned focus_error, focus_first_error;
-static uint32_t focus_first_error_ms;
+static uint64_t observation_self_start, observation_child_start;
+struct owner_observation {
+    uint64_t start;
+    uint32_t pid, epoch, first_ms, last_sample, max_gap, max_check;
+    unsigned error, first;
+    int policy, priority_before, priority_after, priority_error, wait_error;
+};
+/* This mutex guards a small diagnostic copy only. Neither filesystem
+ * calls nor the status formatter nor lifecycle checks run under it. */
+static pthread_mutex_t observation_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct owner_observation owner_status;
+/* The condition and STOP-only view share this mutex. Never hold it across
+ * filesystem calls, process queries or status I/O. */
+static pthread_mutex_t owner_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t owner_wake;
+static int owner_wake_ready, owner_wake_init_error;
+static uint32_t owner_requested_sample;
+static int owner_urgent;
+static struct {
+    const struct r14_focus_page *page;
+    uint64_t start;
+    uint32_t pid, epoch;
+} verified_focus;
+static uint32_t video_focus_observer_ready;
+static struct video_focus_observation {
+    uint32_t requests, request_mode_reason, queued, rejected, queued_mode_unsolicited;
+} video_focus[2];
+
+static struct {
+    uint32_t native_queued, projected_queued, rejected, last_queued_mode;
+} navigation_focus;
+
+void r14_direct_navigation_focus_seen(unsigned mode, int accepted)
+{
+    if (accepted) {
+        r14_focus_store(&navigation_focus.last_queued_mode, mode);
+        uint32_t *queued = mode == 1u ? &navigation_focus.native_queued : &navigation_focus.projected_queued;
+        (void)__atomic_fetch_add(queued, 1u, __ATOMIC_RELAXED);
+    } else {
+        (void)__atomic_fetch_add(&navigation_focus.rejected, 1u, __ATOMIC_RELAXED);
+    }
+}
+
+void r14_direct_focus_observer_ready(int bound)
+{
+    r14_focus_store(&video_focus_observer_ready, (unsigned)bound);
+}
+
+void r14_direct_focus_request_seen(enum r14_video_focus_display display, unsigned mode, unsigned reason)
+{
+    struct video_focus_observation *observation = &video_focus[display];
+    r14_focus_store(&observation->request_mode_reason, (mode & 0xffu) | ((reason & 0xffu) << 8));
+    (void)__atomic_fetch_add(&observation->requests, 1u, __ATOMIC_RELAXED);
+}
+
+void r14_direct_focus_indication_seen(enum r14_video_focus_display display, unsigned mode,
+                                      unsigned unsolicited, int accepted)
+{
+    struct video_focus_observation *observation = &video_focus[display];
+    if (accepted)
+        r14_focus_store(&observation->queued_mode_unsolicited, mode | (unsolicited << 8));
+    (void)__atomic_fetch_add(accepted ? &observation->queued : &observation->rejected, 1u, __ATOMIC_RELAXED);
+}
 
 static int same_file(const struct stat *lhs, const struct stat *rhs)
 {
@@ -115,18 +176,22 @@ static uint64_t process_start(uint32_t pid)
 
 static void close_focus_page(struct focus_mapping *map)
 {
-    if (map->page)
-        (void)munmap((void *)map->page, sizeof(*map->page));
+    if (!map->page)
+        return;
+    pthread_mutex_lock(&owner_lock);
+    verified_focus.page = NULL;
+    pthread_mutex_unlock(&owner_lock);
+    (void)munmap((void *)map->page, sizeof(*map->page));
     map->page = NULL;
 }
 
-static int open_focus_page(struct focus_mapping *map, const struct stat *named)
+static int open_focus_page(struct focus_mapping *map, const struct stat *named, uid_t uid)
 {
     int fd = open(R14_FOCUS_READER_PATH, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
         return 0;
     struct stat opened;
-    if (!fstat(fd, &opened) && is_focus_page(&opened) && same_file(named, &opened)) {
+    if (!fstat(fd, &opened) && is_focus_page(&opened, uid) && same_file(named, &opened)) {
         void *view = mmap(NULL, sizeof(*map->page), PROT_READ, MAP_SHARED, fd, 0);
         if (view != MAP_FAILED) {
             map->page = view;
@@ -137,48 +202,217 @@ static int open_focus_page(struct focus_mapping *map, const struct stat *named)
     return map->page != NULL;
 }
 
-static void sample_focus(struct focus_mapping *map, uint32_t now)
+static void sample_focus(struct focus_mapping *map, struct owner_observation *sample)
 {
     struct stat named, after;
+    uid_t uid = geteuid();
     if (lstat(R14_FOCUS_READER_PATH, &named)) {
-        focus_error = errno == ENOENT ? FOCUS_ABSENT : FOCUS_FILE;
+        sample->error = errno == ENOENT ? FOCUS_ABSENT : FOCUS_FILE;
         goto absent;
     }
-    if (!is_focus_page(&named)) {
-        focus_error = FOCUS_FILE;
+    if (!is_focus_page(&named, uid)) {
+        sample->error = FOCUS_FILE;
         goto absent;
     }
     if (map->page && !same_file(&named, &map->file)) {
         r14_source_core_controller(&core, NULL, 0, 0);
         close_focus_page(map);
     }
-    if (!map->page && !open_focus_page(map, &named)) {
-        focus_error = FOCUS_FILE;
+    if (!map->page && !open_focus_page(map, &named, uid)) {
+        sample->error = FOCUS_FILE;
         goto absent;
     }
     uint32_t pid = r14_focus_controller(map->page, core.boot);
     uint64_t start = r14_focus_controller_start(map->page, core.boot);
-    if (!start || process_start(pid) != start) {
-        focus_error = FOCUS_IDENTITY;
+    if (sample->start && (pid != sample->pid || start != sample->start)) {
+        r14_source_core_controller(&core, NULL, 0, 0);
+        pthread_mutex_lock(&owner_lock);
+        verified_focus.page = NULL;
+        pthread_mutex_unlock(&owner_lock);
+    }
+    uint32_t verified = 0;
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        /* The kernel could have read the process identity at any instant
+         * during devctl, including immediately before suspension. Date it
+         * from the start of the query, never from a delayed return. */
+        uint32_t before = aa_ring_now_ms();
+        if (!start || process_start(pid) != start) {
+            sample->error = FOCUS_IDENTITY;
+            goto absent;
+        }
+        if (r14_focus_controller(map->page, core.boot) != pid ||
+            r14_focus_controller_start(map->page, core.boot) != start ||
+            lstat(R14_FOCUS_READER_PATH, &after) || !is_focus_page(&after, uid) ||
+            !same_file(&map->file, &after)) {
+            sample->error = FOCUS_CHANGED;
+            goto absent;
+        }
+        uint32_t now = aa_ring_now_ms();
+        if (before && now && now - before <= OWNER_SAMPLE_TTL_MS) {
+            verified = before;
+            break;
+        }
+    }
+    if (!verified || !r14_source_core_verified_controller(&core, map->page, pid, start, verified)) {
+        sample->error = FOCUS_CHANGED;
         goto absent;
     }
-    if (lstat(R14_FOCUS_READER_PATH, &after) || !is_focus_page(&after) || !same_file(&map->file, &after)) {
-        focus_error = FOCUS_CHANGED;
-        goto absent;
-    }
-    observation_owner_start = start;
-    focus_error = 0;
-    r14_source_core_controller(&core, map->page, pid, now);
+    sample->start = start;
+    sample->error = 0;
+    if (sample->last_sample && verified - sample->last_sample > sample->max_gap)
+        sample->max_gap = verified - sample->last_sample;
+    sample->last_sample = verified;
+    pthread_mutex_lock(&owner_lock);
+    verified_focus.page = map->page;
+    verified_focus.pid = pid;
+    verified_focus.start = start;
+    verified_focus.epoch = r14_focus_load(&core.controller_epoch);
+    pthread_mutex_unlock(&owner_lock);
     return;
 
 absent:
-    if (!focus_first_error && (focus_error != FOCUS_ABSENT || observation_owner_start)) {
-        focus_first_error = focus_error;
-        focus_first_error_ms = now;
+    if (!sample->first && (sample->error != FOCUS_ABSENT || sample->start)) {
+        sample->first = sample->error;
+        sample->first_ms = aa_ring_now_ms();
     }
-    observation_owner_start = 0;
+    sample->start = 0;
+    sample->last_sample = 0;
     r14_source_core_controller(&core, NULL, 0, 0);
     close_focus_page(map);
+}
+
+static void init_owner_wake(void)
+{
+#ifdef __APPLE__
+    owner_wake_init_error = pthread_cond_init(&owner_wake, NULL);
+#else
+    pthread_condattr_t attr;
+    owner_wake_init_error = pthread_condattr_init(&attr);
+    if (!owner_wake_init_error) {
+        owner_wake_init_error = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        if (!owner_wake_init_error)
+            owner_wake_init_error = pthread_cond_init(&owner_wake, &attr);
+        (void)pthread_condattr_destroy(&attr);
+    }
+#endif
+    owner_wake_ready = !owner_wake_init_error;
+}
+
+static void set_owner_priority(struct owner_observation *sample)
+{
+    pthread_t self = pthread_self();
+    struct sched_param params;
+    sample->priority_error = pthread_getschedparam(self, &sample->policy, &params);
+    if (sample->priority_error)
+        return;
+    sample->priority_before = sample->priority_after = params.sched_priority;
+    int maximum = sched_get_priority_max(sample->policy);
+    if (maximum < 0) {
+        sample->priority_error = errno;
+        return;
+    }
+    if (params.sched_priority >= maximum)
+        return;
+    ++params.sched_priority;
+    sample->priority_error = pthread_setschedparam(self, sample->policy, &params);
+    if (!sample->priority_error) {
+        sample->priority_error = pthread_getschedparam(self, &sample->policy, &params);
+        sample->priority_after = sample->priority_error ? -1 : params.sched_priority;
+    }
+}
+
+static void wait_for_owner_poll(struct owner_observation *sample)
+{
+    if (sample->wait_error) {
+        sleep_ms(SUPERVISOR_INTERVAL_MS);
+        return;
+    }
+    const uint64_t second = UINT64_C(1000000000);
+    uint64_t now = aa_debug_timing_now_ns();
+    if (!now) {
+        sample->wait_error = EIO;
+        sleep_ms(SUPERVISOR_INTERVAL_MS);
+        return;
+    }
+    uint64_t deadline = now + (uint64_t)SUPERVISOR_INTERVAL_MS * 1000000u;
+    pthread_mutex_lock(&owner_lock);
+    while (!r14_focus_load(&core.disabled) &&
+           (!owner_urgent || owner_requested_sample != r14_focus_load(&core.controller_sample))) {
+#ifdef __APPLE__
+        now = aa_debug_timing_now_ns();
+        if (!now || now >= deadline)
+            break;
+        uint64_t remaining = deadline - now;
+        const struct timespec until = {(time_t)(remaining / second), (long)(remaining % second)};
+        int error = pthread_cond_timedwait_relative_np(&owner_wake, &owner_lock, &until);
+#else
+        const struct timespec until = {(time_t)(deadline / second), (long)(deadline % second)};
+        int error = pthread_cond_timedwait(&owner_wake, &owner_lock, &until);
+#endif
+        if (error) {
+            if (error != ETIMEDOUT)
+                sample->wait_error = error;
+            break;
+        }
+    }
+    owner_urgent = 0;
+    pthread_mutex_unlock(&owner_lock);
+    if (sample->wait_error)
+        sleep_ms(SUPERVISOR_INTERVAL_MS);
+}
+
+/* Dedicated single writer. Neither reporting nor child startup can stall the
+ * verification, and lifecycle can keep ticking during a slow kernel query. */
+static void *observe_owner(void *unused)
+{
+    (void)unused;
+    struct focus_mapping map = {0};
+    struct owner_observation sample = {.policy = -1, .priority_before = -1, .priority_after = -1,
+                                       .wait_error = owner_wake_init_error};
+    set_owner_priority(&sample);
+    pthread_mutex_lock(&observation_lock);
+    owner_status = sample;
+    pthread_mutex_unlock(&observation_lock);
+    while (!r14_focus_load(&core.disabled)) {
+        uint32_t begin = aa_ring_now_ms();
+        sample_focus(&map, &sample);
+        uint32_t duration = aa_ring_now_ms() - begin;
+        if (duration > sample.max_check)
+            sample.max_check = duration;
+        sample.pid = r14_focus_load(&core.controller_pid);
+        sample.epoch = r14_focus_load(&core.controller_epoch);
+        pthread_mutex_lock(&observation_lock);
+        owner_status = sample;
+        pthread_mutex_unlock(&observation_lock);
+        wait_for_owner_poll(&sample);
+    }
+    close_focus_page(&map);
+    return NULL;
+}
+
+/* Only lifecycle calls this. The verified view can revoke the exact old
+ * grant while procfs is blocked. Positive commands require a fresh sample. */
+static int refresh_owner(uint32_t generation, uint32_t owner_epoch, uint32_t focus_epoch)
+{
+    if (pthread_mutex_trylock(&owner_lock))
+        return 0;
+    const struct r14_focus_page *page = verified_focus.page;
+    struct r14_focus_request request;
+    int stop = page && verified_focus.epoch == owner_epoch &&
+               r14_focus_controller(page, core.boot) == verified_focus.pid &&
+               r14_focus_controller_start(page, core.boot) == verified_focus.start &&
+               r14_focus_read(page, &request) && request.command == R14_FOCUS_STOP &&
+               request.source_pid == core.pid && request.generation == generation &&
+               request.epoch == focus_epoch;
+    uint32_t previous = r14_focus_load(&core.controller_sample);
+    if (!stop && previous && previous != owner_requested_sample) {
+        owner_requested_sample = previous;
+        owner_urgent = 1;
+        if (owner_wake_ready)
+            (void)pthread_cond_signal(&owner_wake);
+    }
+    pthread_mutex_unlock(&owner_lock);
+    return stop;
 }
 
 static int spawn_bootstrap(void)
@@ -223,13 +457,13 @@ static uint32_t status_number(const char *line, const char *key)
     return *field == ' ' ? value : 0u;
 }
 
-static void sample_controller_status(void)
+static void sample_controller_status(const struct owner_observation *sample)
 {
     struct control_observation next = {0};
     struct stat named, opened;
     char line[R27_CONTROLLER_STATUS_LIMIT + 1u];
-    unsigned owner = (unsigned)r14_focus_load(&core.controller_pid);
-    if (!owner || !observation_owner_start || lstat(CONTROL_STATUS, &named) || !S_ISREG(named.st_mode))
+    unsigned owner = (unsigned)sample->pid;
+    if (!owner || !sample->start || lstat(CONTROL_STATUS, &named) || !S_ISREG(named.st_mode))
         goto done;
     int fd = open(CONTROL_STATUS, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
@@ -245,9 +479,9 @@ static void sample_controller_status(void)
         memcmp(line + size - (sizeof(end) - 1), end, sizeof(end) - 1))
         goto done;
     line[size] = 0;
-    if (!r27_observer_matches_parent(line, boot_hex, owner, observation_owner_start))
+    if (!r27_observer_matches_parent(line, boot_hex, owner, sample->start))
         goto done;
-    next.owner_epoch = r14_focus_load(&core.controller_epoch);
+    next.owner_epoch = sample->epoch;
     next.child = status_number(line, " child=");
     next.child_start = process_start(next.child);
     next.route_coid = status_number(line, " coid=");
@@ -269,12 +503,16 @@ static void report(int fd, const char *state, int child, int failure)
         return;
     char buffer[1536];
     uint32_t gen = r14_focus_load(&core.generation);
-    sample_controller_status();
+    pthread_mutex_lock(&observation_lock);
+    struct owner_observation sample = owner_status;
+    pthread_mutex_unlock(&observation_lock);
+    sample_controller_status(&sample);
     uint32_t command_at = r14_focus_load(&core.focus_request.stamp_ms);
     uint32_t now = aa_ring_now_ms();
 #if AA_PROTOCOL_EXPERIMENTAL
     struct aa_protocol_observation protocol;
-    aa_companion_protocol_observation(&protocol);
+    uint32_t next_valid, next_changed;
+    aa_companion_protocol_snapshot(&protocol, &next_valid, &next_changed);
 #endif
     int length = snprintf(buffer, sizeof(buffer),
                           "aa_live_source state=%s boot=%s direct=1 ms=%u pid=%u bootstrap_pid=%d error=%d "
@@ -285,7 +523,8 @@ static void report(int fd, const char *state, int child, int failure)
                           "credit_failed=%u credit_error=%d "
                           "self_start=%llu bootstrap_start=%llu focus_owner=%u focus_start=%llu "
                           "focus_owner_epoch=%u focus_error=%u first_focus_error=%u first_focus_error_ms=%u "
-                          "focus_command_age_ms=%u ",
+                          "focus_command_age_ms=%u aa_end=%x/%x/%x/%x aa_rv=%x/%x/%x "
+                          "aa_own=%x/%x/%x aa_opri=%d/%d/%d/%d aa_owait=%d ",
                           state, boot_hex, (unsigned)now, (unsigned)core.pid, child, failure,
                           (unsigned)gen, (unsigned)r14_focus_load(&core.last_generation),
                           (unsigned)r14_focus_load(&core.setup_binding),
@@ -303,11 +542,17 @@ static void report(int fd, const char *state, int child, int failure)
                           (int)(int32_t)r14_focus_load(&core.credit_error),
                           (unsigned long long)observation_self_start,
                           (unsigned long long)observation_child_start,
-                          (unsigned)r14_focus_load(&core.controller_pid),
-                          (unsigned long long)observation_owner_start,
-                          (unsigned)r14_focus_load(&core.controller_epoch),
-                          focus_error, focus_first_error, (unsigned)focus_first_error_ms,
-                          (unsigned)r27_observer_age_ms(now, command_at));
+                          (unsigned)sample.pid, (unsigned long long)sample.start,
+                          (unsigned)sample.epoch, sample.error, sample.first, (unsigned)sample.first_ms,
+                          (unsigned)r27_observer_age_ms(now, command_at),
+                          (unsigned)r14_focus_load(&core.endings[0]), (unsigned)r14_focus_load(&core.endings[1]),
+                          (unsigned)r14_focus_load(&core.endings[2]), (unsigned)r14_focus_load(&core.endings[3]),
+                          (unsigned)r14_focus_load(&core.main_returns), (unsigned)r14_focus_load(&core.release_retries),
+                          (unsigned)r14_focus_load(&core.dispatch_count),
+                          (unsigned)sample.max_gap, (unsigned)sample.max_check,
+                          (unsigned)r14_focus_load(&core.stale_age_ms),
+                          sample.policy, sample.priority_before, sample.priority_after,
+                          sample.priority_error, sample.wait_error);
     static const char trailer[] = "observer_short=0 end=1 complete=1\n";
     if (length <= 0 || (size_t)length > sizeof(buffer) - sizeof(trailer))
         return;
@@ -408,7 +653,7 @@ static void report(int fd, const char *state, int child, int failure)
 #if AA_PROTOCOL_EXPERIMENTAL
     int trace_length = snprintf(buffer + length, available,
                                 "aa_req=%u/%u/%d aa_rsp=%u/%u/%u/%02x%02x%02x%02x%02x%02x "
-                                "aa_open=%u/%u aa_nav=%x/%x/%x/%x/%x aa_nrej=%x/%04x ",
+                                "aa_open=%u/%u aa_nav=%x/%x/%x/%x/%x aa_nrej=%x/%04x aa_nd=%x/%x ",
                                 (unsigned)protocol.sequence, (unsigned)protocol.request_done,
                                 protocol.request_result, (unsigned)protocol.response_seen,
                                 (unsigned)protocol.response_size, (unsigned)protocol.native_accepted,
@@ -419,12 +664,48 @@ static void report(int fd, const char *state, int child, int failure)
                                 (unsigned)protocol.nav_count[0], (unsigned)protocol.nav_count[1],
                                 (unsigned)protocol.nav_count[2], (unsigned)protocol.nav_count[3],
                                 (unsigned)protocol.nav_count[4], (unsigned)protocol.nav_rejected,
-                                (unsigned)protocol.last_rejected_kind);
-    if (trace_length >= 0 && (size_t)trace_length < available)
+                                (unsigned)protocol.last_rejected_kind,
+                                (unsigned)next_valid, (unsigned)next_changed);
+    if (trace_length >= 0 && (size_t)trace_length < available) {
+        available -= (size_t)trace_length;
         length += trace_length;
+    } else {
+        short_report = 1;
+    }
+#endif
+
+    /* The existing collector bounds this entire status line. Keep each display's
+     * focus observations as one optional group. The queue is local to GAL. */
+    unsigned main_request = r14_focus_load(&video_focus[R14_FOCUS_MAIN].request_mode_reason);
+    unsigned cluster_request = r14_focus_load(&video_focus[R14_FOCUS_CLUSTER].request_mode_reason);
+    unsigned main_out = r14_focus_load(&video_focus[R14_FOCUS_MAIN].queued_mode_unsolicited);
+    unsigned cluster_out = r14_focus_load(&video_focus[R14_FOCUS_CLUSTER].queued_mode_unsolicited);
+    int video_focus_length = snprintf(buffer + length, available,
+        "aa_vf_bound=%u aa_vf_main=%x/%u/%u/%x/%x/%u/%u aa_vf_cluster=%x/%u/%u/%x/%x/%u/%u ",
+        (unsigned)r14_focus_load(&video_focus_observer_ready),
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_MAIN].requests), main_request & 0xffu, main_request >> 8,
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_MAIN].queued),
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_MAIN].rejected), main_out & 0xffu, main_out >> 8,
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_CLUSTER].requests), cluster_request & 0xffu, cluster_request >> 8,
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_CLUSTER].queued),
+        (unsigned)r14_focus_load(&video_focus[R14_FOCUS_CLUSTER].rejected), cluster_out & 0xffu, cluster_out >> 8);
+    if (video_focus_length >= 0 && (size_t)video_focus_length < available) {
+        available -= (size_t)video_focus_length;
+        length += video_focus_length;
+    } else {
+        short_report = 1;
+    }
+
+    /* Control-channel focus differs from the two video foci above. */
+    int navigation_focus_length = snprintf(buffer + length, available, "aa_nf=%x/%x/%x/%u ",
+        (unsigned)r14_focus_load(&navigation_focus.native_queued),
+        (unsigned)r14_focus_load(&navigation_focus.projected_queued),
+        (unsigned)r14_focus_load(&navigation_focus.rejected),
+        (unsigned)r14_focus_load(&navigation_focus.last_queued_mode));
+    if (navigation_focus_length >= 0 && (size_t)navigation_focus_length < available)
+        length += navigation_focus_length;
     else
         short_report = 1;
-#endif
 
     memcpy(buffer + length, trailer, sizeof(trailer));
     if (short_report)
@@ -474,7 +755,6 @@ static void *supervisor(void *unused)
     int child = 0;
     int error = 0;
     observation_self_start = process_start(core.pid);
-    struct focus_mapping focus = {0};
     if (disable_requested())
         goto finish;
     if (aa_ring_create(&map, AA_RING_INPUT_PATH, core.boot, AA_RING_INPUT_SLOTS,
@@ -492,7 +772,9 @@ static void *supervisor(void *unused)
         goto finish;
     }
     observation_child_start = process_start((uint32_t)child);
-    pthread_t worker, ack_worker;
+    init_owner_wake();
+    core.refresh_owner = refresh_owner;
+    pthread_t worker, ack_worker, owner_worker;
     if (dispatch_credit) {
         error = pthread_create(&ack_worker, NULL, credit_worker, NULL);
         if (error)
@@ -501,6 +783,14 @@ static void *supervisor(void *unused)
     error = pthread_create(&worker, NULL, lifecycle, NULL);
     if (error) {
         r14_source_core_disable(&core);
+        if (dispatch_credit)
+            (void)pthread_join(ack_worker, NULL);
+        goto kill_child;
+    }
+    error = pthread_create(&owner_worker, NULL, observe_owner, NULL);
+    if (error) {
+        r14_source_core_disable(&core);
+        (void)pthread_join(worker, NULL);
         if (dispatch_credit)
             (void)pthread_join(ack_worker, NULL);
         goto kill_child;
@@ -536,7 +826,6 @@ static void *supervisor(void *unused)
             observation_child_start = process_start((uint32_t)child);
             next_report = 0;
         }
-        sample_focus(&focus, now);
         if (!next_report || (int32_t)(now - next_report) >= 0) {
             uint32_t gen = r14_focus_load(&core.generation);
             const char *state = !child ? "retry_wait" : !gen ? "waiting" :
@@ -547,7 +836,12 @@ static void *supervisor(void *unused)
         sleep_ms(SUPERVISOR_INTERVAL_MS);
     }
     r14_source_core_disable(&core);
+    pthread_mutex_lock(&owner_lock);
+    if (owner_wake_ready)
+        (void)pthread_cond_signal(&owner_wake);
+    pthread_mutex_unlock(&owner_lock);
     (void)pthread_join(worker, NULL);
+    (void)pthread_join(owner_worker, NULL);
     if (dispatch_credit)
         (void)pthread_join(ack_worker, NULL);
     goto finish;
@@ -556,7 +850,8 @@ kill_child:
     while (waitpid((pid_t)child, NULL, 0) < 0 && errno == EINTR)
         ;
 finish:
-    close_focus_page(&focus);
+    if (owner_wake_ready)
+        (void)pthread_cond_destroy(&owner_wake);
     r14_focus_store(&accepting, 0u);
     report(status, error ? "failed" : "finished", child, error);
     if (status >= 0)
@@ -634,6 +929,11 @@ void r14_direct_setup(uint32_t binding)
 void r14_direct_lost(uint32_t binding)
 {
     r14_source_core_lost(&core, binding);
+}
+
+int r14_direct_main_focus(uint32_t binding, unsigned mode)
+{
+    return r14_direct_accepting() && r14_source_core_main_focus(&core, binding, mode);
 }
 
 void r14_direct_dispatch(uint32_t binding, int (*set_focus)(int))

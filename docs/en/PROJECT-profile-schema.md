@@ -23,7 +23,15 @@ Routine new variants/regions using the same input format do not require recompil
 
 In `build.json`, `video_profile` sets the default ID. The optional `video_profiles` list names allowed IDs and includes the default. In the packaged `MANIFEST.json`, `video_profiles` lists the defaults and `video_profile_choices` lists the options shipped for each HU. HU identification remains independent.
 
+`video-profiles/aid-10.json` defines the portable build’s encoder, input and composition parameters. The `aid-10` installer choice uses the same layout for all supported head units. Nonportable builds for comparison against historical artifacts use the legacy video backend.
+
 In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
+
+## Optional compass binding
+
+The boolean `compass` in `build.json` defaults to `false`. Only the NAR to EU MU0883 factory variant `17264` may enable it. Selection is checked against the profile ID and target identity. It selects a compass-enabled Java build and a pinned external early helper; it does not change HU identification or video permissions. The same selection applies to both AID geometries. [Profile input details](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md)
+
+`diagnostics.json` defines `previous-recovery` as an optional source in both diagnostic modes. Its fixed logical path resolves only to the mod’s two bounded persistent slots. [Record and collection](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md#persistent-recovery-record)
 
 ## Backup and update
 

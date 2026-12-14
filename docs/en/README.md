@@ -4,6 +4,7 @@
 
 - [Compatibility matrix by head unit, AID and mod version](PROJECT-compatibility-matrix.md)
 - [Installation, updates, removal and diagnostics](PROJECT-user-guide.md)
+- [Release notes for 0.0.7](PROJECT-release-0.0.7.md)
 - [0.0.6 release notes](PROJECT-release-0.0.6.md)
 - [0.0.4 release notes](PROJECT-release-0.0.4.md)
 - [Validation reports](PROJECT-validation-summary.md)
@@ -22,7 +23,7 @@
 The reference unit is `MST2_EU_VW_P0879D`, MU `0879`, factory variant `17263` (EU). Some chapters also describe shared components or compare the MU0883 adapter.
 
 1. [CRC32 and SystemManager integrity checks](HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md)
-2. [Identity, factory variant and software region](HU-MST2-Delphi-MU0879-02-identity-and-variants.md)
+2. [How to identify your head unit: manufacturer, class, software and factory Variant](PROJECT-hu-identification.md)
 3. [QNX startup, VIP, NavSD and RAM preparation](HU-MST2-Delphi-MU0879-03-startup-and-navsd.md)
 4. [Android Auto video, navigation guidance and media](HU-MST2-Delphi-MU0879-04-aa-video-guidance-and-media.md)
 5. [Reference profile file map and source locations](HU-MST2-Delphi-MU0879-05-package-file-map.md)

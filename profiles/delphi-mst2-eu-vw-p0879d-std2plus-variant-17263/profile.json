@@ -162,7 +162,7 @@
       "path": "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "payload": "payload/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "mode": "0755",
-      "sha256": "b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981",
+      "sha256": "b6d859c19c5cebd6500c42031420423f87ad8c9d5c10ebcc2f4c7b7e62718703",
       "description": "NavSD Java map, navigation, media and artwork classes"
     },
     {

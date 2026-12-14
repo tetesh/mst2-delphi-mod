@@ -6,6 +6,7 @@ import java.util.zip.CRC32;
  * of physical CM/MAP completion. No filesystem, threads or native subscriptions.
  */
 public final class NavVideoLease {
+ private static final int TIMED_TTL_MS=1500;
  public interface Output {void state(boolean a,boolean c,boolean m,boolean t,boolean capable);}
  private final long nonce;private final Output out;
  private long lastTime,lastSequence,expires,lastToken,lastEpoch;
@@ -100,7 +101,7 @@ public final class NavVideoLease {
   if(peer!=expectedNonce||serial(b)==0)return false;
   int flags=b[4]&255,ttl=u16(b,28);
    if((flags&~31)!=0||ttl<100||ttl>3000)return false;
-   if(timed(b)&&(ttl!=500||epoch(b)==0||observation(b)<0||observation(b)>Long.MAX_VALUE-500))return false;
+   if(timed(b)&&(ttl!=TIMED_TTL_MS||epoch(b)==0||observation(b)<0||observation(b)>Long.MAX_VALUE-TIMED_TTL_MS))return false;
   if((flags&2)!=0&&(flags&1)==0)return false;
   if((flags&4)!=0&&(flags&3)!=3)return false;
   if((flags&16)!=0&&(flags&1)==0)return false;

@@ -35,6 +35,8 @@ struct aa_protocol_observation {
     uint32_t nav_rejected, last_rejected_kind;
 };
 void aa_companion_protocol_observation(struct aa_protocol_observation *);
+void aa_companion_protocol_snapshot(struct aa_protocol_observation *, uint32_t *valid,
+                                    uint32_t *changed);
 #endif
 #endif
 

@@ -242,6 +242,7 @@ static unsigned ns_pending_registration;
 static int ns_cd_sent, ns_f0_sent, ns_cm_sent;
 static enum nav_event ns_lease_recv(unsigned src,const U8*p,unsigned n){
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ ns_owner_notice(src,p,n);
  int removing=ns_cm_lifecycle.phase==NAV_CM_REMOVE_PENDING;
 #endif
  if(perm_enabled&&nav_cm_receive(&ns_cm_lifecycle,src,p,n)){
@@ -431,7 +432,7 @@ static void ns_poll(unsigned slice,struct ns_ev*o){
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
  ns_owner_service();
 #endif
- void*m=g.sal_recv(slice);struct msg_view v={0,0,0,0};struct gfx_view ev;
+ void*m=perm_client_receive(slice);struct msg_view v={0,0,0,0};struct gfx_view ev;
  if(!m){ns_source_tick();return;} /* idle tick: pending completions never
                                   * wait for unrelated traffic (P1-2) */
  if(!msg_read(m,&v)){slog("recv unreadable msg",0,0,0);return;}
@@ -545,7 +546,7 @@ static unsigned ns_hold(unsigned ms){
   ns_owner_service();
 #endif
   if(ns_leg_abort()||g_clock_bad||now_ms()-start>=ms||(nr_enabled&&nr_requested&&(!nr_state.pending_cm||(nr_state.flags&2))))break;
-  void*m=g.sal_recv(200);struct msg_view v={0,0,0,0};struct gfx_view ev;
+  void*m=perm_client_receive(200);struct msg_view v={0,0,0,0};struct gfx_view ev;
   if(!m){ns_source_tick();continue;}
   if(!msg_read(m,&v)){slog("hold unreadable msg",0,0,0);continue;}
   if(v.event!=1435||v.source!=34){slog("hold non-daemon event",v.event,"src",v.source);continue;}
@@ -590,7 +591,7 @@ static void ns_cm_cleanup_step(void){
  if(!perm_enabled||!perm_cleanup_route()||perm_d6_unsettled||perm_cleanup_unknown)return;
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
  ns_owner_bind_graph();
- if(!ns_owner_d6_quiet()||ns_owner_tick()!=CMOC_STATE_BOUND||
+ if(ns_owner.unsolicited||ns_owner.reset_serial||!ns_owner_d6_quiet()||ns_owner_tick()!=CMOC_STATE_BOUND||
     !ns_owner.graph_bound||ns_owner.event)return;
 #endif
  U8 frame[29];size_t size=nav_cm_remove(&ns_cm_lifecycle,frame,sizeof frame);
@@ -661,6 +662,7 @@ static int ns_lease_unresolved(void)
 static int ns_cleanup_pending(void)
 {
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ if(perm_enabled&&ns_owner.reset_serial&&!ns_owner.reset_closed&&!ns_reset_ready(0))return 1;
  if(perm_enabled&&ns_owner.graph&&ns_released&&!ns_owner.confirmed)return 1;
 #endif
  return ns_pending_registration || ns_lease_unresolved() ||
@@ -876,7 +878,7 @@ static int navsd_session(void){
   if(!perm_enabled)nav_lease_set_u32(&ns_lease,tp_alloc_u32(ns_profile,ns_token));
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
   if(perm_enabled&&(!ns_owner_prepare()||perm_leg_command()!=AA_PERM_ALLOW)){
-   ns_lease=(struct nav_lease){0};
+   ns_lease.state=NAV_IDLE; /* No F0A. Keep the PREPARE correlation until cleanup. */
    outcome=20;
    goto done;
   }
@@ -884,7 +886,7 @@ static int navsd_session(void){
   U8 f[40];size_t n=nav_allocate_frame(&ns_lease,f,sizeof f);
   int sent=n&&(ns_mutating_send(34,7,1435,f,(U)n)==1);
   if(!n&&perm_enabled){
-   ns_lease=(struct nav_lease){0};
+   ns_lease.state=NAV_IDLE; /* No F0A. Keep the PREPARE correlation until cleanup. */
    outcome=20;
    goto done;
   }
@@ -1011,6 +1013,9 @@ static int navsd_finish_session(int outcome){
 #if defined(NAV_FULL_IMAGE)
  if(perm_enabled){
   if(d6_parked[D6_REGISTRATION].active)g_registered=1;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if(g_registered)ns_owner.d6_registered=1;
+#endif
   drop_registration_now();
  }
 #endif
@@ -1299,14 +1304,34 @@ static int navsd_permanent(void){
     ns_cleanup_step(&last,0);
     continue;
    }
-   if(ns_cleanup_pending() || !perm_cleanup_route()){
-    ns_cleanup_step(&last,command.state&AA_PERM_ROUTE);
+   if(closing==1){
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    ns_owner_service();
+#endif
+    if(ns_cleanup_pending() || !perm_cleanup_route()){
+     ns_cleanup_step(&last,command.state&AA_PERM_ROUTE);
+     continue;
+    }
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if(!ns_owner_disarm()){
+     ns_cleanup_step(&last,command.state&AA_PERM_ROUTE);
+     continue;
+    }
+#endif
+    if((last==24||last==28)&&ns_lease.state==NAV_IDLE&&ns_released)
+     last=ns_lease.late?27:23;
+    last=navsd_finish_session(last);
+    closing=2; /* F01 is one-shot. Wait for registry removal on this route. */
+   }
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+   ns_owner_service();
+   if(ns_owner.reset_serial&&!ns_owner.fault&&!perm_cleanup_unknown&&!ns_reset_ready(1)){
+    struct ns_ev old;
+    ns_poll(100,&old);
     continue;
    }
-   if((last==24||last==28)&&ns_lease.state==NAV_IDLE&&ns_released)
-    last=ns_lease.late?27:23;
+#endif
    closing=0;
-   last=navsd_finish_session(last);
    /* NAV_FAILED follows only a correlated terminal refusal or release
     * failure. A refused F0A owns nothing; an unproven release blocks. */
    int lease_resolved=(ns_lease.state==NAV_IDLE&&(!ns_ever_owned||ns_released))||
@@ -1319,8 +1344,17 @@ static int navsd_permanent(void){
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
    unsigned cross_child_retire=!quarantine&&navsd_cross_child_retire();
    if(!quarantine&&!ns_owner_clean()){
-    quarantine=1;
     retire_ready=0;
+    /* A reset, torn response or heartbeat gap can first become visible
+     * on this final read. F01 is already submitted. Recheck only the
+     * terminal proof on the same route, never replay the unregister. */
+    if(!ns_owner.fault&&perm_cleanup_route()){
+     struct ns_ev old;
+     closing=2;
+     ns_poll(100,&old);
+     continue;
+    }
+    quarantine=1;
    }
 #endif
    if(quarantine){
@@ -1404,7 +1438,7 @@ static int navsd_permanent(void){
   quarantine=1;
   if(ns_cleanup_pending())last=ns_lease.state==NAV_WAIT_LATE||
      ns_lease.state==NAV_ALLOCATING?28:24;
-  navsd_finish_session(last);
+  if(closing==1&&!ns_cleanup_pending())navsd_finish_session(last);
  }
  if(!parent_shutdown&&retire_ready&&!ns_abort&&!g_clock_bad&&
     (uint32_t)getppid()==perm_parent&&navsd_parked_exit(AA_PERM_TERMINAL,last_generation))

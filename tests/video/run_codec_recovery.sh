@@ -38,3 +38,14 @@ fi
     "$@" -pthread $(pkg-config --libs libavcodec libavutil) -o "$output/test_codec_recovery"
 "$output/test_codec_recovery" "$output/phone-1.h264" \
     "$output/phone-2.h264" "$output/phone-3.h264" "$output/phone-4.h264"
+"$output/test_codec_recovery" "$output/phone-1.h264" \
+    "$output/phone-2.h264" "$output/phone-3.h264" "$output/phone-4.h264" reject-stop
+
+# Real process, supervisor, pipes and lease. Only worker replies are scripted.
+"${CC:-cc}" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -DHWVE_WORKER_DIAGNOSTICS=1 -I"$hardware" -I"$codec" \
+    "$root/tests/video/test_hwve_late.c" "$hardware/hwve.c" "$hardware/ve_trace.c" \
+    "$hardware/annexb.c" -o "$output/test_hwve_late"
+for mode in normal frame stop start clean wrong unsafe badstop busy peer9 peer16; do
+    "$output/test_hwve_late" "$output/test_hwve_late" "$output/$mode.lease" "$mode"
+done

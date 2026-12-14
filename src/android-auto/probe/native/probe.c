@@ -70,6 +70,9 @@ static unsigned own_ui, ui_receipt_busy;
 #define VPLAY "_ZN9VideoSink13playbackStartEi"
 #define VMEDIACFG "_ZN9VideoSink24handleMediaConfigurationEi"
 #define VFOCUS "_ZN9VideoSink13setVideoFocusEib"
+#define VFOCUS_REQUEST "_ZN9VideoSink23handleVideoFocusRequestERK29VideoFocusRequestNotification"
+#define VIDEO_VTABLE "_ZTV9VideoSink"
+
 
 enum { VIDEO_ID = 19, INPUT_ID = 20 };
 struct native_shared { unsigned *count; void *object; };
@@ -115,6 +118,8 @@ static vcodec_fn original_vcodec;
 static vplay_fn original_vplay;
 static vmediacfg_fn original_vmediacfg;
 static void (*original_vfocus)(void *, int, _Bool);
+static int (*original_vfocus_request)(void *, const void *);
+static int observe_vfocus_request;
 static video_config add_configuration;
 static void_fn drop, destroy_video, destroy_input;
 static ack_fn acknowledge;
@@ -202,6 +207,7 @@ int video_setup(void *, int) __asm__(VSETUP);
 int video_codeccfg(void *, void *, unsigned) __asm__(VCODEC);
 int video_playstart(void *, int) __asm__(VPLAY);
 int video_mediacfg(void *, int) __asm__(VMEDIACFG);
+int video_focus_request(void *, const void *) __asm__(VFOCUS_REQUEST);
 
 extern void *probe_make_input_callback(void);
 extern void *probe_make_input_callback_quiet(void);
@@ -697,6 +703,47 @@ static int enter_direct_owner(uint32_t token)
             return 1;
     }
     return 0;
+}
+
+static int video_focus_observer_bound(void *library)
+{
+    /* Both pinned Delphi receivers call the callback at sink+0x38 with
+     * mode at request+8 and reason at request+12 iff request+20 bit 2 is set. */
+    static const uint32_t code[] = {
+        0xe92d4010u, 0xe5913014u, 0xe3130004u, 0x03a02000u,
+        0x1591200cu, 0xe5900038u, 0xe5903000u, 0xe5933024u,
+        0xe5911008u, 0xe12fff33u, 0xe3a00001u, 0xe8bd8010u
+    };
+    uintptr_t original = (uintptr_t)original_vfocus_request;
+    const void *const *vtable = dlsym(library, VIDEO_VTABLE);
+    if (!original || (original & 3u) || original_vfocus_request == video_focus_request ||
+        !vtable || vtable[16] != (const void *)video_focus_request)
+        return 0;
+    const volatile uint32_t *words = (const volatile uint32_t *)original;
+    for (unsigned i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+        if (words[i] != code[i])
+            return 0;
+    return 1;
+}
+
+int video_focus_request(void *sink, const void *request)
+{
+    if (!original_vfocus_request || original_vfocus_request == video_focus_request)
+        return 0;
+    if (direct && observe_vfocus_request && request && sink &&
+        __atomic_load_n(&registered, __ATOMIC_ACQUIRE)) {
+        uint32_t token = owner_token();
+        if (aa_owner_is_open(&permanent_owner, token)) {
+            const uint8_t *fields = request;
+            unsigned reason = (fields[20] & 4u) ? fields[12] : 0u;
+            if (sink == video && __atomic_load_n(&direct_cluster_channel, __ATOMIC_ACQUIRE))
+                r14_direct_focus_request_seen(R14_FOCUS_CLUSTER, fields[8], reason);
+            else if (sink == __atomic_load_n(&direct_main_video, __ATOMIC_ACQUIRE) &&
+                     __atomic_load_n(&direct_main_channel, __ATOMIC_ACQUIRE))
+                r14_direct_focus_request_seen(R14_FOCUS_MAIN, fields[8], reason);
+        }
+    }
+    return original_vfocus_request(sink, request);
 }
 
 static int send_secondary_focus(int mode)
@@ -1329,6 +1376,16 @@ static unsigned direct_queue(void *router, unsigned channel, void *data, unsigne
     if (bytes && size >= 2u && channel == 0 && bytes[0] == 0 && bytes[1] == 6 &&
         router == __atomic_load_n(&direct_receiver, __ATOMIC_ACQUIRE))
         return queue_ui_discovery(router, channel, data, size);
+    /* Both Delphi controllers marshal NavFocusNotification as a single
+     * enum field on their control channel. The stock queue owns the bytes. */
+    if (router && router == __atomic_load_n(&direct_receiver, __ATOMIC_ACQUIRE) &&
+        channel == 0 && bytes && size == 4u && bytes[0] == 0 &&
+        bytes[1] == 0x0e && bytes[2] == 0x08 && (bytes[3] == 1u || bytes[3] == 2u)) {
+        const unsigned mode = bytes[3];
+        unsigned result = original_queue(router, channel, data, size);
+        r14_direct_navigation_focus_seen(mode, result == 0);
+        return result;
+    }
     if (bytes && size >= 2u && bytes[0] == 0x80 && bytes[1] == 4 && r14_direct_ack_thread()) {
         /* Only this worker queues secondary credits. Authorize at the stock
          * queue boundary again in case STOP or channel close raced marshaling. */
@@ -1342,11 +1399,17 @@ static unsigned direct_queue(void *router, unsigned channel, void *data, unsigne
         direct_ack.queued = result == 0;
         return result;
     }
-    uint32_t setup = 0, focus = 0;
+    uint32_t setup = 0, focus = 0, main_binding = 0;
+    int matching_indication = bytes && size == 6u && bytes[0] == 0x80 && bytes[1] == 8u &&
+                              bytes[2] == 0x08 && bytes[3] < 128u && bytes[4] == 0x10 && bytes[5] <= 1u;
     int main_ack = 0;
+    int indication_display = -1;
+    unsigned indication_mode = 0, indication_unsolicited = 0;
     if (bytes && size >= 2 && channel && bytes[0] == 0x80 &&
         router == __atomic_load_n(&direct_receiver, __ATOMIC_ACQUIRE)) {
         if (channel == __atomic_load_n(&direct_cluster_channel, __ATOMIC_ACQUIRE)) {
+            if (matching_indication)
+                indication_display = R14_FOCUS_CLUSTER;
             if (size >= 4 && bytes[1] == 3 && bytes[2] == 0x08 && bytes[3] == 2)
                 setup = __atomic_load_n(&direct_setup_seen, __ATOMIC_ACQUIRE);
             if (size >= 6 && bytes[1] == 8 && bytes[2] == 0x08 && bytes[4] == 0x10 &&
@@ -1354,9 +1417,20 @@ static unsigned direct_queue(void *router, unsigned channel, void *data, unsigne
                 focus = bytes[3];
         } else if (channel == __atomic_load_n(&direct_main_channel, __ATOMIC_ACQUIRE)) {
             main_ack = bytes[1] == 4;
+            if (matching_indication) {
+                indication_display = R14_FOCUS_MAIN;
+                main_binding = owner_token();
+            }
         }
     }
+    if (indication_display >= 0) {
+        indication_mode = bytes[3];
+        indication_unsolicited = bytes[5];
+    }
     unsigned result = original_queue(router, channel, data, size);
+    if (indication_display >= 0)
+        r14_direct_focus_indication_seen((enum r14_video_focus_display)indication_display,
+                                         indication_mode, indication_unsolicited, result == 0);
     if (setup && result == 0 && enter_direct_owner(setup)) {
         uint32_t heard = setup;
         if (channel == __atomic_load_n(&direct_cluster_channel, __ATOMIC_ACQUIRE) &&
@@ -1367,6 +1441,18 @@ static unsigned direct_queue(void *router, unsigned channel, void *data, unsigne
     }
     if (focus && result == 0)
         __atomic_store_n(&direct_queued_focus, focus, __ATOMIC_RELEASE);
+    /* A confirmed MAIN return can precede the next MAIN data/ACK. Stay on
+     * the stock queue path, after it has consumed the packet. Only the core's
+     * dispatching gate can enter the secondary setter, including on reentry. */
+    if (main_binding && !result && enter_direct_owner(main_binding)) {
+        if (__atomic_load_n(&registered, __ATOMIC_ACQUIRE) &&
+            router == __atomic_load_n(&direct_receiver, __ATOMIC_ACQUIRE) &&
+            channel == __atomic_load_n(&direct_main_channel, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&direct_cluster_channel, __ATOMIC_ACQUIRE) &&
+            r14_direct_main_focus(main_binding, indication_mode))
+            r14_direct_dispatch(main_binding, send_secondary_focus);
+        aa_owner_leave(&permanent_owner);
+    }
     if (main_ack)
         dispatch_secondary_focus();
     return result;
@@ -1524,6 +1610,9 @@ __attribute__((constructor)) static void load(void)
     original_vplay = dlsym(lib, VPLAY);
     original_vmediacfg = dlsym(lib, VMEDIACFG);
     original_vfocus = dlsym(lib, VFOCUS);
+    original_vfocus_request = dlsym(lib, VFOCUS_REQUEST);
+    observe_vfocus_request = video_focus_observer_bound(lib);
+    r14_direct_focus_observer_ready(observe_vfocus_request);
     add_configuration = dlsym(lib, "_ZN9VideoSink25addSupportedConfigurationEiiiiiii");
     drop = dlsym(lib, "_ZN10shared_ptrI19IVideoSinkCallbacksED1Ev");
     destroy_video = dlsym(lib, "_ZN9VideoSinkD1Ev");

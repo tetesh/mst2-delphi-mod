@@ -2,11 +2,17 @@
 
 [Русский](README.ru.md)
 
-The MU0879 and MU0883 profiles share one `mst2-delphi-mod.jar`. This recipe builds
-it from [Java sources](java/), [ASM generators](bytecode/), [sources for retained
-nested classes](reproducibility/), and [archive metadata](resources/). The
-released artifact has 78 class files at version 47.0 and one manifest. The SHA-256
-is `b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981`.
+The MU0879 and MU0883 profiles use one Java source recipe for
+`mst2-delphi-mod.jar`. It builds from [Java sources](java/), [ASM generators](bytecode/),
+[sources for retained nested classes](reproducibility/), and [archive metadata](resources/).
+The JAR contains class files at version 47.0 and a manifest. The two build modes differ by the optional compass selection.
+
+The builder records the JAR members and SHA-256 in `java-build.json`.
+
+The profile builder chooses the mode; standalone `tools/build_java.py` defaults
+to compass disabled. Heading-provider and CompassInfo serializer references are
+isolated from common map startup. Missing optional classes and optional publication
+linkage errors are covered by `tests/navigation/NavCompassLinkageTest.java`.
 
 ## External inputs
 
@@ -36,7 +42,7 @@ cleanup before restarting.
 `tests/navigation/NavSourceRecoveryTest.java` covers these transitions. The
 stand build with this change was checked on the host and with J9 on ARM/QNX.
 
-The 0.0.6 profiles pair this shared JAR with the corresponding MU0879 or
+The supported profiles pair this shared JAR with the corresponding MU0879 or
 MU0883 startup files. Local stand artifacts belong under the Git-ignored
 `inputs/stand-navsd/` directory.
 

@@ -22,6 +22,7 @@ struct aa_ring {
     _Alignas(AA_RING_ALIGN) uint32_t tail;
     uint32_t completion_sequence;
     struct aa_ring_completion completions[AA_RING_COMPLETION_DEPTH];
+    uint32_t progress_ticket, progress_blocks;
     _Alignas(AA_RING_ALIGN) uint8_t records[];
 };
 
@@ -30,6 +31,9 @@ struct ring_slot {
     uint8_t data[];
 };
 
+_Static_assert(offsetof(struct aa_ring, progress_ticket) == 184 &&
+               offsetof(struct aa_ring, progress_blocks) == 188,
+               "output hint occupies only the former consumer padding");
 _Static_assert(sizeof(struct aa_ring) == 192, "fixed shared ABI header length");
 _Static_assert(AA_RING_COMPLETION_DEPTH == 4u, "four receipts fit the fixed consumer cache line");
 _Static_assert(sizeof(struct ring_slot) == 16, "fixed shared ABI record header length");
@@ -93,6 +97,8 @@ int aa_ring_init(void *memory, size_t length, uint64_t boot, uint32_t producer_p
     __atomic_store_n(&ring->speed_time_hi, 0u, __ATOMIC_RELAXED);
 #endif
     __atomic_store_n(&ring->tail, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->progress_ticket, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->progress_blocks, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->completion_sequence, 0u, __ATOMIC_RELAXED);
     for (unsigned i = 0; i < AA_RING_COMPLETION_DEPTH; ++i) {
         struct aa_ring_completion *entry = &ring->completions[i];
@@ -425,6 +431,55 @@ int aa_ring_peek(const struct aa_ring *ring, struct aa_ring_record *record)
     return AA_RING_OK;
 }
 
+static int active_output_head(const struct aa_ring *ring, uint32_t generation, uint32_t ticket,
+                              struct aa_ring_record *current)
+{
+    return ring && generation && __atomic_load_n(&ring->tail, __ATOMIC_ACQUIRE) == ticket &&
+           __atomic_load_n(&ring->generation, __ATOMIC_ACQUIRE) == generation &&
+           __atomic_load_n(&ring->state, __ATOMIC_ACQUIRE) == AA_RING_ACTIVE &&
+           __atomic_load_n(&ring->cancelled_generation, __ATOMIC_ACQUIRE) < generation &&
+           aa_ring_peek(ring, current) == AA_RING_OK && current->ticket == ticket &&
+           current->generation == generation && current->kind == AA_RING_DATA;
+}
+
+int aa_ring_output_advance(struct aa_ring *ring, const struct aa_ring_record *record,
+                           uint32_t sent_blocks, uint32_t total_blocks)
+{
+    if (!ring || !record || !sent_blocks || sent_blocks >= total_blocks)
+        return AA_RING_INVALID;
+    struct aa_ring_record current;
+    if (!active_output_head(ring, record->generation, record->ticket, &current) ||
+        current.data != record->data || current.kind != record->kind || current.size != record->size)
+        return AA_RING_STALE;
+    /* Single consumer. Reject skips, repeats and recovery of a former
+     * partial record without an observed sequence from its first block. */
+    if (__atomic_load_n(&ring->progress_blocks, __ATOMIC_RELAXED) != sent_blocks - 1u ||
+        (sent_blocks > 1u && __atomic_load_n(&ring->progress_ticket, __ATOMIC_RELAXED) !=
+                             record->ticket))
+        return AA_RING_STALE;
+    __atomic_store_n(&ring->progress_ticket, record->ticket, __ATOMIC_RELEASE);
+    __atomic_store_n(&ring->progress_blocks, sent_blocks, __ATOMIC_RELEASE);
+    return AA_RING_OK;
+}
+
+uint32_t aa_ring_output_progress(const struct aa_ring *ring, uint32_t generation,
+                                 uint32_t ticket, uint32_t total_blocks)
+{
+    struct aa_ring_record current;
+    if (total_blocks < 2u || !active_output_head(ring, generation, ticket, &current) ||
+        __atomic_load_n(&ring->progress_ticket, __ATOMIC_ACQUIRE) != ticket)
+        return 0;
+    uint32_t sent = __atomic_load_n(&ring->progress_blocks, __ATOMIC_ACQUIRE);
+    /* If the sampled count belongs to a later record its release follows
+     * that record's tail advance. Rechecking tag and tail rejects it. A
+     * concurrent ordinary partial advance can only overcharge this AU. */
+    if (!sent || sent >= total_blocks ||
+        __atomic_load_n(&ring->progress_ticket, __ATOMIC_ACQUIRE) != ticket ||
+        __atomic_load_n(&ring->tail, __ATOMIC_ACQUIRE) != ticket)
+        return 0;
+    return sent;
+}
+
 static int consume(struct aa_ring *ring, const struct aa_ring_record *record, uint32_t status)
 {
     if (!ring || !record)
@@ -439,6 +494,9 @@ static int consume(struct aa_ring *ring, const struct aa_ring_record *record, ui
                    record->generation <= __atomic_load_n(&ring->cancelled_generation,
                                                            __ATOMIC_ACQUIRE)))
         return AA_RING_STALE;
+    /* Zero on every retirement, including one-block and discarded records.
+     * An old tag may alias after 2^32 positions, but never its old count. */
+    __atomic_store_n(&ring->progress_blocks, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&ring->tail, record->ticket + 1u, __ATOMIC_RELEASE);
     if (status) {
         uint32_t seq = __atomic_load_n(&ring->completion_sequence, __ATOMIC_RELAXED);

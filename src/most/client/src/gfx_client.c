@@ -62,6 +62,7 @@ static void navsd_cleanup_begin(void);
 static void navsd_cleanup_mode(void);
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
 static void ns_owner_service(void);
+static void ns_owner_notice(unsigned,const U8 *,unsigned);
 static int ns_owner_before_ccf(int read_only);
 static int ns_owner_ccf_unsubmitted(void);
 static int ns_owner_allocator_reply(const U8 *,unsigned);
@@ -179,6 +180,10 @@ static int rate_allows_tx(unsigned value){
 #define RATE2_WAIT_MS    12000u  /* bounded window to reach correlated Rate2 */
 #define RATE_OBS_MS      4000u   /* post-admission rate observation cadence */
 #define RATE_OBS_WAIT_MS 1200u   /* per-Get reply window (wait + observe) */
+#define PERM_RATE_OBS_MS 5000u   /* playing permanent leg */
+#define PERM_RATE_RECHECK_MS 500u
+#define PERM_RATE_MISSES 3u
+#define PERM_RATE_FRESH_MS 13200u /* independent of scheduling or missed Gets */
 #define TX_HOLD_MS       60000u  /* bounded live window after network admission */
 #define POSTTX_RESERVE_MS 8000u  /* post-TX probes + disconnect + unreg tail */
 
@@ -193,6 +198,8 @@ static int rate_allows_tx(unsigned value){
 #define TT_REV_LEASE   7u
 #define TT_REV_EXPIRY  8u
 #define TT_REV_SELECTION 10u /* user/default selected a non-video presentation */
+#define TT_REV_RATE_SILENCE 11u /* three fully elapsed confirmed Get attempts */
+#define TT_REV_RATE_STALE 12u /* last positive status exceeded its validity */
 #define TT_DENIED      9u   /* another gate refused (lease/cm/hmi/nonce) */
 static const char *tt_name(unsigned t) {
     switch (t) {
@@ -206,6 +213,8 @@ static const char *tt_name(unsigned t) {
     case TT_REV_EXPIRY: return "revoked_expiry";
     case TT_DENIED: return "denied";
     case TT_REV_SELECTION: return "revoked_selection";
+    case TT_REV_RATE_SILENCE: return "revoked_rate_silence";
+    case TT_REV_RATE_STALE: return "revoked_rate_stale";
     default: return "none";
     }
 }
@@ -368,6 +377,7 @@ static unsigned g_tx_terminal,g_rev;
 static struct aa_perm_mapping perm_control;
 static uint64_t perm_boot;
 static uint32_t perm_parent, perm_self, perm_generation;
+static unsigned perm_client_loop_at;
 /* perm_drained is the revocation latch. Only perm_cleanup_route authorizes
  * lower cleanup mutation. The two are deliberately independent. */
 static unsigned perm_cleanup_unknown, perm_drained, perm_d6_unsettled, perm_cleanup_only;
@@ -395,6 +405,26 @@ static enum aa_perm_gate perm_command(struct aa_perm_value *command) {
 static void perm_publish(enum aa_perm_phase phase, unsigned detail) {
     aa_perm_write(&perm_control.page->reply,
                   (struct aa_perm_value){perm_generation, phase, now_ms(), detail});
+}
+/* The SAL thread reports only returned receive slices. Do not refresh
+ * PLAYING authority or any phase or mutation record here. */
+static void *perm_client_receive(unsigned slice) {
+    void *message = g.sal_recv(slice);
+    if (!perm_enabled || g_clock_bad || !perm_generation) return message;
+    struct aa_perm_page *page = perm_control.page;
+    if (!aa_perm_matches(page, perm_boot, perm_parent) ||
+        aa_perm_get(&page->child_pid) != perm_self) return message;
+    struct aa_perm_value reply;
+    if (!aa_perm_read(&page->reply, &reply) || reply.generation != perm_generation ||
+        (reply.state != AA_PERM_NEGOTIATING && reply.state != AA_PERM_REVOKED)) return message;
+    /* A diagnostic read failure must not latch the FSM clock error. */
+    uint64_t sampled;
+    if (!nav_monotonic_read(g.clock_gettime, &sampled)) return message;
+    unsigned now = (unsigned)sampled;
+    if (!now || (perm_client_loop_at && (int32_t)(now - perm_client_loop_at) < 1000)) return message;
+    aa_perm_put(&page->child_loop_ms, now);
+    perm_client_loop_at = now;
+    return message;
 }
 static void perm_publish_live(unsigned now) {
     perm_playing_stamp = now;
@@ -541,7 +571,7 @@ static void admit_go(void) {
             navsd_hmi_confirmed() && navsd_selection_permitted() && !navsd_abort_requested()) {
             unsigned now = now_ms();
             if (g_clock_bad || !aa_perm_fresh(now, perm_rate_at,
-                                              3u * RATE_OBS_MS + RATE_OBS_WAIT_MS)) return;
+                                              PERM_RATE_FRESH_MS)) return;
             perm_publish_live(now);
             g_admitted = g_tx_active = 1;
             ns_trace_admit(TRC_ADMIT_GRANTED);
@@ -706,6 +736,7 @@ struct req {
     uint16_t fn;
     struct gfx_pending pend;
     unsigned matched;            /* gfx_reply_matches hits */
+    unsigned wait_expired, rate_silence_exhausted, rate_confirmed;
     unsigned terminal_seen;
     unsigned rate_count,rate_first,rate_last,rate_seen2,rate_sequence;
     unsigned map_retry_veto; /* sticky: 1 clock, 2 abort, 4 lease loss, 8 CM loss */
@@ -792,7 +823,7 @@ static int ns_mutating_send(unsigned app, unsigned tid, unsigned event, const U8
     } else if ((fn == 0xcce || fn == 0xccf) && length >= 24) {
         slot = fn == 0xcce ? MUT_CONNECT : MUT_DISCONNECT;
         record.tag = ((unsigned)p[21] << 8) | p[22];
-        if (fn == D6_DISCONNECT_FUNCTION && g_peer_ok)
+        if (g_peer_ok)
             record.endpoint = (uint32_t)g_peer_node << 16 | g_peer_handle;
     } else if ((fn == 0xf0a && length == 26) || (fn == 0xf0b && length == 27)) {
         const U8 *tag = p + (fn == 0xf0a ? 22 : 23);
@@ -881,6 +912,7 @@ static void map_retry_check(struct req *r) {
  * old evidence into a newly timestamped grant. */
 static int perm_service_playing(void) {
     if (!perm_enabled || !g_tx_active) return 1;
+    if (g_rev) return 0;
     unsigned now = now_ms();
     unsigned reason = 0;
     if (g_clock_bad || navsd_abort_requested() ||
@@ -890,9 +922,10 @@ static int perm_service_playing(void) {
         reason = TT_REV_LEASE;
     else if (!navsd_selection_permitted())
         reason = TT_REV_SELECTION;
-    else if (g_rate_veto || (!g_paused &&
-             !aa_perm_fresh(now, perm_rate_at, 3u * RATE_OBS_MS + RATE_OBS_WAIT_MS)))
+    else if (g_rate_veto)
         reason = TT_REV_RATE;
+    else if (!g_paused && !aa_perm_fresh(now, perm_rate_at, PERM_RATE_FRESH_MS))
+        reason = TT_REV_RATE_STALE;
     else {
         enum aa_perm_gate command = perm_leg_command();
         if (command == AA_PERM_DENY)
@@ -903,6 +936,23 @@ static int perm_service_playing(void) {
     if (!reason) return 1;
     media_revoke(reason);
     return 0;
+}
+
+static int permanent_rate_confirm(void)
+{
+    if (g_rev || perm_drained) return 0;
+    unsigned observed_at = now_ms();
+    if (g_clock_bad) return 0;
+    if (g_tx_active) {
+        /* Prior evidence can expire inside the receive call. */
+        if (!g_paused && !aa_perm_fresh(observed_at, perm_rate_at, PERM_RATE_FRESH_MS)) {
+            media_revoke(TT_REV_RATE_STALE);
+            return 0;
+        }
+        if (!g_peer_ok || perm_leg_command() != AA_PERM_ALLOW) return 0;
+    }
+    perm_rate_at = observed_at;
+    return 1;
 }
 #endif
 
@@ -1059,7 +1109,7 @@ static unsigned collect(unsigned win_ms, struct req *r) {
         if (g_control_rx_returned_at && recv_started - g_control_rx_returned_at > g_control_work_max_ms)
             g_control_work_max_ms = recv_started - g_control_rx_returned_at;
 #endif
-        void *m = g.sal_recv(100u); /* cooperative ANV1 publication at <=100ms */
+        void *m = perm_client_receive(100u); /* cooperative ANV1 publication at <=100ms */
 #ifdef AIDNAV_GFX_CONTROL_PRIORITY
         g_control_rx_returned_at = now_ms();
         g_control_rx_ms = g_control_rx_returned_at - recv_started;
@@ -1148,7 +1198,7 @@ static unsigned collect(unsigned win_ms, struct req *r) {
                         r->rate_count++;r->rate_last=value;r->rate_sequence=g_rate_sequence;
                         if(value==2){
                             r->rate_seen2=1;
-                            if(perm_enabled)perm_rate_at=now_ms();
+                            if (perm_enabled && permanent_rate_confirm()) r->rate_confirmed = 1;
                         }
                         if(value==0)g_rate_zero_sequence=g_rate_sequence;
                         else g_rate_positive_sequence=g_rate_sequence;
@@ -1229,6 +1279,7 @@ static int perm_wait_d6_authority(void)
  * op is always the stage's error op since registration is per-fn.) */
 static int await_reply(unsigned win_ms, struct req *r, unsigned err_op) {
     unsigned t0 = now_ms(), iters = win_ms / RECV_SLICE_MS + 8;
+    r->wait_expired = 0;
     (void)err_op;
     for (unsigned i = 0; i < iters; i++) {
 #if defined(NAV_FULL_IMAGE)
@@ -1250,7 +1301,10 @@ static int await_reply(unsigned win_ms, struct req *r, unsigned err_op) {
         if (r->matched) return 1;
 #endif
         if (g_clock_bad) break;
-        if (now_ms() - t0 >= win_ms) break;
+        if (now_ms() - t0 >= win_ms) {
+            r->wait_expired = !g_clock_bad;
+            break;
+        }
     }
     return 0;
 }
@@ -1524,6 +1578,9 @@ static void d6_cleanup_close_step(void)
 
     /* The single pending close is submitted once. A lost reply keeps
      * that tag active. A late successful CCE uses this same path. */
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (!ns_owner_before_ccf(0)) return;
+#endif
     struct req close = {.fn = 0xccf};
     d6_close_required = 0;
     if (!d6_begin_method(&close)) {
@@ -1559,7 +1616,7 @@ static void permanent_settle_d6(struct req *request)
             d6_close_required = d6_close_needs_presence = perm_d6_unsettled = 1;
             slog("D6_CLOSE_WAIT_PRESENCE", request->fn, "generation", perm_generation);
         }
-        media_revoke(TT_REV_RATE);
+        media_revoke(request->rate_silence_exhausted ? TT_REV_RATE_SILENCE : TT_REV_RATE);
         navsd_cleanup_begin();
         return;
     }
@@ -1573,6 +1630,61 @@ static void permanent_settle_d6(struct req *request)
     (void)request;
 #endif
 }
+
+#if defined(NAV_FULL_IMAGE)
+/* A remote miss requires a sent request and an entire observation window in
+ * the same playing leg. A locally interrupted wait cannot count as silence. */
+static unsigned permanent_rate_recheck(struct req *request, unsigned *misses)
+{
+    if (!request->wait_expired || !g_tx_active || g_rev || perm_drained || g_paused ||
+        !perm_service_playing() || perm_leg_command() != AA_PERM_ALLOW)
+        return PERM_RATE_OBS_MS;
+    ++*misses;
+    slog("D6_RATE_REPLY_MISSING", *misses, "generation", perm_generation);
+    if (*misses < PERM_RATE_MISSES) return PERM_RATE_RECHECK_MS;
+
+    request->rate_silence_exhausted = 1;
+    permanent_settle_d6(request);
+    return PERM_RATE_OBS_MS;
+}
+
+static unsigned permanent_rate_observe(struct req *request, unsigned *misses)
+{
+    if (ctrl_send(GFX_RATE_GET, 0) != 0) return PERM_RATE_RECHECK_MS;
+    if (await_reply(RATE_OBS_WAIT_MS, request, OP_ERROR_PROP)) {
+        if (request->rate_confirmed || g_paused) *misses = 0;
+        else if (!g_rev) return PERM_RATE_RECHECK_MS;
+        return PERM_RATE_OBS_MS;
+    }
+    if (!g_paused) return permanent_rate_recheck(request, misses);
+    permanent_settle_d6(request);
+    return PERM_RATE_OBS_MS;
+}
+
+static void permanent_rate_resume(const struct req *request, unsigned paused_before,
+                                  uint32_t view_before, unsigned *resume_rate2)
+{
+    /* A Get has no per-request echo. Require two separately started Gets
+     * in the same paused view before trusting the second positive. */
+    if (!paused_before || !g_paused || view_before != perm_view_epoch || g_rate_veto ||
+        !request->rate_confirmed || request->rate_count != 1u || request->matched != 1u ||
+        !rate_allows_tx(request->rate_last)) {
+        *resume_rate2 = 0;
+        return;
+    }
+    if (!*resume_rate2) {
+        *resume_rate2 = 1;
+        return;
+    }
+    navram_poll();
+    if (g_tx_active && navsd_hmi_confirmed() && perm_service_playing() &&
+        perm_leg_command() == AA_PERM_ALLOW && aa_perm_fresh(now_ms(), perm_rate_at, RATE_OBS_WAIT_MS)) {
+        g_paused = 0;
+        perm_publish_live(now_ms());
+        slog("MEDIA_RESUME_SLATE", perm_view_epoch, "pause_ms", now_ms() - g_pause_at);
+    }
+}
+#endif
 
 static void release_connection(void) {
 #if defined(NAV_FULL_IMAGE)
@@ -1874,7 +1986,7 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
     }
 
     /* 5. hold until TX completes or deadline, collecting notifications.
-     *    WS-050 post-admission observation: every RATE_OBS_MS a bounded
+     *    WS-050 post-admission observation: a bounded
      *    Get re-samples DataRate; a matched policy-denied value, lease loss,
      *    abort or leg expiry revokes `go` BEFORE any further submit (the
      *    pump polls `go` ~250 ms — unlink is the real revocation; an
@@ -1888,8 +2000,9 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
          * waiting for txdone. WS-041: the long hold exists only when the
          * pump was actually authorized. */
         const unsigned image_wait=g_admitted?TX_HOLD_MS:8000u;
-        unsigned next_obs = now_ms() + (g_paused?500u:RATE_OBS_MS);
-        unsigned resume_rate2 = 0;
+        unsigned playing_observation_ms = perm_enabled ? PERM_RATE_OBS_MS : RATE_OBS_MS;
+        unsigned next_obs = now_ms() + (g_paused ? 500u : playing_observation_ms);
+        unsigned resume_rate2 = 0, rate_misses = 0;
         if (perm_enabled && g_admitted) ns_permanent_playing();
 #else
         const unsigned image_wait=SESSION_DEAD_MS;
@@ -1920,10 +2033,13 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
                 struct req ro = { .fn = 0x402 };
                 unsigned paused_before = g_paused;
                 uint32_t view_before = perm_view_epoch;
+                unsigned observation_delay = playing_observation_ms;
                 if (gfx_pending_begin(&ro.pend, g_app, g_thread, ro.fn,
                                       gfx_ops_for(ro.fn), g_fb)) {
                     g_rj.gets++;
-                    if (ctrl_send(GFX_RATE_GET, 0) == 0 &&
+                    if (perm_enabled) {
+                        observation_delay = permanent_rate_observe(&ro, &rate_misses);
+                    } else if (ctrl_send(GFX_RATE_GET, 0) == 0 &&
                         !await_reply(RATE_OBS_WAIT_MS, &ro, OP_ERROR_PROP)) permanent_settle_d6(&ro);
                     gfx_pending_end(&ro.pend);
                     rate_note(&ro);
@@ -1931,25 +2047,7 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
                     if(ro.e_seen){media_revoke(TT_REV_RATE);break;}
                     if(g_rev)break;
                     if (perm_enabled) {
-                        /* The wire has no per-Get echo. Require Rate2 on two
-                         * separate Gets begun after the pause, so one late
-                         * identical or unsolicited reply cannot reopen it. */
-                        if (!paused_before || !g_paused || view_before != perm_view_epoch ||
-                            g_rate_veto || ro.rate_count != 1u || ro.matched != 1u ||
-                            !rate_allows_tx(ro.rate_last)) {
-                            resume_rate2 = 0;
-                        } else if (!resume_rate2) {
-                            resume_rate2 = 1;
-                        } else {
-                            navram_poll();
-                            if (g_tx_active && navsd_hmi_confirmed() && perm_service_playing() &&
-                                perm_leg_command() == AA_PERM_ALLOW &&
-                                aa_perm_fresh(now_ms(), perm_rate_at, RATE_OBS_WAIT_MS)) {
-                                g_paused = 0;
-                                perm_publish_live(now_ms());
-                                slog("MEDIA_RESUME_SLATE", perm_view_epoch, "pause_ms", now_ms() - g_pause_at);
-                            }
-                        }
+                        permanent_rate_resume(&ro, paused_before, view_before, &resume_rate2);
                     } else if(g_paused && !g_rate_veto && ro.rate_count && rate_allows_tx(ro.rate_last) &&
                        ro.rate_sequence>g_rate_zero_sequence &&
                        g_rate_positive_sequence==ro.rate_sequence) {
@@ -1983,7 +2081,7 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
                         slog("MEDIA_RESUME_RESTART",g_resumes,"pause_ms",now_ms()-g_pause_at);
                     }
                 }
-                next_obs = now_ms() + (g_paused?500u:RATE_OBS_MS);
+                next_obs = now_ms() + (g_paused ? 500u : observation_delay);
             }
             if (persistent_playing && !perm_service_playing()) break;
             if (g_live_map.record && g_admitted && g_tx_active && !g_paused) {

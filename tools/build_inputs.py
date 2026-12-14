@@ -7,6 +7,7 @@ import re
 import shutil
 
 from aa_media_inputs import NATIVE_RECIPES, SDK_LIBRARIES
+from build_helpers import COMPASS_EARLY_HELPER_PIN
 from build_java import INPUT_PINS, JDK_PINS
 from build_video import CM_OWNER_BACKEND, OEM_LIBC_PIN, SDK_PINS
 
@@ -17,9 +18,10 @@ JAVA_FILES = {'oem_api': 'mibhmi-0879.jar', 'jdsi': 'jdsi.jar', 'dsi_api': 'dsii
               'j9_foundation': 'classes.zip', 'asm': 'asm-9.7.jar', 'jdk_home': 'jdk8'}
 ARM_TOOLS = ('ar', 'gcc', 'g++', 'ld', 'nm', 'objcopy', 'ranlib', 'readelf', 'strip')
 ZLIB_PIN = 'b73b04433e5de49c97d470785a1cb6d657d5ccd27f1984504e3b2e120295c77b'
+COMPASS_PROFILE = 'delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264'
 
 
-def adapter_inputs(adapter, target):
+def adapter_inputs(adapter, target, binding=None):
     descriptor = json.loads((adapter / 'adapter.json').read_text())
     if (descriptor['schema'] != 1 or descriptor['mu_version'] != target['mu_version'] or
             descriptor['variant_class'] != target['variant_class']):
@@ -47,6 +49,13 @@ def adapter_inputs(adapter, target):
         raise ValueError(f'{adapter.name}: OEM manifest does not match native recipe {descriptor["native_recipe"]}')
     if bool(reference_pin) != ('reference_oem_input_set' in descriptor):
         raise ValueError(f'{adapter.name}: OEM reference requirement does not match native recipe')
+    compass = binding.get('compass', False) if binding is not None else False
+    if type(compass) is not bool:
+        raise ValueError('compass build selection must be a boolean')
+    if compass and (binding['profile_id'] != COMPASS_PROFILE or target['mu_version'] != '0883' or
+                    target.get('factory_variant_id') != '17264' or target.get('factory_region') != 'NAR'):
+        raise ValueError('compass requires the NAR to EU MU0883 variant 17264 profile')
+    descriptor['compass'] = compass
     return descriptor, pins
 
 
@@ -62,7 +71,7 @@ def release_input_config(args, requirements):
             (descriptor['oem_input_set'], descriptor.get('reference_oem_input_set')) if key}
     compiler = shutil.which('arm-none-eabi-gcc')
     tools = Path(compiler).absolute().parent if compiler else inputs / 'toolchain/bin'
-    return {
+    config = {
         'schema': 1,
         'toolchain_bin': str(tools),
         'qnx_sysroot': str(inputs / 'qnx6'),
@@ -71,7 +80,10 @@ def release_input_config(args, requirements):
         'video': {key + '_archive': str(inputs / 'video' / upstream[key]['filename'])
                   for key in ('ffmpeg', 'x264')},
         'java': {key: str(inputs / 'java' / name) for key, name in JAVA_FILES.items()},
-    }, upstream
+    }
+    if any(descriptor.get('compass') for descriptor, _ in requirements):
+        config['compass_early_helper'] = str(inputs / 'compass/navsd-cold-early')
+    return config, upstream
 
 
 def verify_release_inputs(config, requirements, upstream):
@@ -108,6 +120,8 @@ def verify_release_inputs(config, requirements, upstream):
             reference = path('oem_dirs', descriptor['reference_oem_input_set'])
             if reference:
                 expected.append((reference / 'AndroidAuto', NATIVE_RECIPES[descriptor['native_recipe']][2]))
+    if any(descriptor.get('compass') for descriptor, _ in requirements):
+        expected.append((path('compass_early_helper'), COMPASS_EARLY_HELPER_PIN))
     for candidate, pin in dict.fromkeys(expected):
         if candidate is None:
             continue

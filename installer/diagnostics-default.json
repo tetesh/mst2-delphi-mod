@@ -131,6 +131,16 @@
       "fault_trigger": false
     },
     {
+      "id": "previous-recovery",
+      "group": "video",
+      "path": "/persistence/mst2-delphi-mod/recovery.latest",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 1024,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
       "id": "first-failure",
       "group": "video",
       "path": "/dev/shmem/aa-permanent-native-first-failure",

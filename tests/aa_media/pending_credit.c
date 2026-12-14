@@ -11,16 +11,23 @@ static struct r14_focus_page page;
 static int session;
 static uint32_t now = 100;
 static unsigned ack_calls, projected, native;
-static int inline_frame, concurrent_stop, ack_error, native_result;
+static int inline_frame, concurrent_stop, ack_error, native_result, reject_projection;
+static int inline_return;
 
 static int focus(int mode)
 {
     if (mode == R14_PROJECTED) {
         ++projected;
-        return 1;
+        return !reject_projection;
     }
     assert(mode == R14_NATIVE);
     ++native;
+    if (inline_return) {
+        inline_return = 0;
+        assert(r14_source_core_main_focus(&source, BINDING, R14_PROJECTED));
+        r14_source_core_dispatch(&source, BINDING, now, focus);
+        assert(native == 1); /* Never nest calls to the native setter. */
+    }
     return native_result;
 }
 
@@ -133,6 +140,118 @@ static void dispatch_ack(uint32_t binding)
     r14_source_core_ack(&source, binding, now, ack);
 }
 
+static unsigned rechecks, wake_case;
+static uint32_t wake_clock(void) { return now; }
+static int revalidate(uint32_t generation, uint32_t owner_epoch, uint32_t focus_epoch)
+{
+    assert(generation == 1 && owner_epoch == source.projection_owner_epoch && focus_epoch == 1);
+    if (rechecks++)
+        return 0;
+    /* Already granted input can arrive, but no new credit can be issued. */
+    assert(frame(2));
+    complete(2, AA_RING_PROCESSED);
+    dispatch_ack(BINDING);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(!ack_calls && !native && projected == 1);
+    if (wake_case == 1)
+        request(1, R14_FOCUS);
+    else if (wake_case == 2)
+        request(1, R14_FOCUS_STOP);
+    else if (wake_case == 3) {
+        r14_focus_init(&page, source.boot, OWNER, 501);
+        assert(!r14_source_core_verified_controller(&source, &page, OWNER, 500, ++now));
+    } else if (wake_case == 4)
+        stop(BINDING, session);
+    else if (wake_case == 5)
+        r14_source_core_controller(&source, &page, OWNER, ++now);
+    else if (wake_case == 6)
+        r14_source_core_lost(&source, BINDING);
+    return 0;
+}
+
+static void wake_recheck(unsigned scenario)
+{
+    setup(8);
+    wake_case = scenario;
+    assert(frame(1));
+    complete(1, AA_RING_PROCESSED);
+    source.clock_ms = wake_clock;
+    source.refresh_owner = revalidate;
+    now += scenario == 5 ? R14_FOCUS_TTL_MS + 1u : OWNER_SAMPLE_TTL_MS + 1u;
+    dispatch_ack(BINDING);
+    assert(!ack_calls && !rechecks);
+    r14_source_core_tick(&source, now);
+    assert(rechecks == (scenario == 5 ? 0u : 1u));
+    dispatch_ack(BINDING);
+    if (scenario == 1) {
+        assert(ack_calls == 1 && source.generation == 1 && !source.endings[0]);
+        dispatch_ack(BINDING);
+        assert(ack_calls == 2);
+    } else {
+        if (!scenario) {
+            assert(source.generation == 1 && !source.endings[0] && !ack_calls);
+            now += OWNER_REFRESH_GRACE_MS;
+            r14_source_core_tick(&source, now);
+            /* A valid reply can arrive after retirement and cannot restore it. */
+            request(1, R14_FOCUS);
+            dispatch_ack(BINDING);
+        }
+        unsigned code = source.endings[0] >> 24;
+        assert(!ack_calls && !source.generation && code);
+        if (!scenario) assert(code == R14_END_OWNER_STALE);
+        if (scenario == 2) assert(code == R14_END_STOP);
+        if (scenario == 3) assert(code == R14_END_OWNER_CHANGED);
+        if (scenario == 4) assert(source.phone_stop);
+        if (scenario == 5) assert(code == R14_END_EXPIRED);
+        if (scenario == 6) assert(!source.setup_binding);
+    }
+}
+
+static int observe_stop(uint32_t generation, uint32_t owner_epoch, uint32_t focus_epoch)
+{
+    assert(generation == 1 && owner_epoch == source.projection_owner_epoch && focus_epoch == 1);
+    return 1;
+}
+
+static void wake_incoherent(int stop)
+{
+    setup(8);
+    source.clock_ms = wake_clock;
+    source.refresh_owner = stop ? observe_stop : revalidate;
+    /* No earlier stale read. The observer stops after opening its seqlock
+     * publication, leaving the last accepted FOCUS younger than its TTL. */
+    now += OWNER_SAMPLE_TTL_MS + (stop ? 0u : OWNER_REFRESH_GRACE_MS) + 1u;
+    assert(now - source.focus_sample < R14_FOCUS_TTL_MS);
+    ++source.controller_sequence;
+    r14_source_core_tick(&source, now);
+    assert(!source.generation && source.endings[0] >> 24 == (stop ? R14_END_STOP : R14_END_OWNER_STALE));
+    if (!stop)
+        assert(source.stale_age_ms == OWNER_SAMPLE_TTL_MS + OWNER_REFRESH_GRACE_MS + 1u);
+}
+
+static int finish_admitted_ack(uint32_t binding, uint32_t generation, int ack_session)
+{
+    now += OWNER_SAMPLE_TTL_MS + 1u;
+    return ack(binding, generation, ack_session);
+}
+
+static void wake_inflight_ack(void)
+{
+    setup(8);
+    source.clock_ms = wake_clock;
+    source.refresh_owner = revalidate;
+    assert(frame(1) && frame(2));
+    complete(1, AA_RING_PROCESSED);
+    complete(2, AA_RING_PROCESSED);
+    r14_source_core_ack(&source, BINDING, now, finish_admitted_ack);
+    assert(ack_calls == 1 && source.credit_acks == 1 && r14_source_core_pending(&source, 1) == 1);
+    dispatch_ack(BINDING);
+    assert(ack_calls == 1 && r14_source_core_pending(&source, 1) == 1);
+    request(1, R14_FOCUS);
+    dispatch_ack(BINDING);
+    assert(ack_calls == 2 && !r14_source_core_pending(&source, 1));
+}
+
 static void burst(unsigned depth)
 {
     setup(8);
@@ -197,6 +316,42 @@ static void receipt(int reject)
         assert(!ack_calls && !source.cancelled); /* Processed newer ticket proves nothing. */
 }
 
+static void repeated_rejection(void)
+{
+    setup(8);
+    const unsigned delay[] = {0, 2000, 4000, 8000, 16000, 16000, 0, 2000};
+    for (unsigned i = 0; i < sizeof(delay) / sizeof(*delay); ++i) {
+        if (i == 6) {
+            assert(frame(90));
+            complete(90, AA_RING_PROCESSED);
+            dispatch_ack(BINDING);
+            assert(source.credit_acks == 1);
+        }
+        assert(frame(i + 1));
+        complete(i + 1, AA_RING_REJECTED);
+        dispatch_ack(BINDING);
+        uint32_t failure_at = ++now;
+        r14_source_core_tick(&source, now);
+        assert(!source.generation && source.credit_rejected == i + 1);
+        stop(BINDING, session);
+        if (delay[i]) {
+            now = failure_at + delay[i] - 1u;
+            r14_source_core_tick(&source, now);
+            assert(!source.generation && "Repeated codec failure must back off");
+        }
+        if (i == 7) {
+            r14_source_core_setup(&source, BINDING + 1);
+            r14_source_core_tick(&source, now);
+            assert(source.generation == i + 2 && "New receiver must not inherit a cooldown");
+            return;
+        }
+        now = failure_at + delay[i];
+        r14_source_core_tick(&source, now);
+        assert(source.generation == i + 2);
+        begin(i + 2, SESSION + (int)i + 1);
+    }
+}
+
 static void overflow(unsigned slots, unsigned capacity)
 {
     setup(slots);
@@ -240,6 +395,159 @@ static void lifecycle(void)
     complete(2, AA_RING_PROCESSED);
     dispatch_ack(BINDING);
     assert(ack_calls == 1 && projected == 2);
+}
+
+static int refresh_op;
+
+/* A supervisor publication can complete while the reader samples time.
+ * The old observation must neither expire a renewed grant nor mask STOP. */
+static uint32_t clock_with_publication(void)
+{
+    if (refresh_op >= 0) {
+        int op = refresh_op;
+        refresh_op = -1;
+        if (op == R14_FOCUS) now += 1000;
+        request(1, (uint32_t)op);
+    }
+    return now;
+}
+
+static void focus_publication(int op)
+{
+    setup(8);
+    source.clock_ms = clock_with_publication;
+    refresh_op = op;
+    r14_source_core_tick(&source, now);
+    if (op == R14_FOCUS_STOP) {
+        assert(!source.generation && "STOP published during clock read must be observed");
+        return;
+    }
+    assert(source.generation == 1 && source.focus_sample == now && "renewal must replace stale sample");
+    /* No further publication. An expired owner still revokes a fresh command. */
+    now += 1001;
+    r14_source_core_tick(&source, now);
+    assert(!source.generation);
+}
+
+static void release_recovery(int queued)
+{
+    setup(8);
+    native_result = queued;
+    if (queued)
+        r14_source_core_main_focus(&source, BINDING, R14_NATIVE);
+    request(1, R14_FOCUS_STOP);
+    r14_source_core_tick(&source, ++now);
+    assert(!source.generation && source.projection_generation == 1);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 1 && source.release_queued == (unsigned)queued);
+    native_result = 1;
+    for (unsigned i = 0; i < 10; ++i)
+        r14_source_core_dispatch(&source, BINDING, ++now, focus);
+    assert(native == 1);
+    now += 1000;
+    if (queued) {
+        r14_source_core_main_focus(&source, BINDING + 1, R14_PROJECTED);
+        r14_source_core_dispatch(&source, BINDING, now, focus);
+        assert(native == 1 && "a queued release is not retried on time alone");
+        assert(r14_source_core_main_focus(&source, BINDING, R14_PROJECTED));
+    }
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 2 && source.release_queued && projected == 1);
+    assert(!r14_source_core_main_focus(&source, BINDING, R14_PROJECTED));
+    stop(BINDING, session + 1);
+    stop(BINDING + 1, session);
+    now += 1000;
+    r14_source_core_tick(&source, now);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 2 && !source.generation && !source.phone_stop);
+    stop(BINDING, session);
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2 && source.phone_stop == 1);
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(projected == 1);
+    begin(2, SESSION + 1);
+    assert(projected == 2 && frame(3));
+    r14_source_core_main_focus(&source, BINDING, R14_NATIVE);
+    assert(r14_source_core_main_focus(&source, BINDING, R14_PROJECTED));
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 2 && projected == 2 && source.generation == 2);
+}
+
+static void release_overlap(int before_tick, int fail_repeat)
+{
+    setup(8);
+    native_result = 1;
+    r14_source_core_main_focus(&source, BINDING, R14_NATIVE);
+    if (before_tick) {
+        assert(!frame_at(1, 0) && source.generation == source.cancelled);
+    } else {
+        request(1, R14_FOCUS_STOP);
+        r14_source_core_tick(&source, ++now);
+        inline_return = 1;
+    }
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 1 && source.release_queued);
+    if (before_tick) {
+        assert(r14_source_core_main_focus(&source, BINDING, R14_PROJECTED));
+        r14_source_core_tick(&source, now);
+    }
+    assert(!source.generation && source.projection_generation == 1 && !source.phone_stop);
+    now += 499;
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 1);
+    native_result = !fail_repeat;
+    r14_source_core_dispatch(&source, BINDING, ++now, focus);
+    assert(native == 2);
+    now += 500;
+    native_result = 1;
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    assert(native == 2u + (unsigned)fail_repeat);
+    r14_source_core_tick(&source, ++now);
+    assert(!source.generation && !source.phone_stop && projected == 1);
+    stop(BINDING, session);
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2 && source.phone_stop == 1);
+}
+
+static void release_limit(void)
+{
+    setup(8);
+    request(1, R14_FOCUS_STOP);
+    r14_source_core_tick(&source, ++now);
+    for (unsigned i = 0; i < 10; ++i) {
+        r14_source_core_dispatch(&source, BINDING, now, focus);
+        now += 500;
+    }
+    assert(native == 3 && !source.release_queued && source.release_retries == 2);
+    assert(source.endings[0] >> 24 == R14_END_STOP);
+    assert(!source.generation && source.projection_generation == 1);
+    stop(BINDING, SESSION);
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2);
+}
+
+static void failed_first_projection(void)
+{
+    size_t size = aa_ring_size(8, 64);
+    source.boot = 123;
+    source.pid = PID;
+    source.ring = aligned_alloc(64, (size + 63) & ~(size_t)63);
+    assert(source.ring && aa_ring_init(source.ring, size, source.boot, PID, 8, 64, now) == AA_RING_OK);
+    r14_focus_init(&page, source.boot, OWNER, 500);
+    r14_source_core_setup(&source, BINDING);
+    r14_source_core_tick(&source, ++now);
+    request(1, R14_FOCUS);
+    reject_projection = 1;
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    r14_source_core_tick(&source, ++now);
+    assert(source.focus_failed == 1 && !source.generation && !source.projection_generation);
+    native_result = 1;
+    r14_source_core_dispatch(&source, BINDING, now, focus);
+    r14_source_core_tick(&source, ++now);
+    assert(source.generation == 2 && !source.phone_stop && !source.media_generation);
+    reject_projection = 0;
+    begin(2, SESSION);
+    assert(projected == 2 && source.focuses == 1);
 }
 
 static void stop_race(void)
@@ -336,12 +644,32 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "burst3")) burst(3);
     else if (!strcmp(argv[1], "burst4-inline")) burst(4);
     else if (!strcmp(argv[1], "config-gaps")) config_gaps();
+    else if (!strcmp(argv[1], "wake-stale")) wake_recheck(0);
+    else if (!strcmp(argv[1], "wake-renew")) wake_recheck(1);
+    else if (!strcmp(argv[1], "wake-stop")) wake_recheck(2);
+    else if (!strcmp(argv[1], "wake-wrong-start")) wake_recheck(3);
+    else if (!strcmp(argv[1], "wake-phone-stop")) wake_recheck(4);
+    else if (!strcmp(argv[1], "wake-expired")) wake_recheck(5);
+    else if (!strcmp(argv[1], "wake-lost")) wake_recheck(6);
+    else if (!strcmp(argv[1], "wake-incoherent")) wake_incoherent(0);
+    else if (!strcmp(argv[1], "wake-incoherent-stop")) wake_incoherent(1);
+    else if (!strcmp(argv[1], "wake-inflight-ack")) wake_inflight_ack();
     else if (!strcmp(argv[1], "rejected")) receipt(1);
+    else if (!strcmp(argv[1], "repeat-rejected")) repeated_rejection();
     else if (!strcmp(argv[1], "wrong-ticket")) receipt(0);
     else if (!strcmp(argv[1], "failed-ack")) failed_ack();
     else if (!strcmp(argv[1], "credit-overflow")) overflow(8, 4);
     else if (!strcmp(argv[1], "ring-overflow")) overflow(2, 2);
     else if (!strcmp(argv[1], "lifecycle")) lifecycle();
+    else if (!strcmp(argv[1], "focus-renew")) focus_publication(R14_FOCUS);
+    else if (!strcmp(argv[1], "focus-stop")) focus_publication(R14_FOCUS_STOP);
+    else if (!strcmp(argv[1], "release-retry")) release_recovery(0);
+    else if (!strcmp(argv[1], "main-return")) release_recovery(1);
+    else if (!strcmp(argv[1], "return-before-tick")) release_overlap(1, 0);
+    else if (!strcmp(argv[1], "return-inline")) release_overlap(0, 0);
+    else if (!strcmp(argv[1], "return-retry")) release_overlap(0, 1);
+    else if (!strcmp(argv[1], "release-limit")) release_limit();
+    else if (!strcmp(argv[1], "failed-projection")) failed_first_projection();
     else if (!strcmp(argv[1], "stop-race")) stop_race();
     else if (!strcmp(argv[1], "input-gap-timing")) input_gap_timing();
     else if (!strcmp(argv[1], "ring-abi")) ring_abi();

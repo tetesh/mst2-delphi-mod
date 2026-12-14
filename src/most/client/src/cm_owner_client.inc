@@ -11,7 +11,9 @@ static struct {
  struct cmoc_record request;
  uint32_t serial, epoch, valid_at, last_event, last_event_epoch;
  uint32_t source, sink, slot, event, requester, tag, method;
- unsigned graph, graph_bound, retired, confirmed, fault, presence, remove_seen;
+ unsigned graph, graph_bound, retired, confirmed, fault, presence, remove_seen, disarmed;
+ unsigned terminal_before_reset;
+ unsigned reset_epoch, reset_serial, allocation_version, external, d6_registered, reset_closed, unsolicited;
 } ns_owner;
 
 static void ns_owner_abort(unsigned reason){
@@ -71,7 +73,8 @@ static int ns_owner_new_request(unsigned action,unsigned flags){
 static int ns_owner_publish(void){
  uint32_t *f=ns_owner.request.field;
  f[CMOC_F_STAMP_MS]=now_ms();
- f[CMOC_F_CM_PHASE]=ns_cm_lifecycle.phase;
+ if(f[CMOC_F_ACTION]!=CMOC_ACTION_RECONCILE&&f[CMOC_F_ACTION]!=CMOC_ACTION_FINISH)
+  f[CMOC_F_CM_PHASE]=ns_cm_lifecycle.phase;
  if(!cmoc_lane_write(&ns_owner.map.page->request,&ns_owner.request)){
   ns_owner_abort(CMOC_ERROR_EXHAUSTED);
   return 0;
@@ -94,6 +97,8 @@ static int ns_owner_lease_same(void){
  return r[CMOC_F_GENERATION]==perm_generation&&r[CMOC_F_CONTEXT]==g_ctx&&
         r[CMOC_F_TOKEN]==ns_token&&ns_lease.context==g_ctx&&ns_lease.token==ns_token&&
         r[CMOC_F_ALLOC_WORD]==ns_lease.alloc_u32&&r[CMOC_F_INSTANCE]==ns_lease.local_instance&&
+        (!(r[CMOC_F_FLAGS]&CMOC_ALLOCATED)||(r[CMOC_F_HANDLE]==ns_lease.handle&&
+          r[CMOC_F_LABEL]==ns_lease.label&&r[CMOC_F_WIDTH]==ns_lease.width))&&
         (!ns_owner.graph||(r[CMOC_F_HANDLE]==ns_lease.handle&&r[CMOC_F_LABEL]==ns_lease.label&&
          r[CMOC_F_WIDTH]==ns_lease.width&&r[CMOC_F_CM_BUILD_TAG]==ns_cm_lifecycle.build_tag&&
          r[CMOC_F_CM_REMOVE_TAG]==ns_cm_lifecycle.remove_tag&&
@@ -165,12 +170,15 @@ static int ns_owner_graph_response(const uint32_t *f){
  return 1;
 }
 
+#include "cm_reset_client.inc"
+
 /* Only a current snapshot authorizes work. A torn snapshot or an
  * outstanding request transition confers no authority during that turn. */
 static unsigned ns_owner_tick(void){
  uint32_t *r=ns_owner.request.field;
  unsigned action=r[CMOC_F_ACTION];
  if(!perm_enabled||!action||action==CMOC_ACTION_CLOSE||ns_owner.fault)return 0;
+ if(ns_owner.disarmed)return CMOC_STATE_DISARMED;
  if(g_clock_bad||!ns_owner_processes()||
     !cmoc_map_current(&ns_owner.map,ppath(CMOC_PAGE_FILE),&ns_owner.owner)){
   ns_owner_abort(CMOC_ERROR_OWNER);
@@ -184,22 +192,54 @@ static unsigned ns_owner_tick(void){
  struct cmoc_record response;
  uint32_t *f=response.field;
  if(!cmoc_lane_read(&ns_owner.map.page->response,&response)||f[CMOC_F_SERIAL]<r[CMOC_F_SERIAL]){
-  if(!aa_perm_fresh(now_ms(),ns_owner.valid_at,CMOC_TTL_MS))ns_owner_abort(CMOC_ERROR_ROUTE);
+  if(!aa_perm_fresh(now_ms(),ns_owner.valid_at,CMOC_TTL_MS))ns_owner_late();
   return 0;
  }
  if(f[CMOC_F_SERIAL]!=r[CMOC_F_SERIAL]||f[CMOC_F_ACTION]!=action||
-    !cmoc_identity_same(&ns_owner.request,&response)||!f[CMOC_F_OWNER_EPOCH]||
+    !cmoc_identity_same(&ns_owner.request,&response)||
+    (!f[CMOC_F_OWNER_EPOCH]&&action!=CMOC_ACTION_DISARM)||
     (ns_owner.epoch&&f[CMOC_F_OWNER_EPOCH]!=ns_owner.epoch)){
   ns_owner_abort(CMOC_ERROR_EPOCH);
   return 0;
  }
  uint32_t now=now_ms();
  if(!aa_perm_fresh(now,f[CMOC_F_STAMP_MS],CMOC_TTL_MS)){
-  ns_owner_abort(CMOC_ERROR_ROUTE);
+  ns_owner_late();
   return 0;
  }
  if(f[CMOC_F_STATE]==CMOC_STATE_FAULT||f[CMOC_F_ERROR]){
   ns_owner_abort(f[CMOC_F_ERROR]?f[CMOC_F_ERROR]:CMOC_ERROR_OPERATION);
+  return 0;
+ }
+ if(f[CMOC_F_STATE]==CMOC_STATE_NATIVE_REVOKED){
+  if(f[CMOC_F_FLAGS]||!f[CMOC_F_ALLOC_VERSION]||ns_owner.reset_serial||
+     (ns_owner.allocation_version&&ns_owner.allocation_version!=f[CMOC_F_ALLOC_VERSION])){
+   ns_owner_abort(CMOC_ERROR_MUTATION);return 0;
+  }
+  ns_owner.allocation_version=f[CMOC_F_ALLOC_VERSION];
+  ns_owner.epoch=f[CMOC_F_OWNER_EPOCH];
+  if(!ns_owner.unsolicited){ns_owner.unsolicited=1;ns_owner_revoke();}
+  ns_owner.valid_at=now;
+  return 0;
+ }
+ if(action==CMOC_ACTION_DISARM){
+  if(f[CMOC_F_STATE]!=CMOC_STATE_DISARMED||f[CMOC_F_FLAGS]!=r[CMOC_F_FLAGS]||
+     f[CMOC_F_OWNER_EPOCH]!=ns_owner.epoch||f[CMOC_F_CM_PHASE]!=r[CMOC_F_CM_PHASE]||
+     f[CMOC_F_RESET_SERIAL]||f[CMOC_F_RESET_EPOCH]||f[CMOC_F_ALLOC_VERSION]){
+   ns_owner_abort(CMOC_ERROR_MUTATION);
+   return 0;
+  }
+  ns_owner.disarmed=1;
+  return CMOC_STATE_DISARMED;
+ }
+ if(f[CMOC_F_STATE]==CMOC_STATE_RESET_WAIT || f[CMOC_F_STATE]==CMOC_STATE_RESET_CLEAR ||
+    f[CMOC_F_STATE]==CMOC_STATE_RESET_CLOSED){
+  if(!ns_reset_response(f)){ns_owner_abort(CMOC_ERROR_MUTATION);return 0;}
+  ns_owner.valid_at=now;
+  return f[CMOC_F_STATE];
+ }
+ if(ns_owner.reset_serial || f[CMOC_F_RESET_SERIAL] || f[CMOC_F_RESET_EPOCH]){
+  ns_owner_abort(CMOC_ERROR_EPOCH);
   return 0;
  }
  if(f[CMOC_F_STATE]==CMOC_STATE_NONE&&!(f[CMOC_F_FLAGS]&CMOC_VALID)){
@@ -244,16 +284,19 @@ static int ns_owner_prepare(void){
  unsigned started=now_ms();
  for(unsigned turn=0;turn<=CMOC_WAIT_MS/100u;++turn){
   if(ns_owner_tick()==CMOC_STATE_BOUND)return 1;
+  if(ns_owner.reset_serial)return 0;
   if(ns_owner.fault||ns_leg_abort()||now_ms()-started>=CMOC_WAIT_MS)break;
   struct ns_ev event;
   ns_poll(100,&event);
  }
- ns_owner_abort(CMOC_ERROR_OPERATION);
+ /* A denied PREPARE submitted no F0A. Revoke this attempt, keeping an
+  * unchanged process able to report a delayed first observation. */
+ ns_owner_revoke();
  return 0;
 }
 
 static void ns_owner_bind_graph(void){
- if(!ns_owner.epoch||ns_owner.fault)return;
+ if(!ns_owner.epoch||ns_owner.fault||ns_owner.reset_serial)return;
  uint32_t *f=ns_owner.request.field;
  if(!ns_owner.graph){
   if(ns_lease.state!=NAV_OWNED||ns_cm_lifecycle.phase!=NAV_CM_LIVE)return;
@@ -265,7 +308,7 @@ static void ns_owner_bind_graph(void){
   ns_owner.graph=1;
   if(!ns_owner_new_request(CMOC_ACTION_BIND,CMOC_GRAPH))return;
  }
- if(f[CMOC_F_ACTION]==CMOC_ACTION_BIND&&ns_owner_tick()&&
+ if(f[CMOC_F_ACTION]==CMOC_ACTION_BIND&&ns_owner_tick()&&!ns_owner.reset_serial&&
     ns_owner_new_request(CMOC_ACTION_SERVICE,CMOC_GRAPH)) (void)ns_owner_publish();
 }
 
@@ -275,7 +318,9 @@ static void ns_owner_service(void){
 }
 
 static int ns_owner_forward(void){
- return ns_owner.request.field[CMOC_F_ACTION]==CMOC_ACTION_SERVICE&&ns_owner.graph_bound&&ns_owner_tick()==CMOC_STATE_BOUND&&!ns_owner.event;
+ return !ns_owner.unsolicited&&!ns_owner.reset_serial&&
+        ns_owner.request.field[CMOC_F_ACTION]==CMOC_ACTION_SERVICE&&ns_owner.graph_bound&&
+        ns_owner_tick()==CMOC_STATE_BOUND&&!ns_owner.event;
 }
 
 static int ns_owner_wait_graph(void){
@@ -343,10 +388,17 @@ static int ns_owner_d6_quiet(void){
  * presence to the first outstanding CCF. */
 static int ns_owner_before_ccf(int read_only){
  unsigned state=ns_owner_tick();
- if(!ns_owner.graph_bound||!state)return 0;
- if(!ns_owner.event)return state==CMOC_STATE_BOUND;
+ if(ns_owner.reset_serial){
+  int connected;
+  if(!ns_owner.graph_bound || state!=CMOC_STATE_RESET_CLEAR || !ns_reset_request(0) ||
+     !g_registered || !ns_owner_old_method(MUT_CONNECT,0xcceu,&connected) || !connected ||
+     !ns_owner_ccf_unsubmitted() || !perm_cleanup_route())return 0;
+ }else{
+  if(!ns_owner.graph_bound||!state||ns_owner.unsolicited)return 0;
+  if(!ns_owner.event)return state==CMOC_STATE_BOUND;
  if(ns_owner.method!=CMOC_AUTOMATIC||state!=CMOC_STATE_CM_RETIRED||ns_owner.confirmed)
   return 0;
+ }
  if(!ns_owner.presence||(!d6_close_needs_presence&&
     now_ms()-d6_close_probe_at>=PROBE_WAIT_MS)){
   ns_owner.presence=1;
@@ -358,15 +410,52 @@ static int ns_owner_before_ccf(int read_only){
 }
 
 static int ns_owner_release_allowed(void){
- if(!ns_owner_d6_quiet())return 0;
- if(!ns_owner.graph&&(ns_cm_lifecycle.phase==NAV_CM_NONE||
-     ns_cm_lifecycle.phase==NAV_CM_BUILD_FAILED))return 1;
+ if(!ns_owner_d6_quiet() || ns_owner.reset_serial || ns_owner.unsolicited)return 0;
  unsigned state=ns_owner_tick();
+ if(!ns_owner.graph&&(ns_cm_lifecycle.phase==NAV_CM_NONE||
+     ns_cm_lifecycle.phase==NAV_CM_BUILD_FAILED))return state==CMOC_STATE_BOUND;
  return (state==CMOC_STATE_CM_RETIRED&&ns_owner.method==CMOC_AUTOMATIC&&!ns_owner.confirmed)||
         (state==CMOC_STATE_RELEASE_OK&&ns_owner.method==CMOC_OWN_REMOVE);
 }
 
+static int ns_reset_ready(int finishing){
+ if(!ns_owner.reset_serial || !ns_reset_request(finishing))return 0;
+ unsigned state=ns_owner_tick();
+ if(state==CMOC_STATE_RESET_CLEAR && d6_close_required && !d6_parked_count &&
+    ns_owner_ccf_unsubmitted()){
+  struct release_record conn;
+  if(release_read(&perm_control.page->mutation[MUT_CONNECT],&conn)&&
+     conn.generation==perm_generation&&conn.context==g_ctx&&conn.function==0xcceu&&
+     conn.tag&&conn.state==ACKED&&conn.result==9u)
+   d6_close_required=perm_d6_unsettled=0; /* No submitted Disconnect to cancel. */
+ }
+ if(!ns_owner_d6_quiet() || !perm_cleanup_route())return 0;
+ if(finishing){
+  if(state!=CMOC_STATE_RESET_CLOSED)return 0;
+  ns_owner.reset_closed=1;
+  if(ns_owner.graph)ns_owner.confirmed=1;
+  return 1;
+ }
+ if(state!=CMOC_STATE_RESET_CLEAR)return 0;
+ if(ns_lease.state==NAV_OWNED){
+  /* The owner observed the stock destruction of this exact allocation.
+   * MUT_RELEASE stays untouched. No F0B was sent on this path. */
+  ns_owner.external=1;
+  ns_released=1;
+  ns_lease.state=NAV_IDLE;
+  slog("CM_RESET_NATIVE_RELEASE",ns_lease.handle,"generation",perm_generation);
+ }
+ if(ns_owner.graph)ns_owner.retired=ns_owner.confirmed=1;
+ if(ns_cm_lifecycle.phase==NAV_CM_LIVE||ns_cm_lifecycle.phase==NAV_CM_REMOVE_FAILED){
+  ns_cm_lifecycle.phase=NAV_CM_RETIRED;
+  (void)ns_reset_request(0);
+  return 0;
+ }
+ return nav_cm_quiet(&ns_cm_lifecycle);
+}
+
 static void ns_owner_reconcile(void){
+ if(ns_owner.reset_serial){(void)ns_reset_ready(0);return;}
  if(!perm_enabled||!ns_owner.graph||!ns_released||ns_lease.state!=NAV_IDLE||
     ns_owner.fault||!perm_cleanup_route())return;
  struct release_record released;
@@ -395,15 +484,35 @@ static void ns_owner_reconcile(void){
  }
 }
 
+/* Do not leave an armed PREPARE across idle, even if a bounded wait
+ * ended before its first positive response. No graph can be disarmed. */
+static int ns_owner_disarm(void){
+ uint32_t *r=ns_owner.request.field;
+ if(!r[CMOC_F_ACTION]||ns_owner.graph||ns_owner.reset_serial||ns_owner.disarmed)return 1;
+ if(!perm_cleanup_route()||ns_owner.fault||!ns_owner_d6_quiet())return 0;
+ if(r[CMOC_F_ACTION]!=CMOC_ACTION_DISARM){
+  unsigned flags=CMOC_PREPARE;
+  if(ns_ever_owned){
+   if(!ns_released||ns_lease.state!=NAV_IDLE)return 0;
+   flags|=CMOC_ALLOCATED|CMOC_RELEASE_CONFIRMED;
+   r[CMOC_F_HANDLE]=ns_lease.handle;r[CMOC_F_WIDTH]=ns_lease.width;r[CMOC_F_LABEL]=ns_lease.label;
+  }
+  if(!ns_owner_new_request(CMOC_ACTION_DISARM,flags))return 0;
+ }
+ return ns_owner_tick()==CMOC_STATE_DISARMED;
+}
+
 static int ns_owner_clean(void){
  if(!perm_enabled)return 1;
+ if(ns_owner.reset_serial)return ns_owner.reset_closed&&!ns_owner.fault&&perm_cleanup_route()&&
+        ns_owner_tick()==CMOC_STATE_RESET_CLOSED;
  if(!ns_owner.graph)return !ns_owner.fault;
  return ns_owner_tick()==CMOC_STATE_CM_RETIRED&&ns_owner.confirmed&&
         ns_cm_lifecycle.phase==NAV_CM_RETIRED&&perm_cleanup_route();
 }
 
 static void ns_owner_close_leg(void){
- if(ns_owner.request.field[CMOC_F_ACTION]&&!ns_owner.fault&&
+ if(ns_owner.request.field[CMOC_F_ACTION]&&!ns_owner.fault&&!ns_owner.reset_serial&&!ns_owner.disarmed&&
     ns_owner_new_request(CMOC_ACTION_CLOSE,ns_owner.graph?(CMOC_GRAPH|ns_owner.method):CMOC_PREPARE))
   (void)ns_owner_publish();
 }
@@ -414,5 +523,8 @@ static void ns_owner_reset(void){
  ns_owner.source=ns_owner.sink=ns_owner.slot=ns_owner.event=0;
  ns_owner.requester=ns_owner.tag=ns_owner.method=0;
  ns_owner.graph=ns_owner.graph_bound=ns_owner.retired=ns_owner.confirmed=0;
- ns_owner.fault=ns_owner.presence=ns_owner.remove_seen=0;
+ ns_owner.fault=ns_owner.presence=ns_owner.remove_seen=ns_owner.disarmed=0;
+ ns_owner.terminal_before_reset=0;
+ ns_owner.reset_epoch=ns_owner.reset_serial=ns_owner.allocation_version=ns_owner.external=0;
+ ns_owner.d6_registered=ns_owner.reset_closed=ns_owner.unsolicited=0;
 }

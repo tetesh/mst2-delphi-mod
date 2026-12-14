@@ -39,6 +39,11 @@ common="$project/src/common"
 "$output/test_disconnect_ack"
 "$output/test_tx_timing"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -I"$transport" -I"$common" -I"$sender" \
+    "$here/test_pes_retry.c" "$sender/permanent_media.c" "$common/bounded_ring.c" \
+    "$transport/r16_ts.c" -o "$output/test_pes_retry"
+"$output/test_pes_retry"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -D_POSIX_C_SOURCE=200809L "-DAID_VIDEO_800X480=$aid12" \
     -I"$codec" -I"$transport" -I"$common" -I"$sender" \
     "$here/test_transport.c" "$codec/r16_engine.c" "$transport/r16_ts.c" \
@@ -53,6 +58,17 @@ test "$(wc -c < "$output/transport.yuv" | tr -d ' ')" = "$frame_bytes"
 test "$(wc -c < "$output/transport.ts" | tr -d ' ')" = 281248
 echo "PASS FFmpeg decoded the same $geometry picture from the 44-block TS and direct AU"
 if [ "$aid12" = 0 ]; then
+    "${CC:-cc}" -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+        -DAA_RING_TEST -I"$common" "$here/test_output_progress.c" "$common/bounded_ring.c" \
+        -o "$output/test_output_progress"
+    "$output/test_output_progress"
+    "${CC:-cc}" -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+        -D_POSIX_C_SOURCE=200809L -DAID_VIDEO_800X480=0 \
+        -I"$codec" -I"$transport" -I"$common" -I"$sender" \
+        "$here/test_encode_budget.c" "$codec/r16_engine.c" "$transport/r16_ts.c" \
+        "$common/bounded_ring.c" "$sender/permanent_media.c" -o "$output/test_encode_budget"
+    "$output/test_encode_budget" > "$output/budget.log"
+    echo "PASS downstream block budget, 44-block reserve, busy driver and recovery"
     exit 0
 fi
 "${FFMPEG:-ffmpeg}" -nostdin -loglevel info -xerror -f mpegts -i "$output/slate.ts" \

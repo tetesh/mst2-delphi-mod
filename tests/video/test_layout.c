@@ -15,22 +15,24 @@
 
 #if AID_VIDEO_800X480
 enum {
+    INPUT_W = 800, INPUT_H = 480,
     VISIBLE_W = 800, VISIBLE_H = 480, CODED_W = 800, CODED_H = 480,
-    SOURCE_X = 240, SOURCE_Y = 120, CONTENT_W = 800, CONTENT_H = 480,
+    SOURCE_X = 0, SOURCE_Y = 0, CONTENT_W = 800, CONTENT_H = 480,
     DEST_X = 0, DEST_Y = 0, UI_SIDE_INSET = 127
 };
 #else
 enum {
+    INPUT_W = 1280, INPUT_H = 720,
     VISIBLE_W = 1010, VISIBLE_H = 376, CODED_W = 1024, CODED_H = 384,
-    SOURCE_X = 136, SOURCE_Y = 209, CONTENT_W = 1008, CONTENT_H = 302,
-    DEST_X = 2, DEST_Y = 34, UI_SIDE_INSET = 374
+    SOURCE_X = 136, SOURCE_Y = 211, CONTENT_W = 1008, CONTENT_H = 298,
+    DEST_X = 2, DEST_Y = 38, UI_SIDE_INSET = 374
 };
 #endif
 
 static void check_offer(void *video, int resolution, int fps, int margin_width,
                         int margin_height, int dpi, int decoder_depth, int timeout)
 {
-    assert(video == NULL && resolution == 2 && fps == 2);
+    assert(video == NULL && resolution == (AID_VIDEO_800X480 ? 1 : 2) && fps == 2);
     assert(margin_width == 2 * SOURCE_X && margin_height == 2 * SOURCE_Y);
     assert(dpi == 134 && decoder_depth == 3 && timeout == 10000);
 }
@@ -38,27 +40,28 @@ static void check_offer(void *video, int resolution, int fps, int margin_width,
 static void check_discovery(void)
 {
 #if AID_VIDEO_800X480
-    #define CONFIG_BYTES 0x08, 2, 0x10, 2, 0x18, 0xe0, 3, 0x20, 0xf0, 1, 0x28, 0x86, 1
+    #define CONFIG_BYTES 0x08, 1, 0x10, 2, 0x18, 0, 0x20, 0, 0x28, 0x86, 1
     static const uint8_t expected_ui[] = {
-        0x5a, 32, 0x0a, 10, 0x08, 120, 0x10, 120, 0x18, 0xf0, 1, 0x20, 0xf0, 1,
+        0x5a, 22, 0x0a, 0,
         0x12, 8, 0x08, 52, 0x10, 82, 0x18, 127, 0x20, 127,
         0x1a, 8, 0x08, 52, 0x10, 82, 0x18, 127, 0x20, 127,
         0x30, 3,
     };
 #else
-    #define CONFIG_BYTES 0x08, 2, 0x10, 2, 0x18, 0x90, 2, 0x20, 0xa2, 3, 0x28, 0x86, 1
+    #define CONFIG_BYTES 0x08, 2, 0x10, 2, 0x18, 0x90, 2, 0x20, 0xa6, 3, 0x28, 0x86, 1
     static const uint8_t expected_ui[] = {
-        0x5a, 30, 0x0a, 12, 0x08, 0xd1, 1, 0x10, 0xd1, 1, 0x18, 0x88, 1, 0x20, 0x88, 1,
+        0x5a, 30, 0x0a, 12, 0x08, 0xd3, 1, 0x10, 0xd3, 1, 0x18, 0x88, 1, 0x20, 0x88, 1,
         0x12, 6, 0x18, 0xf6, 2, 0x20, 0xf6, 2,
         0x1a, 6, 0x18, 0xf6, 2, 0x20, 0xf6, 2,
         0x30, 3,
     };
 #endif
+    enum { CONFIG_LEN = sizeof((const uint8_t[]){CONFIG_BYTES}) };
     static const uint8_t ids[] = {1, 2, 3, 4};
     static const uint8_t request[] = {
         0, 6,
-        0x0a, 21, 0x08, 1, 0x1a, 17, 0x08, 3, 0x22, 13, CONFIG_BYTES,
-        0x0a, 21, 0x08, 2, 0x1a, 17, 0x08, 3, 0x22, 13, CONFIG_BYTES,
+        0x0a, CONFIG_LEN + 8, 0x08, 1, 0x1a, CONFIG_LEN + 4, 0x08, 3, 0x22, CONFIG_LEN, CONFIG_BYTES,
+        0x0a, CONFIG_LEN + 8, 0x08, 2, 0x1a, CONFIG_LEN + 4, 0x08, 3, 0x22, CONFIG_LEN, CONFIG_BYTES,
         0x0a, 4, 0x08, 3, 0x22, 0,
         0x0a, 4, 0x08, 4, 0x22, 0,
     };
@@ -69,7 +72,7 @@ static void check_discovery(void)
     size_t size = aa_cluster_discovery_ui(request, sizeof(request), response,
                                           sizeof(response), ids, &applied);
     assert(applied && size == sizeof(request) + sizeof(expected_ui) + 6);
-    assert(!memcmp(response, request, 25)); /* Message prefix and complete main video service. */
+    assert(!memcmp(response, request, 12 + CONFIG_LEN)); /* Message prefix and complete main video service. */
     struct aa_cluster_ui_receipt ui = aa_cluster_ui_observe(response, size, ids[1]);
     assert(ui.config_length == sizeof(config) + sizeof(expected_ui));
     assert(!memcmp(ui.config, config, sizeof(config)));
@@ -84,15 +87,26 @@ static uint8_t sample(unsigned plane, unsigned x, unsigned y)
 static void fill_picture(AVFrame *input)
 {
     input->format = AV_PIX_FMT_YUV420P;
-    input->width = 1280;
-    input->height = 720;
+    input->width = INPUT_W;
+    input->height = INPUT_H;
     assert(av_frame_get_buffer(input, 32) == 0);
 
     for (unsigned plane = 0; plane < 3; ++plane) {
         unsigned shift = plane != 0;
-        for (unsigned y = 0; y < (720u >> shift); ++y)
-            for (unsigned x = 0; x < (1280u >> shift); ++x)
+        for (unsigned y = 0; y < (INPUT_H >> shift); ++y)
+            for (unsigned x = 0; x < (INPUT_W >> shift); ++x)
                 input->data[plane][y * input->linesize[plane] + x] = sample(plane, x, y);
+    }
+}
+
+static void check_picture_unchanged(const AVFrame *picture)
+{
+    for (unsigned plane = 0; plane < 3; ++plane) {
+        unsigned shift = plane != 0;
+        const uint8_t *row = picture->data[plane];
+        for (unsigned y = 0; y < (INPUT_H >> shift); ++y, row += picture->linesize[plane])
+            for (unsigned x = 0; x < (INPUT_W >> shift); ++x)
+                assert(row[x] == sample(plane, x, y));
     }
 }
 
@@ -121,7 +135,9 @@ struct hwve {
 static struct hwve fixture;
 
 static unsigned expected_speed;
-static uint8_t ve_input[CODED_W * VISIBLE_H * 3 / 2];
+enum { VE_INPUT_BYTES = CODED_W * VISIBLE_H * 3 / 2, VE_GUARD_BYTES = 16 };
+static uint8_t ve_buffer[VE_GUARD_BYTES + VE_INPUT_BYTES + VE_GUARD_BYTES];
+static uint8_t *const ve_input = ve_buffer + VE_GUARD_BYTES;
 static uint8_t expected_y[VISIBLE_W * VISIBLE_H];
 static uint8_t expected_u[VISIBLE_W * VISIBLE_H / 4], expected_v[VISIBLE_W * VISIBLE_H / 4];
 
@@ -157,6 +173,10 @@ static void check_nv12(unsigned speed)
             assert(row[2 * x] == expected_u[y * VISIBLE_W / 2 + sx]);
             assert(row[2 * x + 1] == expected_v[y * VISIBLE_W / 2 + sx]);
         }
+    }
+    for (unsigned i = 0; i < VE_GUARD_BYTES; ++i) {
+        assert(ve_buffer[i] == 0x5a);
+        assert(ve_input[VE_INPUT_BYTES + i] == 0x5a);
     }
 }
 
@@ -214,12 +234,11 @@ int main(void)
     assert(picture);
 
     assert((unsigned)OUTPUT_CODED_W == CODED_W && (unsigned)OUTPUT_CODED_H == CODED_H);
-    assert(WIDE_W == 1280 && WIDE_H == 720);
+    assert(WIDE_W == INPUT_W && WIDE_H == INPUT_H);
     assert(R22_LAYOUT_UI_SIDE_INSET == UI_SIDE_INSET);
     assert(CONTENT_W - 2 * UI_SIDE_INSET == (AID_VIDEO_800X480 ? 546 : 260));
-    aa_r22_offer_secondary_layout(NULL, check_offer);
-    check_discovery();
     fill_picture(picture);
+    memset(ve_buffer, 0x5a, sizeof(ve_buffer));
 
     const char *stage = NULL;
     enum failure_scope scope;
@@ -248,6 +267,9 @@ int main(void)
     expected_speed = 0;
     assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
 #endif
+    check_picture_unchanged(picture);
+    aa_r22_offer_secondary_layout(NULL, check_offer);
+    check_discovery();
     assert(encoder_close(&worker->codec) == 0);
     av_frame_free(&picture);
     assert(pthread_mutex_destroy(&worker->lock) == 0);

@@ -3,6 +3,16 @@ description: Propose a new feature or an improvement to an existing one.
 title: "[Feature] "
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |-
+        Before submitting, read [How to identify your HU, software version and Variant](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-hu-identification.md),
+        the [Compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md),
+        and the [Installation guide](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-user-guide.md).
+
+        Only the listed Delphi MST2 **STD2 Plus** configurations with Android Auto are supported.
+        **STD2** Standard is unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support.
+        **STD2** Nav and Apple CarPlay are currently unsupported; support may be added later.
   - type: textarea
     id: use_case
     attributes:

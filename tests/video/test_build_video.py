@@ -42,7 +42,8 @@ class BuildInputsTest(unittest.TestCase):
             self.skipTest('requires host libavcodec and libavutil development files')
         source = Path(__file__).with_name('test_layout.c')
         probe = BUILD.PROJECT / 'src/android-auto/probe/native'
-        cases = [(backend, defines, []) for backend, defines in BUILD.VIDEO_BACKEND_FLAGS.items()]
+        cases = [(backend, defines, []) for backend, defines in BUILD.VIDEO_BACKEND_FLAGS.items()
+                 if backend != BUILD.AID10_480P_VIDEO_BACKEND]
         cases.append(('aid-10 overlay', ('-DAID10_SPEED_LIMIT=1',),
                       [BUILD.CODEC / 'speed_sign.c', BUILD.SHARED / 'bounded_ring.c']))
         for backend, defines, extra_sources in cases:
@@ -54,6 +55,19 @@ class BuildInputsTest(unittest.TestCase):
                     '-I', probe, source, BUILD.CODEC / 'h264_annexb_r22.c', probe / 'discovery.c',
                     *extra_sources, '-pthread',
                     *shlex.split(flags.stdout), '-o', executable,
+                ], check=True)
+                subprocess.run([executable], check=True)
+
+    def test_serializes_secondary_offers_for_all_input_layouts(self):
+        source = Path(__file__).with_name('test_discovery.c')
+        probe = BUILD.PROJECT / 'src/android-auto/probe/native'
+        for backend, defines in BUILD.VIDEO_BACKEND_FLAGS.items():
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                executable = Path(tmp) / 'discovery'
+                subprocess.run([
+                    'cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *defines,
+                    '-I', BUILD.SHARED, '-I', probe, source, probe / 'discovery.c',
+                    '-o', executable,
                 ], check=True)
                 subprocess.run([executable], check=True)
 

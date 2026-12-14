@@ -225,7 +225,16 @@ static void navram_poll(void){
   nr_hmi_ready=ready_type==3;nr_hmi_at=ready_now;
 #if defined(AIDNAV_CONTROL_MEASURE) && AIDNAV_CONTROL_MEASURE
   if(nr_hmi_ready){nr_hmi_started=1;nr_control_gap_logged=0;}
-  if(!nr_hmi_ready&&((nr_hmi_started&&g_admitted)||(perm_enabled&&nr_requested))){slog("RAM_ABORT_HMI_FALSE",nr_ready_serial,"reference_age",navram_reference_age(record,ready_now));if(perm_enabled){perm_session_abort=1;clear_own_go();}
+  /* Java publishes explicit false only against a withdrawn, observed
+   * positive lease. A receiver can lose that lease before requesting MAP.
+   * Never rotate an unowned attempt or use an earlier token's reference. */
+  uint32_t ready_ref=((uint32_t)record[20]<<24)|((uint32_t)record[21]<<16)|
+                     ((uint32_t)record[22]<<8)|record[23];
+  int withdrawn=perm_enabled&&!ready_type&&nr_owned_reference_floor&&
+                ready_ref>=nr_owned_reference_floor&&(nr_state.flags&1)&&
+                nr_state.token&&ns_lease.state==NAV_OWNED&&ns_lease.token==nr_state.token&&
+                ns_lease.label==nr_state.label&&ns_lease.width==nr_state.width;
+  if(!nr_hmi_ready&&((nr_hmi_started&&g_admitted)||(perm_enabled&&nr_requested)||withdrawn)){slog("RAM_ABORT_HMI_FALSE",nr_ready_serial,"reference_age",navram_reference_age(record,ready_now));if(perm_enabled){perm_session_abort=1;clear_own_go();}
    else navram_failed();navram_ready_diagnostic(ready_now);return;}
 #else
   if(nr_hmi_started&&!nr_hmi_ready){slog("RAM_ABORT_HMI_FALSE",nr_ready_serial,"reference_age",navram_reference_age(record,ready_now));if(perm_enabled){perm_session_abort=1;clear_own_go();}

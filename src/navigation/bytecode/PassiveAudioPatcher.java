@@ -1,6 +1,6 @@
 import java.nio.file.*;
 import org.objectweb.asm.*;
-/** Adds a passive tap without skipping or changing original dispatcher code. */
+/** Observes Audio49 and the stock DSIBAP disconnect on the dispatcher task. */
 public class PassiveAudioPatcher {
  public static void main(String[] args)throws Exception {
   ClassReader reader=new ClassReader(Files.readAllBytes(Paths.get(args[0])));
@@ -21,7 +21,11 @@ public class PassiveAudioPatcher {
      public void visitCode(){super.visitCode();Label start=new Label(),end=new Label(),caught=new Label(),next=new Label();
       visitTryCatchBlock(start,end,caught,"java/lang/Throwable");visitLabel(start);
       if(kind==0){visitVarInsn(Opcodes.ILOAD,1);visitVarInsn(Opcodes.ILOAD,2);visitMethodInsn(Opcodes.INVOKESTATIC,"aidnav/AudioNativeObserver","observed","(II)V",false);}
-      else visitMethodInsn(Opcodes.INVOKESTATIC,"aidnav/AudioNativeObserver","serviceGone","()V",false);
+      else if(kind==1){
+       visitVarInsn(Opcodes.ALOAD,0);visitVarInsn(Opcodes.ALOAD,1);visitVarInsn(Opcodes.ILOAD,2);
+       visitMethodInsn(Opcodes.INVOKESTATIC,"aidnav/NavHmiUnit","dispatcherServiceUnregistered",
+        "(Lde/vw/mib/asl/api/bap/dispatcher/BAPDispatcher;Ljava/lang/String;I)V",false);
+      }else visitMethodInsn(Opcodes.INVOKESTATIC,"aidnav/AudioNativeObserver","serviceGone","()V",false);
       visitLabel(end);visitJumpInsn(Opcodes.GOTO,next);visitLabel(caught);visitInsn(Opcodes.POP);visitLabel(next);
      }
     };

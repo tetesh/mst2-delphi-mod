@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import struct
 import subprocess
+import tempfile
 import zlib
 
 
@@ -99,9 +100,32 @@ def main():
     core = AA / 'input-source'
     modern = AA / 'modern/native'
     core_sources = [core / 'r14_source_core.c', SRC / 'common/bounded_ring.c']
+    # Exercise the production supervisor without requiring QNX procfs on the host.
+    with tempfile.TemporaryDirectory(dir=out) as directory:
+        shim = Path(directory)
+        (shim / 'sys').mkdir()
+        (shim / 'sys/procfs.h').write_text('#pragma once\n'
+            'typedef struct {unsigned pid,flags; unsigned long long start_time;} procfs_info;\n')
+        (shim / 'devctl.h').write_text('#define DCMD_PROC_INFO 123\nint devctl(int,int,void *,size_t,void *);\n')
+        (shim / 'process.h').write_text('#define P_NOWAIT 1\n'
+            'int spawnve(int,const char*,char *const *,char *const *);\n')
+        owner = compile_host(out, args.cc, 'owner-observation',
+                             [TESTS / 'owner_observation.c', *core_sources], [shim, core])
+        for case in ('late-reply', 'late-observer', 'focus-stop', 'phone-stop', 'lost',
+                     'timed-out', 'owner-exited', 'reused-pid', 'replaced-page'):
+            case_dir = shim / case
+            case_dir.mkdir()
+            subprocess.run([owner, case_dir / 'focus', case_dir / 'status', case_dir / 'end', case],
+                           check=True, timeout=10)
     pending = compile_host(out, args.cc, 'pending-credit', [TESTS / 'pending_credit.c', *core_sources], [core])
-    for case in ('burst2', 'burst3', 'burst4-inline', 'config-gaps', 'rejected', 'wrong-ticket', 'failed-ack',
-                 'credit-overflow', 'ring-overflow', 'lifecycle', 'stop-race', 'ring-abi'):
+    for case in ('burst2', 'burst3', 'burst4-inline', 'config-gaps', 'rejected', 'repeat-rejected', 'wrong-ticket', 'failed-ack',
+                 'wake-stale', 'wake-renew', 'wake-stop', 'wake-wrong-start',
+                 'wake-phone-stop', 'wake-expired', 'wake-lost', 'wake-incoherent',
+                 'wake-incoherent-stop', 'wake-inflight-ack',
+                 'credit-overflow', 'ring-overflow', 'lifecycle', 'stop-race', 'ring-abi',
+                 'focus-renew', 'focus-stop', 'release-retry', 'main-return', 'release-limit',
+                 'return-before-tick', 'return-inline', 'return-retry', 'failed-projection',
+                 'input-gap-timing'):
         subprocess.run([pending, case], check=True, timeout=10)
     focus = compile_host(out, args.cc, 'focus-rebind', [TESTS / 'focus_rebind.c', *core_sources], [core])
     protocol = compile_host(out, args.cc, 'aa17-protocol',

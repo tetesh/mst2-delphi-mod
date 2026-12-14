@@ -5,36 +5,64 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: >-
-        Include only relevant, redacted diagnostic excerpts. Remove VINs, serial
-        numbers, account or phone data, private paths, and keys. Keep full device
-        backups and raw diagnostics off the issue.
+      value: |-
+        Before submitting, read [How to identify your HU, software version and Variant](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-hu-identification.md),
+        the [Compatibility matrix](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-compatibility-matrix.md),
+        and the [Installation guide](https://github.com/tetesh/mst2-delphi-mod/blob/main/docs/en/PROJECT-user-guide.md).
+
+        Only the listed Delphi MST2 **STD2 Plus** configurations with Android Auto are supported.
+        **STD2** Standard is unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support.
+        **STD2** Nav and Apple CarPlay are currently unsupported; support may be added later.
+
+        Share only relevant, redacted device facts or diagnostic excerpts. Remove VINs,
+        serial numbers, account or phone data, private paths, and keys. Keep firmware
+        images, complete device backups, and raw diagnostics off the issue.
   - type: input
     id: version
     attributes:
       label: Mod version or commit
-      placeholder: "For example: v0.0.3"
+      description: Give the exact release tag or full commit hash of the build you used.
+      placeholder: "Release tag (vX.Y.Z) or full commit SHA"
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: hu
     attributes:
-      label: Head unit
-      description: Enter the software train/MU, equipment variant, and factory variant ID. For a build-only issue, describe the host and toolchain instead.
-      placeholder: "MST2_EU_VW_P0879D / MU0879, STD2Plus, 17263"
+      label: Head-unit identity
+      description: Copy the available values from the device report using the identification guide above. Say unknown for missing fields. For build-only or documentation issues, describe the host OS and toolchain instead, or enter N/A.
+      placeholder: |-
+        Model / hardware version (if known):
+        Full software train:
+        MU:
+        Software class:
+        Board variant:
+        Board region (factory):
+        Installed software region:
+        Has the software region changed? (no / yes: from -> to / unknown):
+        HU profile ID (if known):
     validations:
       required: true
   - type: input
     id: aid
     attributes:
       label: Instrument cluster (AID)
-      description: Enter the part number, software and hardware versions if relevant.
+      description: Enter the part number, software and hardware versions if relevant. Say unknown for unavailable versions.
       placeholder: "5NA920790D, SW1701 / HW508"
+  - type: input
+    id: video_profile
+    attributes:
+      label: Video profile (optional)
+      description: Give the selected video profile ID if relevant. If config.ini says auto, include that value and the installed video profile if known.
+      placeholder: "aid-10, aid-12, auto, or unknown"
   - type: textarea
     id: reproduction
     attributes:
       label: Steps, expected result and actual result
-      description: Include the SD slot and config mode for installer issues, or the exact build command for build issues.
+      description: Include the SD slot and relevant config.ini settings for installer issues, or the exact build command for build issues. For intermittent map problems, say what you were doing, such as changing the AID view, starting or stopping a route, or reconnecting the phone.
+      placeholder: |-
+        Steps to reproduce:
+        Expected result:
+        Actual result:
     validations:
       required: true
   - type: input
@@ -42,6 +70,29 @@ body:
     attributes:
       label: Phone and app versions (optional)
       description: Include the phone model, Android and Android Auto versions, the affected app, and whether the connection is wired or wireless if relevant.
+    validations:
+      required: false
+  - type: dropdown
+    id: sd_present
+    attributes:
+      label: Was an SD card inserted when the problem occurred? (optional)
+      options:
+        - "Yes"
+        - "No"
+        - Unknown
+        - Not applicable
+    validations:
+      required: false
+  - type: dropdown
+    id: diagnostics_mode
+    attributes:
+      label: Diagnostics mode when the problem occurred (optional)
+      options:
+        - basic
+        - debug
+        - "off"
+        - Unknown
+        - Not applicable
     validations:
       required: false
   - type: dropdown
@@ -58,6 +109,6 @@ body:
     id: diagnostics
     attributes:
       label: Redacted logs and screenshots (optional)
-      description: Paste the relevant entry.status or error lines. For an intermittent issue, include the approximate time of the failure within the boot. You can also attach a redacted screenshot or short log excerpt.
+      description: Paste the relevant entry.status or error lines. For an intermittent issue, include the approximate time of the failure after boot. You can also attach a redacted screenshot or short log excerpt.
     validations:
       required: false

@@ -57,6 +57,8 @@ static int fake_worker(void)
             memcpy(shared->output, r16_slate_au, rsp.bytes);
             hwve_shared_barrier();
         }
+        if (cmd.op == HWVE_STOP)
+            rsp.stage = HWVE_FINISH;
         if (cmd.measure_timing)
             rsp.worker_reply_sent_ns = rsp.frame == 3 ? rsp.ve_reply_ns - 1 : now_ns();
         assert(write(HWVE_REPLY_FD, &rsp, sizeof(rsp)) == sizeof(rsp));

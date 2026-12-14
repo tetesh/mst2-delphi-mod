@@ -19,6 +19,61 @@ static int read_varint(const unsigned char **data, const unsigned char *end, uin
     return 0;
 }
 
+/* NavigationCurrentPosition.nextStep.distance.meters is field 1 at
+ * each of three levels. Check the complete enclosing wire frames,
+ * including trailing fields, without decoding unrelated destinations.
+ * The diagnostic never controls forwarding or navigation state. */
+int aa17_next_meters(const unsigned char *data, size_t size)
+{
+    if (!data || !size || size > NAV_CAPACITY)
+        return -1;
+    const unsigned char *end = data + size;
+    int meters = -1;
+    for (unsigned level = 0; level < 3; ++level) {
+        const unsigned char *child = NULL, *limit = NULL;
+        int seen = 0;
+        while (data != end) {
+            uint64_t key, value;
+            if (!read_varint(&data, end, &key) || key < 8u || key > UINT32_MAX)
+                return -1;
+            unsigned type = (unsigned)(key & 7u);
+            int wanted = (key >> 3) == 1;
+            if (wanted) {
+                if (seen || type != (level == 2 ? 0u : 2u))
+                    return -1;
+                seen = 1;
+            }
+            if (type == 0) {
+                if (!read_varint(&data, end, &value))
+                    return -1;
+                if (wanted && value <= INT32_MAX)
+                    meters = (int)value;
+                continue;
+            }
+            if (type == 2) {
+                if (!read_varint(&data, end, &value))
+                    return -1;
+            } else if (type == 1 || type == 5) {
+                value = type == 1 ? 8u : 4u;
+            } else {
+                return -1;
+            }
+            if (value > (size_t)(end - data))
+                return -1;
+            if (wanted) {
+                child = data;
+                limit = data + (size_t)value;
+            }
+            data += (size_t)value;
+        }
+        if (!seen)
+            return -1;
+        data = child;
+        end = limit;
+    }
+    return meters;
+}
+
 static int rerouting(const unsigned char *data, size_t size)
 {
     if (!data || !size || size > NAV_CAPACITY)

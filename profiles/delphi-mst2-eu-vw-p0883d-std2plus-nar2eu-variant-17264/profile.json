@@ -153,7 +153,7 @@
       "path": "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "payload": "payload/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "mode": "0755",
-      "sha256": "b5538d34939e748d289a7ce492c97a3af93948b697778f711522606e3f169981",
+      "sha256": "9269c7dc4d49650107b7fc9b55767aeff04520cd92473282a219441fea83e374",
       "description": "NavSD Java map, navigation, media and artwork classes"
     },
     {
@@ -188,7 +188,7 @@
       "path": "/ffs/sbin/navsd-cold-early",
       "payload": "payload/ffs/sbin/navsd-cold-early",
       "mode": "0755",
-      "sha256": "e7c88bd3dda6a06e2aa291cb2c4631fceb1a7dc88b6892b6bbe8e6bc3b6e1809",
+      "sha256": "db3f91bd61198e7edb278b0e1b5ce626b95cf309d8969c27c4c781041b8ff4ad",
       "description": "Proven pre-service runtime helper"
     },
     {

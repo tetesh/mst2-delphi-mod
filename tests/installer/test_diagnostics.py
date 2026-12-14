@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zlib
 
 PROJECT = Path(__file__).resolve().parents[2]
 MIB = 1024 * 1024
@@ -265,6 +266,39 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(index["reason"], "first_fault")
         self.assertEqual(index["fault_source"], "fault")
         self.assertIn(b"cold fault", data)
+
+    def test_previous_recovery_survives_a_torn_newer_slot(self):
+        directory = self.root / "persistence" / "mst2-delphi-mod"
+        directory.mkdir(mode=0o700, parents=True)
+        previous_boot = "0011223344556677"
+        current_boot = "1122334455667788"
+        contents = (f"MST2_RECOVERY_1\nseq={1:016x}\nboot={previous_boot} "
+                    "reason=rate_three_silent_replies\nstage=wait_cleanup\n").encode()
+        record = contents + f"crc32={zlib.crc32(contents):08x}\n".encode()
+        for name, data in (("recovery-0.txt", record),
+                           ("recovery-1.txt", b"MST2_RECOVERY_1\nseq=0000000000000002\n")):
+            slot = directory / name
+            slot.write_bytes(data)
+            slot.chmod(0o600)
+
+        (self.shm / "boot").write_text(current_boot + "\n")
+        (self.shm / "media").write_text("frames=1\n")
+        default = json.loads((PROJECT / "installer" / "diagnostics-default.json").read_text())
+        recovery = next(item for item in default["sources"] if item["id"] == "previous-recovery")
+        self.profile([source("media"), recovery],
+                     bindings={"boot": {"path": "/dev/shmem/boot", "format": "hex16_line"}})
+        for mode, reason in (("basic", "ready"), ("debug", "duration")):
+            with self.subTest(mode=mode):
+                result = self.run_collector(0, mode=mode,
+                                            env=dict(os.environ, DIAGNOSTIC_TEST_ACCELERATE="1"))
+                _, index, blob = self.bundle(result)
+                self.assertEqual((index["boot"], index["reason"]), (current_boot, reason))
+                captured = [entry for entry in index["records"] if entry["id"] == "previous-recovery"]
+                self.assertTrue(captured)
+                for entry in captured:
+                    self.assertEqual(entry["status"], "ok")
+                    self.assertEqual(blob[entry["offset"]:entry["offset"] + entry["bytes"]], record)
+                self.result.unlink()
 
     def test_debug_initial_first_fault_and_final(self):
         (self.shm / "media").write_text("frames=1\n")

@@ -2,9 +2,10 @@
 
 extern void *memcpy(void *, const void *, size_t);
 
-#define OWNER_SAMPLE_TTL_MS 1000u
 #define HEARTBEAT_INTERVAL_MS 100u
 #define AAS2_HEADER_SIZE 40u
+#define RELEASE_RETRY_MS 500u
+#define RELEASE_ATTEMPTS 3u
 
 _Static_assert(__atomic_always_lock_free(4, 0), "source callback requires lock-free words");
 
@@ -36,7 +37,8 @@ static int fresh(uint32_t now, uint32_t stamp, uint32_t ttl)
     return now && stamp && now - stamp <= ttl;
 }
 
-static void cancel(struct r14_source_core *s, uint32_t gen, enum aa_ring_reason reason)
+static void cancel_detail(struct r14_source_core *s, uint32_t gen, enum aa_ring_reason reason,
+                          unsigned detail)
 {
     if (!gen)
         return;
@@ -45,7 +47,7 @@ static void cancel(struct r14_source_core *s, uint32_t gen, enum aa_ring_reason 
     (void)aa_ring_revoke_async(s->ring, gen);
     uint32_t retired = load(&s->cancelled);
     if (gen == load(&s->generation) && gen > retired) {
-        store(&s->cancel_reason, reason);
+        store(&s->cancel_reason, (uint32_t)reason | (detail << 8));
         while (gen > retired &&
                !__atomic_compare_exchange_n(&s->cancelled, &retired, gen, 0,
                                             __ATOMIC_RELEASE, __ATOMIC_RELAXED))
@@ -53,22 +55,34 @@ static void cancel(struct r14_source_core *s, uint32_t gen, enum aa_ring_reason 
     }
 }
 
+static void cancel(struct r14_source_core *s, uint32_t gen, enum aa_ring_reason reason)
+{
+    cancel_detail(s, gen, reason, reason);
+}
+
 void r14_source_core_controller(struct r14_source_core *s, const struct r14_focus_page *page,
                                 uint32_t pid, uint32_t now)
 {
+    (void)r14_source_core_verified_controller(s, page, pid, r14_focus_controller_start(page, s->boot), now);
+}
+
+int r14_source_core_verified_controller(struct r14_source_core *s, const struct r14_focus_page *page,
+                                        uint32_t pid, uint64_t start, uint32_t now)
+{
     struct r14_focus_request request = {0};
-    uint64_t start = r14_focus_controller_start(page, s->boot);
-    if (!now || !start || !pid || r14_focus_controller(page, s->boot) != pid) {
+    int coherent = page && pid && r14_focus_read(page, &request);
+    if (!now || !start || !pid || r14_focus_controller(page, s->boot) != pid ||
+        r14_focus_controller_start(page, s->boot) != start) {
         now = pid = 0;
         start = 0;
+        coherent = 0;
     }
-    int coherent = pid && r14_focus_read(page, &request);
     uint32_t previous = load(&s->controller_pid);
     int changed = previous != pid || s->controller_start != start;
     uint32_t owner_epoch = load(&s->controller_epoch);
     if (changed && owner_epoch == UINT32_MAX) {
         r14_source_core_disable(s);
-        return;
+        return 0;
     }
 
     /* On handover revoke the old video generation before exposing any
@@ -77,7 +91,7 @@ void r14_source_core_controller(struct r14_source_core *s, const struct r14_focu
     __atomic_store_n(&s->controller_sequence, sequence + 1u, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (changed && previous)
-        cancel(s, load(&s->generation), AA_RING_REASON_STOP);
+        cancel_detail(s, load(&s->generation), AA_RING_REASON_STOP, R14_END_OWNER_CHANGED);
     if (changed)
         store(&s->controller_epoch, owner_epoch + 1u);
     s->controller_start = start;
@@ -90,11 +104,16 @@ void r14_source_core_controller(struct r14_source_core *s, const struct r14_focu
     store(&s->focus_request.stamp_ms, request.stamp_ms);
     store(&s->focus_request.command, request.command);
     store(&s->controller_sequence, sequence + 2u);
+    return pid != 0u;
 }
 
-/* -1 is a definitive mismatch/STOP, 0 is a writer in progress. */
-static int command(const struct r14_source_core *s, uint32_t gen, uint32_t now,
-                   struct r14_focus_request *request, uint32_t *owner_epoch)
+struct owner_read {
+    uint32_t sample, age;
+};
+
+/* A negative result rejects authority, zero is a concurrent writer. */
+static int sample_command(const struct r14_source_core *s, uint32_t gen, uint32_t now,
+                          struct r14_focus_request *request, uint32_t *owner_epoch, struct owner_read *owner)
 {
     uint32_t first = load(&s->controller_sequence);
     if (first & 1u)
@@ -108,26 +127,52 @@ static int command(const struct r14_source_core *s, uint32_t gen, uint32_t now,
         load(&s->focus_request.epoch), load(&s->focus_request.stamp_ms),
         load(&s->focus_request.command)
     };
+    /* A delayed clock read can straddle a renewal or STOP. Include it in
+     * the same snapshot as the owner and request before deciding expiry. */
+    if (s->clock_ms)
+        now = s->clock_ms();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (load(&s->controller_sequence) != first)
         return 0;
-    if (s->clock_ms)
-        now = s->clock_ms();
-    if (!pid || !fresh(now, owner_sample, OWNER_SAMPLE_TTL_MS))
-        return -1;
-    if (!coherent)
-        return 0;
-    if (request->source_pid != s->pid || request->generation != gen ||
-        request->command != R14_FOCUS || !request->epoch ||
-        !fresh(now, request->stamp_ms, R14_FOCUS_TTL_MS))
-        return -1;
-    return 1;
+    int owner_fresh = pid && fresh(now, owner_sample, OWNER_SAMPLE_TTL_MS);
+    if (owner) {
+        owner->sample = pid ? owner_sample : 0u;
+        owner->age = pid && now && owner_sample ? now - owner_sample : UINT32_MAX;
+    }
+    if (!pid || !coherent)
+        return owner_fresh ? 0 : -R14_END_OWNER_STALE;
+    if (request->source_pid != s->pid || request->generation != gen || !request->epoch)
+        return -R14_END_TARGET;
+    if (request->command != R14_FOCUS)
+        return -R14_END_STOP;
+    if (!fresh(now, request->stamp_ms, R14_FOCUS_TTL_MS))
+        return -R14_END_EXPIRED;
+    return owner_fresh ? 1 : -R14_END_OWNER_STALE;
+}
+
+static int command(const struct r14_source_core *s, uint32_t gen, uint32_t now,
+                   struct r14_focus_request *request, uint32_t *owner_epoch, struct owner_read *owner)
+{
+    int rc = sample_command(s, gen, now, request, owner_epoch, owner);
+    return rc ? rc : sample_command(s, gen, now, request, owner_epoch, owner);
 }
 
 static int same_projection_owner(const struct r14_source_core *s)
 {
     uint32_t epoch = load(&s->projection_owner_epoch);
     return epoch && epoch == load(&s->controller_epoch) && load(&s->controller_pid);
+}
+
+static int can_wait_for_owner(const struct r14_source_core *s, uint32_t gen,
+                              const struct r14_focus_request *request, uint32_t owner_epoch,
+                              const struct owner_read *owner)
+{
+    return s->refresh_owner && s->clock_ms && owner->sample &&
+           owner->age <= OWNER_SAMPLE_TTL_MS + OWNER_REFRESH_GRACE_MS &&
+           owner_epoch && owner_epoch == load(&s->projection_owner_epoch) &&
+           request->command == R14_FOCUS && request->source_pid == s->pid &&
+           request->generation == gen && request->epoch &&
+           request->epoch == load(&s->projection_epoch);
 }
 
 void r14_source_core_setup(struct r14_source_core *s, uint32_t binding)
@@ -144,9 +189,39 @@ void r14_source_core_lost(struct r14_source_core *s, uint32_t binding)
     uint32_t expected = binding;
     (void)__atomic_compare_exchange_n(&s->setup_binding, &expected, 0u, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    expected = binding;
+    (void)__atomic_compare_exchange_n(&s->main_native_binding, &expected, 0u, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
     uint32_t gen = load(&s->generation);
     if (binding == load(&s->live_binding))
         cancel(s, gen, AA_RING_REASON_DESTROY);
+}
+
+/* Observe accepted MAIN video indications only. They never authorize a
+ * secondary projection or replace the phone's matching STOP. */
+int r14_source_core_main_focus(struct r14_source_core *s, uint32_t binding, unsigned mode)
+{
+    if (!binding || binding != load(&s->setup_binding) || load(&s->disabled))
+        return 0;
+    if (mode == R14_NATIVE) {
+        store(&s->main_native_binding, binding);
+        return 0;
+    }
+    uint32_t previous = binding;
+    if (mode != R14_PROJECTED ||
+        !__atomic_compare_exchange_n(&s->main_native_binding, &previous, 0u, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+        return 0;
+    count(&s->main_returns);
+    uint32_t projected = load(&s->projection_generation);
+    /* A NATIVE call can overlap the return itself, even before the
+     * lifecycle thread clears a cancelled generation. A published attempt
+     * is enough to remember the edge. Dispatch still checks retirement. */
+    if (projected && load(&s->release_attempted) && binding == load(&s->projection_binding) &&
+        projected == load(&s->media_generation) && projected != load(&s->phone_stop) &&
+        projected == load(&s->projection_generation))
+        advance_watermark(&s->release_on_return, projected);
+    return 1;
 }
 
 void r14_source_core_disable(struct r14_source_core *s)
@@ -186,8 +261,9 @@ void r14_source_core_tick(struct r14_source_core *s, uint32_t now)
         (void)aa_ring_connection_publish(s->ring, binding);
     uint32_t projected = load(&s->projection_generation);
     if (gen) {
-        enum aa_ring_reason reason = gen == load(&s->cancelled) ?
-                                     (enum aa_ring_reason)load(&s->cancel_reason) : 0;
+        uint32_t cancelled = gen == load(&s->cancelled) ? load(&s->cancel_reason) : 0;
+        enum aa_ring_reason reason = (enum aa_ring_reason)(cancelled & 0xffu);
+        unsigned detail = cancelled >> 8;
         if (!reason && (!now || load(&s->disabled)))
             reason = AA_RING_REASON_SHUTDOWN;
         if (!reason && binding != load(&s->live_binding))
@@ -195,16 +271,84 @@ void r14_source_core_tick(struct r14_source_core *s, uint32_t now)
         if (!reason && projected == gen) {
             struct r14_focus_request request;
             uint32_t owner_epoch;
-            int result = command(s, gen, now, &request, &owner_epoch);
-            if (!same_projection_owner(s) || result < 0 ||
-                (result > 0 && request.epoch != load(&s->projection_epoch)) ||
-                (result == 0 && !fresh(now, load(&s->focus_sample), R14_FOCUS_TTL_MS)))
-                reason = AA_RING_REASON_STOP;
-            else if (result > 0)
-                store(&s->focus_sample, request.stamp_ms);
+            struct owner_read owner = {0};
+            int result = command(s, gen, now, &request, &owner_epoch, &owner);
+            int recheck_owner = 0;
+            if (result == -R14_END_OWNER_STALE) {
+                store(&s->stale_age_ms, owner.age);
+                recheck_owner = can_wait_for_owner(s, gen, &request, owner_epoch, &owner);
+                if (recheck_owner)
+                    store(&s->projection_owner_sample, owner.sample);
+            } else if (!result && s->clock_ms && s->refresh_owner && same_projection_owner(s)) {
+                now = s->clock_ms();
+                uint32_t previous_sample = load(&s->projection_owner_sample);
+                recheck_owner = !fresh(now, previous_sample, OWNER_SAMPLE_TTL_MS) &&
+                                 fresh(now, previous_sample, OWNER_SAMPLE_TTL_MS + OWNER_REFRESH_GRACE_MS) &&
+                                 fresh(now, load(&s->focus_sample), R14_FOCUS_TTL_MS);
+                owner_epoch = load(&s->projection_owner_epoch);
+                request.epoch = load(&s->projection_epoch);
+            }
+            if (recheck_owner) {
+                int stop = s->refresh_owner(gen, owner_epoch, request.epoch);
+                now = s->clock_ms();
+                owner = (struct owner_read){0};
+                result = command(s, gen, now, &request, &owner_epoch, &owner);
+                if (stop)
+                    result = -R14_END_STOP;
+                else if (result == -R14_END_OWNER_STALE &&
+                         can_wait_for_owner(s, gen, &request, owner_epoch, &owner))
+                    result = 0;
+                /* The callback cannot restore a generation cancelled by
+                 * a concurrent STOP, owner replacement or lost peer. */
+                if (load(&s->cancelled) == gen) {
+                    cancelled = load(&s->cancel_reason);
+                    reason = (enum aa_ring_reason)(cancelled & 0xffu);
+                    detail = cancelled >> 8;
+                } else if (!now || load(&s->disabled)) {
+                    reason = AA_RING_REASON_SHUTDOWN;
+                } else if (load(&s->setup_binding) != binding) {
+                    reason = AA_RING_REASON_DESTROY;
+                }
+            }
+            if (!reason) {
+                if (!result && s->clock_ms)
+                    now = s->clock_ms();
+                uint32_t previous_sample = !result ? load(&s->projection_owner_sample) : 0u;
+                if (!same_projection_owner(s))
+                    detail = R14_END_OWNER_CHANGED;
+                else if (result < 0)
+                    detail = (unsigned)-result;
+                else if (result > 0 && request.epoch != load(&s->projection_epoch))
+                    detail = R14_END_EPOCH;
+                else if (!result && !fresh(now, previous_sample, OWNER_SAMPLE_TTL_MS + OWNER_REFRESH_GRACE_MS)) {
+                    store(&s->stale_age_ms, now && previous_sample ? now - previous_sample : UINT32_MAX);
+                    detail = R14_END_OWNER_STALE;
+                } else if (!result && !fresh(now, load(&s->focus_sample), R14_FOCUS_TTL_MS))
+                    detail = R14_END_INCOHERENT;
+                else if (result > 0) {
+                    store(&s->projection_owner_sample, owner.sample);
+                    store(&s->focus_sample, request.stamp_ms);
+                }
+                if (detail)
+                    reason = AA_RING_REASON_STOP;
+            }
         }
         if (reason) {
+            if (reason == AA_RING_REASON_CODEC) {
+                uint32_t acks = load(&s->credit_acks);
+                uint32_t receiver = load(&s->live_binding);
+                uint32_t delay = 0;
+                if (receiver && s->rejected_binding == receiver && s->rejected_acks == acks)
+                    delay = s->retry_after_ms >= 16000u ? 16000u :
+                            s->retry_after_ms ? 2u * s->retry_after_ms : 2000u;
+                s->retry_after_ms = delay;
+                s->rejected_binding = receiver;
+                s->rejected_acks = acks;
+                s->rejected_at = now;
+            }
             (void)aa_ring_revoke_async(s->ring, gen);
+            store(&s->endings[(gen - 1u) % 4u],
+                  ((detail ? detail : (unsigned)reason) << 24) | (now & 0xffffffu));
             store(&s->generation, 0u);
             (void)aa_ring_revoke(s->ring, gen, reason, now);
             /* Return after publishing retirement. The consumer owns any
@@ -217,11 +361,16 @@ void r14_source_core_tick(struct r14_source_core *s, uint32_t now)
         uint32_t media = load(&s->media_generation);
         int stopped = projected && projected == media && projected == load(&s->phone_stop);
         if (load(&s->projection_binding) != binding || stopped ||
-            (load(&s->release_queued) && projected != media)) {
+            (load(&s->release_queued) && (!projected || projected != media))) {
             store(&s->projection_generation, 0u);
             store(&s->projection_binding, 0u);
         }
-        if (binding && now && !load(&s->disabled) && !load(&s->projection_binding) &&
+        /* Only consecutive codec failures without a single intervening
+         * receipt are rate-limited. Never limit the number of attempts. */
+        int waiting = binding == s->rejected_binding && s->retry_after_ms &&
+                      load(&s->credit_acks) == s->rejected_acks &&
+                      now - s->rejected_at < s->retry_after_ms;
+        if (binding && now && !waiting && !load(&s->disabled) && !load(&s->projection_binding) &&
             s->serial < UINT32_MAX)
             begin_generation(s, binding, now);
         store(&s->dispatching, 0u);
@@ -237,38 +386,62 @@ void r14_source_core_dispatch(struct r14_source_core *s, uint32_t binding, uint3
 {
     if (!binding || binding != load(&s->setup_binding) || !claim(&s->dispatching))
         return;
+    count(&s->dispatch_count);
     uint32_t gen = load(&s->generation);
     if (load(&s->projection_binding) == binding) {
+        uint32_t projected = load(&s->projection_generation);
+        uint32_t attempts = load(&s->release_attempted);
+        int replay = projected && projected == load(&s->release_on_return);
+        /* Bound retries to this retired binding. An accepted NATIVE may
+         * only be repeated after an observed MAIN return while waiting
+         * for this exact started session. Never replay media credits. */
+        int retry = attempts && attempts < RELEASE_ATTEMPTS && now &&
+                    (int32_t)(now - s->release_ms) >= (int32_t)RELEASE_RETRY_MS &&
+                    (!load(&s->release_queued) || replay) &&
+                    (!projected || projected != load(&s->phone_stop));
         if ((!gen || gen == load(&s->cancelled) || load(&s->disabled)) &&
-            !load(&s->release_attempted) && !load(&s->credit_dispatching)) {
-            store(&s->release_attempted, 1u);
+            (!attempts || retry) && !load(&s->credit_dispatching) &&
+            binding == load(&s->setup_binding)) {
+            if (attempts)
+                count(&s->release_retries);
+            /* Consume the observed return before calling out, so an
+             * inline MAIN indication survives for the next dispatch. */
+            if (replay)
+                store(&s->release_on_return, 0u);
+            store(&s->release_attempted, attempts + 1u);
+            s->release_ms = now;
             if (set_focus(R14_NATIVE)) {
                 count(&s->releases);
                 store(&s->release_queued, 1u);
             } else {
                 count(&s->focus_failed);
+                if (replay)
+                    advance_watermark(&s->release_on_return, projected);
             }
         }
         goto done;
     }
     struct r14_focus_request request;
     uint32_t owner_epoch;
+    struct owner_read owner;
     if (!gen || binding != load(&s->live_binding) || load(&s->disabled) ||
-        gen == load(&s->cancelled) || command(s, gen, now, &request, &owner_epoch) != 1 ||
+        gen == load(&s->cancelled) || command(s, gen, now, &request, &owner_epoch, &owner) != 1 ||
         owner_epoch != load(&s->controller_epoch) ||
         gen != load(&s->generation) || binding != load(&s->setup_binding))
         goto done;
     store(&s->release_attempted, 0u);
     store(&s->release_queued, 0u);
+    store(&s->release_on_return, 0u);
     store(&s->projection_binding, binding);
     store(&s->projection_epoch, request.epoch);
     store(&s->projection_owner_epoch, owner_epoch);
+    store(&s->projection_owner_sample, owner.sample);
     store(&s->focus_sample, request.stamp_ms);
     if (set_focus(R14_PROJECTED)) {
         store(&s->projection_generation, gen);
         count(&s->focuses);
         if (!same_projection_owner(s))
-            cancel(s, gen, AA_RING_REASON_STOP);
+            cancel_detail(s, gen, AA_RING_REASON_STOP, R14_END_OWNER_CHANGED);
     } else {
         count(&s->focus_failed);
         cancel(s, gen, AA_RING_REASON_INTERRUPTED);
@@ -311,6 +484,8 @@ static int publish(struct r14_source_core *s, uint32_t gen, unsigned type, unsig
 int r14_source_core_ack_owner(const struct r14_source_core *s, uint32_t binding, uint32_t gen,
                               int session)
 {
+    /* Native queue marshaling may finish an already admitted ACK if its
+     * owner and session still match. New admissions check the command TTLs. */
     return binding && gen && binding == load(&s->setup_binding) && binding == load(&s->live_binding) &&
            binding == load(&s->projection_binding) && gen == load(&s->generation) &&
            gen == load(&s->projection_generation) && gen == load(&s->media_generation) &&
@@ -579,7 +754,7 @@ void r14_source_core_ack(struct r14_source_core *s, uint32_t binding, uint32_t n
     struct r14_focus_request request;
     struct aa_ring_snapshot state;
     uint32_t owner_epoch;
-    if (command(s, gen, now, &request, &owner_epoch) != 1 ||
+    if (command(s, gen, now, &request, &owner_epoch, NULL) != 1 ||
         owner_epoch != load(&s->controller_epoch) || request.epoch != load(&s->projection_epoch) ||
         aa_ring_snapshot(s->ring, &state) != AA_RING_OK || state.generation != gen ||
         state.state != AA_RING_ACTIVE || !r14_source_core_ack_owner(s, binding, gen, session))
@@ -643,7 +818,7 @@ int r14_source_core_event(struct r14_source_core *s, uint32_t binding, enum seco
     if (event == SECONDARY_BEGIN) {
         if (media_gen == gen) {
             if ((uint32_t)session != load(&s->session))
-                cancel(s, gen, AA_RING_REASON_CORRUPT);
+                cancel_detail(s, gen, AA_RING_REASON_CORRUPT, R14_END_SESSION);
             goto done;
         }
         store(&s->session, (uint32_t)session);
@@ -662,9 +837,13 @@ int r14_source_core_event(struct r14_source_core *s, uint32_t binding, enum seco
         if (event == SECONDARY_FRAME &&
             (media_gen != gen || (uint32_t)session != load(&s->session)))
             goto done;
+        if (event == SECONDARY_FRAME && size > AA_RING_INPUT_PAYLOAD - AAS2_HEADER_SIZE) {
+            cancel_detail(s, gen, AA_RING_REASON_CORRUPT, R14_END_OVERSIZE);
+            goto done;
+        }
         if (!bytes || !size || (event == SECONDARY_CONFIG && size > R14_CONFIG_LIMIT) ||
             (event == SECONDARY_FRAME && !mono)) {
-            cancel(s, gen, AA_RING_REASON_CORRUPT);
+            cancel_detail(s, gen, AA_RING_REASON_CORRUPT, R14_END_INVALID_DATA);
             goto done;
         }
         if (event == SECONDARY_CONFIG && media_gen != gen) {

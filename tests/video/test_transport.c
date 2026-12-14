@@ -29,6 +29,7 @@ static unsigned checked_phone;
 
 struct r18_transcode {
     unsigned generation, config_calls, submit_calls, queued, encoded;
+    unsigned output_room;
     int hold, reject, fault;
     unsigned recovery_calls;
     uint64_t recovery_ns;
@@ -124,8 +125,7 @@ int r18_transcode_poll(struct r18_transcode *w, struct r18_transcode_au *out)
 
 void r18_transcode_set_output_room(struct r18_transcode *w, unsigned room)
 {
-    (void)w;
-    (void)room;
+    w->output_room = room;
 }
 
 int r18_transcode_lock_output(struct r18_transcode *w, uint64_t epoch)
@@ -374,7 +374,10 @@ static void check_sender_clock_and_final_completion(struct aa_ring *in, struct a
             abort();
         }
         assert(aa_ring_peek(out, &head) == AA_RING_OK && stream.aa_frames == 0);
+        uint32_t committed = i + 1u == R31_BLOCKS ? i : i + 1u;
+        assert(aa_ring_output_progress(out, R16_ENGINE_GENERATION, head.ticket, R31_BLOCKS) == committed);
     }
+    uint32_t final_ticket = head.ticket;
     assert(check.sent == R31_BLOCKS && stream.prepared.active);
     assert(check.first_pts - parse_pcr(stream.block) / 300u == 7290u);
     struct aa_perm_aa_timing timing = {0};
@@ -382,6 +385,7 @@ static void check_sender_clock_and_final_completion(struct aa_ring *in, struct a
     assert(timing.recent[0].au_bytes == R31_MAX_AU && timing.recent[0].blocks == R31_BLOCKS);
     assert(aa_perm_stream_complete(&stream, out, 1, tx_now + 1, 0) == AA_PERM_STREAM_PROGRESS);
     assert(aa_ring_peek(out, &head) == AA_RING_EMPTY && stream.aa_frames == 1);
+    assert(!aa_ring_output_progress(out, R16_ENGINE_GENERATION, final_ticket, R31_BLOCKS));
     puts("PASS independent sender clock, DTS/PTS lead, 44 blocks over 759 ms with two stalls, 81 ms remaining, final TX fences consume");
 }
 
@@ -602,7 +606,7 @@ static void publish_recovery_fixture(struct aa_ring *output, uint8_t *wire, size
                              capacity - R16_PES_HEADER, &written));
     assert(written == blocks * AA_PERM_BLOCK_BYTES);
     memcpy(wire, "R16P", 4);
-    r16_put32(wire + 4, R16_SOURCE_AA);
+    r16_put32(wire + 4, phone ? R16_SOURCE_AA : R16_SOURCE_SLATE);
     r16_put32(wire + 8, phone);
     r16_put32(wire + 12, R16_ENGINE_GENERATION);
     r16_put64(wire + 16, captured_ns);
@@ -613,6 +617,76 @@ static void publish_recovery_fixture(struct aa_ring *output, uint8_t *wire, size
     r16_put32(wire + 36, flags);
     assert(aa_ring_publish(output, AA_RING_DATA, R16_ENGINE_GENERATION, wire,
                            R16_PES_HEADER + (uint32_t)written) == AA_RING_OK);
+}
+
+/* Model the worker's pre-encode credit decision at each 50 ms slot. The
+ * real engine creates the records and the real sender consumes every block.
+ * The driver takes 8 ms per block through a burst of 18–20 block AUs, then
+ * the picture size drops to four blocks and full cadence should return. */
+static void check_encoded_backlog(struct aa_ring *in, struct aa_ring *out)
+{
+    assert(aa_ring_init(in, aa_ring_size(AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD),
+                       boot, 42, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD, 1000) == AA_RING_OK);
+    assert(aa_ring_init(out, aa_ring_size(AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD),
+                       boot, 43, AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD, 1000) == AA_RING_OK);
+    struct r16_engine *engine = calloc(1, sizeof(*engine));
+    assert(engine && !r16_engine_init(engine, in, out, boot, 42, r14_tables,
+                                     r16_slate_au, sizeof(r16_slate_au), 1000 * MS));
+    struct r18_transcode *worker;
+    assert(!r18_transcode_create(&worker, "/worker"));
+    engine->transcoder = worker;
+    expect(out, R16_SOURCE_SLATE, 0);
+    assert(aa_ring_begin(in, 1, 1000) == AA_RING_OK);
+    run(engine, 1000 * MS);
+#if AID_VIDEO_800X480
+    assert(worker->output_room == R16_OUTPUT_MAX_AUS);
+#else
+    struct aa_perm_stream stream = {.generation = R16_ENGINE_GENERATION, .owner = 43};
+    struct deadline_tx tx = {.result = 1};
+    const struct aa_perm_stream_io io = {
+        .permit = tx_permit, .tx = tx_deadline, .context = &tx, .current_ms = tx_ms,
+        .current_ns = tx_ns
+    };
+    unsigned skipped = 0, maximum = 0, at_steady = 0;
+    for (unsigned now = 1000; now < 7200; now += 2) {
+        if (now == 6000) at_steady = stream.aa_frames;
+        if (now < 7000 && now % 50u == 0) {
+            run(engine, now * MS);
+            if (worker->output_room) {
+                unsigned blocks = now < 5000 ? (now % 100 ? 18u : 20u) : 4u;
+                worker->encoded = 1;
+                worker->au.generation = 1;
+                worker->au.captured_ns = (now - 15u) * MS;
+                worker->au.scheduled_ns = now * MS;
+                worker->au.size = (blocks - 1u) * 6072u + 100u;
+                worker->au.idr = 1;
+                memcpy(worker->au.data, max_au, worker->au.size);
+                worker->au.data[worker->au.size - 1] = 0x80;
+                run(engine, now * MS);
+                assert(!worker->encoded && !engine->first_fail_stage);
+            } else {
+                ++skipped;
+            }
+            struct aa_ring_snapshot snapshot;
+            assert(aa_ring_snapshot(out, &snapshot) == AA_RING_OK);
+            if (snapshot.available > maximum) maximum = snapshot.available;
+        }
+        if (now % 8u == 0) {
+            enum aa_perm_stream_result step = step_deadline(&stream, in, out, &io, now);
+            if (step == AA_PERM_STREAM_EXPIRED)
+                fprintf(stderr, "expired at %u ms, depth=%u, completed=%u, blocks left=%u\n",
+                        now, maximum, stream.aa_frames, stream.pts_fault.blocks);
+            assert(step == AA_PERM_STREAM_WAIT || step == AA_PERM_STREAM_PROGRESS);
+        }
+    }
+    assert(maximum >= 3 && maximum <= 16 && skipped && stream.aa_frames == engine->published_phone &&
+           stream.aa_frames + skipped == 120 && stream.aa_frames - at_steady == 20 &&
+           !stream.discarded && !stream.slate_frames && !tx.discontinuities);
+    printf("PASS large AU burst: max depth %u, accepted %u, skipped before encode %u, restored 20 FPS\n",
+           maximum, stream.aa_frames, skipped);
+#endif
+    r18_transcode_close(worker);
+    free(engine);
 }
 
 static void check_idr_request_binding(struct aa_ring *out)
@@ -737,14 +811,19 @@ static void check_pes_deadline_idr_recovery(struct aa_ring *in, struct aa_ring *
            stream.pts_fault.pts90 - stream.pts_fault.pcr90 == 28u * 90u);
 
     const uint64_t request_ns = tx_ns(NULL), base = stream.clock_base_ns;
-    assert(aa_perm_stream_recover_idr(&stream, out, request_ns));
+    assert(aa_ring_connection_publish(in, 7) == AA_RING_OK);
+    assert(aa_perm_stream_recover_idr(&stream, out, (struct aa_perm_phone){42, 1, 7}, request_ns));
     assert(!stream.offset && stream.aa_frames == 1 && stream.last_phone_generation == 1);
     struct aa_ring_record head;
     assert(aa_ring_peek(out, &head) == AA_RING_EMPTY);
     const unsigned clock_blocks = stream.clock_blocks;
     assert(step_deadline(&stream, in, out, &io, 1913) == AA_PERM_STREAM_PROGRESS);
     assert(stream.clock_blocks == clock_blocks + 1 && tx.discontinuities == 0);
-    assert(stream.prepared.phone_generation == 1);
+    assert(stream.prepared.phone_generation == 1 && stream.prepared.phone_pid == 42 &&
+           stream.prepared.phone_binding == 7 && stream.prepared.recovery_started_ns == request_ns);
+    const struct aa_perm_tx_fence fence = {.recovery_started_ns = stream.prepared.recovery_started_ns};
+    assert(aa_perm_tx_deadline_status(&fence, request_ns + 499 * MS) == 0);
+    assert(aa_perm_tx_deadline_status(&fence, request_ns + 500 * MS) == AA_PERM_TX_RECOVERY_EXPIRED);
 
     /* Pending residues and independent pictures that predate the request
      * cannot bridge a broken encoder reference chain. */
@@ -763,6 +842,9 @@ static void check_pes_deadline_idr_recovery(struct aa_ring *in, struct aa_ring *
 
     publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
                              1, 1930 * MS, 173700u, R16_FLAG_IDR | R16_FLAG_RECOVERY);
+    const unsigned before_candidate = tx.calls;
+    assert(step_deadline(&stream, in, out, &io, 1929) == AA_PERM_STREAM_WAIT);
+    assert(tx.calls == before_candidate); /* Future capture cannot open the recovery boundary. */
     for (unsigned now = 1930; stream.aa_frames < 2 && now < 2130; now += 6)
         assert(step_deadline(&stream, in, out, &io, now) != AA_PERM_STREAM_ERROR);
     struct aa_ring_snapshot live;
@@ -790,6 +872,248 @@ static void check_pes_deadline_idr_recovery(struct aa_ring *in, struct aa_ring *
            stream.last_phone_generation == 1 && tx.discontinuities == 1 &&
            stream.tx_pts90 > before_gap && stream.tx_pts90 - tx.pcr / 300u == 840u * 90u);
     puts("PASS sender reanchors after >1 s without changing generation or requiring an IDR");
+}
+
+struct view_tx {
+    struct deadline_tx sent;
+    struct aa_perm_page control;
+    struct aa_perm_stream *stream;
+    const struct aa_ring *input, *output;
+    uint32_t leg, view;
+    int video_start;
+};
+
+static enum aa_perm_gate view_permit(void *context, uint32_t generation)
+{
+    const struct view_tx *tx = context;
+    assert(generation == R16_ENGINE_GENERATION);
+    return aa_perm_may_tx(&tx->control, boot, 11, 12, tx->leg, tx->view, tx_ms);
+}
+
+static struct aa_perm_tx_fence view_fence(const struct view_tx *tx)
+{
+    const struct aa_perm_stream *stream = tx->stream;
+    const struct aa_perm_prepared *prepared = &stream->prepared;
+    return (struct aa_perm_tx_fence){
+        .control = &tx->control, .boot = boot, .parent = 11, .child = 12,
+        .output = tx->output, .output_pid = stream->owner, .output_generation = stream->generation,
+        .input = tx->input, .phone_pid = prepared->phone_pid,
+        .phone_generation = prepared->phone_generation, .phone_binding = prepared->phone_binding,
+        .entry_deadline_ns = prepared->entry_deadline_ns, .view_started_ns = prepared->view_started_ns
+    };
+}
+
+static int view_tx_block(void *context, const void *data, unsigned short bytes)
+{
+    struct view_tx *tx = context;
+    const struct aa_perm_stream *stream = tx->stream;
+    const struct aa_perm_prepared *prepared = &stream->prepared;
+    if (stream->view.after_ns) {
+        const struct aa_perm_tx_fence fence = view_fence(tx);
+        assert(fence.phone_pid == 42 && fence.phone_generation && fence.phone_binding == 7);
+        assert(aa_perm_tx_entry_allowed(&fence, tx->leg, tx->view, tx_ms));
+        assert(!aa_perm_tx_entry_allowed(&fence, tx->leg, tx->view - 1u, tx_ms));
+        struct aa_perm_tx_fence foreign = fence;
+        ++foreign.phone_binding;
+        assert(!aa_perm_tx_entry_allowed(&foreign, tx->leg, tx->view, tx_ms));
+        assert(aa_perm_tx_deadline_status(&fence, tx_ns(NULL)) == 0);
+        if (tx->sent.result == AA_PERM_TX_COMPLETE_PENDING)
+            return AA_PERM_TX_COMPLETE_PENDING;
+        if (prepared->first) {
+            const uint8_t *ts = data;
+            const uint8_t *pat = ts + R16_TS_PACKET_BYTES;
+            const uint8_t *pmt = pat + R16_TS_PACKET_BYTES;
+            const uint8_t *video = pmt + R16_TS_PACKET_BYTES;
+            assert(ts_pid(pat) == 0 && ts_pid(pmt) == 16 && ts_pid(video) == 17);
+            assert((pat[3] & 15u) == stream->continuity[0]);
+            assert((pmt[3] & 15u) == stream->continuity[1]);
+            assert((video[3] & 15u) == stream->continuity[2]);
+            assert((video[1] & 0x40u) && stream->pes.startup && stream->pes.startup_tables);
+            ++tx->video_start;
+        }
+    }
+    return tx_deadline(&tx->sent, data, bytes);
+}
+
+static void check_same_leg_view_resume(struct aa_ring *in, struct aa_ring *out, int observed_pause)
+{
+    const uint32_t generation = R16_ENGINE_GENERATION;
+    assert(aa_ring_init(in, aa_ring_size(AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD),
+                       boot, 42, AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD, 1000) == AA_RING_OK);
+    assert(aa_ring_init(out, aa_ring_size(AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD),
+                       boot, 43, AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD, 1000) == AA_RING_OK);
+    assert(aa_ring_connection_publish(in, 7) == AA_RING_OK);
+    assert(aa_ring_begin(in, 1, 1000) == AA_RING_OK);
+    assert(aa_ring_begin(out, generation, 1000) == AA_RING_OK);
+
+    static uint8_t wire[R16_PES_HEADER + 17u * AA_PERM_BLOCK_BYTES];
+    struct aa_perm_stream stream = {.generation = generation, .owner = 43};
+    struct view_tx tx = {
+        .sent = {.result = 1}, .leg = 1, .input = in, .output = out, .stream = &stream,
+        .control = {.magic = AA_PERM_MAGIC, .version = AA_PERM_VERSION, .bytes = sizeof(tx.control),
+                    .boot_lo = (uint32_t)boot, .parent_pid = 11, .child_pid = 12}
+    };
+    aa_perm_write(&tx.control.command, (struct aa_perm_value){tx.leg, AA_PERM_ROUTE, 1000, 0});
+    aa_perm_write(&tx.control.reply, (struct aa_perm_value){tx.leg, AA_PERM_PLAYING, 1000, 0});
+    const struct aa_perm_stream_io io = {
+        .permit = view_permit, .tx = view_tx_block, .context = &tx, .current_ms = tx_ms,
+        .current_ns = tx_ns
+    };
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             1, 1000 * MS, 90000u, R16_FLAG_IDR);
+    assert(step_deadline(&stream, in, out, &io, 1000) == AA_PERM_STREAM_PROGRESS);
+    const uint64_t base = stream.clock_base_ns;
+    const uint64_t previous_pts = stream.tx_pts90;
+    const uint8_t pat_cc = stream.continuity[0], pmt_cc = stream.continuity[1];
+
+    static uint8_t partial[100000];
+    const uint8_t dependent[] = {0, 0, 1, 0x41, 0x80};
+    memset(partial, 0xff, sizeof(partial));
+    memcpy(partial, dependent, sizeof(dependent));
+    publish_recovery_fixture(out, wire, sizeof(wire), partial, sizeof(partial), 17,
+                             1, 1100 * MS, 99000u, 0);
+    assert(step_deadline(&stream, in, out, &io, 1100) == AA_PERM_STREAM_PROGRESS);
+    assert(stream.offset == AA_PERM_BLOCK_BYTES && tx.sent.calls == 2);
+    struct aa_ring_snapshot output;
+    struct aa_perm_value paused = {tx.leg, AA_PERM_PAUSED, 1100, 1};
+    struct aa_perm_value playing = {tx.leg, AA_PERM_PLAYING, 16100, 1};
+    aa_perm_write(&tx.control.reply, observed_pause ? paused : playing);
+    tx_now = observed_pause ? paused.stamp_ms : playing.stamp_ms;
+    assert(aa_ring_heartbeat(out, tx_now) == AA_RING_OK);
+    assert(view_permit(&tx, generation) == AA_PERM_RETRY);
+    aa_perm_stream_view_pause(&stream, (struct aa_perm_phone){42, 1, 7});
+    assert(aa_ring_snapshot(out, &output) == AA_RING_OK);
+    assert(aa_perm_stream_flush_view(&stream, out, output.available));
+    assert(!stream.offset && stream.aa_frames == 1 && stream.slate_frames == 0);
+    if (observed_pause) {
+        assert(aa_ring_revoke(in, 1, AA_RING_REASON_STOP, 1101) == AA_RING_OK);
+        assert(aa_ring_begin(in, 2, playing.stamp_ms) == AA_RING_OK);
+        assert(aa_ring_snapshot(out, &output) == AA_RING_OK);
+        assert(aa_perm_stream_flush_view(&stream, out, output.available));
+    }
+    tx_now = playing.stamp_ms;
+    aa_perm_write(&tx.control.reply, playing);
+    tx.view = playing.detail;
+    assert(view_permit(&tx, generation) == AA_PERM_ALLOW);
+    const uint64_t confirmed = tx_ns(NULL);
+    assert(aa_perm_stream_view_playing(&stream, confirmed) == 1);
+    uint32_t phone = observed_pause ? 2 : 1;
+    aa_perm_stream_view_focus(&stream, out, phone, confirmed + 1);
+    uint32_t requested_phone = 0;
+    uint64_t request = aa_ring_recovery_read(out, &requested_phone);
+    if (observed_pause) assert(!request);
+    else assert(request == confirmed + 1 && requested_phone == phone);
+
+    uint32_t flags = R16_FLAG_IDR | (observed_pause ? 0 : R16_FLAG_RECOVERY);
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             0, 0, 1449090u, R16_FLAG_IDR);
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             phone, confirmed, 1449100u, flags);
+    publish_recovery_fixture(out, wire, sizeof(wire), dependent, sizeof(dependent), 1,
+                             phone, 16103 * MS, 1449110u, 0);
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             3, 16104 * MS, 1449120u, flags);
+    if (!observed_pause)
+        publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                                 phone, 16105 * MS, 1449130u, R16_FLAG_IDR);
+    for (unsigned now = 16105; now < (observed_pause ? 16109u : 16110u); ++now)
+        assert(step_deadline(&stream, in, out, &io, now) == AA_PERM_STREAM_PROGRESS);
+    assert(tx.sent.calls == 2 && stream.discarded == (observed_pause ? 4u : 5u));
+
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             phone, 16120 * MS, 1450800u, flags);
+    struct aa_ring *foreign = allocate_aligned(64, aa_ring_size(4, 64));
+    assert(foreign && aa_ring_init(foreign, aa_ring_size(4, 64), boot, 42, 4, 64, 16120) == AA_RING_OK);
+    assert(aa_ring_connection_publish(foreign, 8) == AA_RING_OK);
+    assert(aa_ring_begin(foreign, phone, 16120) == AA_RING_OK);
+    assert(step_deadline(&stream, foreign, out, &io, 16120) == AA_PERM_STREAM_PROGRESS);
+    assert(tx.sent.calls == 2);
+    assert(aa_ring_init(foreign, aa_ring_size(4, 64), boot, 44, 4, 64, 16120) == AA_RING_OK);
+    assert(aa_ring_connection_publish(foreign, 7) == AA_RING_OK);
+    assert(aa_ring_begin(foreign, phone, 16120) == AA_RING_OK);
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             phone, 16120 * MS, 1450800u, flags);
+    assert(step_deadline(&stream, foreign, out, &io, 16120) == AA_PERM_STREAM_PROGRESS);
+    assert(tx.sent.calls == 2);
+    free(foreign);
+
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             phone, 16121 * MS, 1450890u, flags);
+    for (unsigned now = 16121; stream.aa_frames < 2 && now < 16321; now += 6)
+        assert(step_deadline(&stream, in, out, &io, now) != AA_PERM_STREAM_ERROR);
+    assert(stream.aa_frames == 2 && "same-leg view return must send the fresh IDR without slate");
+    assert(stream.slate_frames == 0 && tx.sent.discontinuities == 1 && stream.clock_base_ns == base &&
+           stream.tx_pts90 > previous_pts && stream.owner == 43 && stream.generation == generation &&
+           stream.continuity[0] == ((pat_cc + 2u) & 15u) &&
+           stream.continuity[1] == ((pmt_cc + 2u) & 15u) && tx.video_start == 1 && !stream.view.after_ns);
+    publish_recovery_fixture(out, wire, sizeof(wire), dependent, sizeof(dependent), 1,
+                             phone, 16180 * MS, 1456200u, 0);
+    assert(step_deadline(&stream, in, out, &io, 16200) == AA_PERM_STREAM_PROGRESS);
+    assert(stream.aa_frames == 3 && stream.slate_frames == 0 && tx.sent.discontinuities == 1);
+    puts(observed_pause ? "PASS observed PAUSED, retired generation and first IDR from the replacement generation without slate" :
+                          "PASS missed PAUSED, mid-PES flush, live phone request and fresh IDR without slate");
+
+    /* The controller sees a near-deadline candidate. Delay the queued marker
+     * or first PES until after the entry deadline, as the worker could. */
+    aa_perm_stream_view_pause(&stream, (struct aa_perm_phone){42, phone, 7});
+    assert(aa_ring_snapshot(out, &output) == AA_RING_OK);
+    assert(aa_perm_stream_flush_view(&stream, out, output.available));
+    tx.view = 2;
+    tx_now = 16300;
+    const uint64_t second_view = tx_ns(NULL);
+    assert(aa_perm_stream_view_playing(&stream, second_view) == 1);
+    aa_perm_stream_view_focus(&stream, out, phone, second_view + 1);
+    unsigned ready_ms = observed_pause ? 18290u : 18299u;
+    aa_perm_write(&tx.control.reply, (struct aa_perm_value){tx.leg, AA_PERM_PLAYING, ready_ms, tx.view});
+    assert(step_deadline(&stream, in, out, &io, ready_ms) == AA_PERM_STREAM_WAIT);
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             phone, 18280 * MS, 1645200u, R16_FLAG_IDR | R16_FLAG_RECOVERY);
+    if (observed_pause) {
+        assert(step_deadline(&stream, in, out, &io, ready_ms) == AA_PERM_STREAM_PROGRESS);
+        assert(tx.sent.discontinuities == 2 && !stream.offset);
+    }
+    const unsigned before_timeout = tx.sent.calls;
+    const unsigned before_markers = tx.sent.discontinuities;
+    const uint64_t previous_pcr = stream.last_pcr27;
+    tx.sent.result = AA_PERM_TX_COMPLETE_PENDING;
+    assert(step_deadline(&stream, in, out, &io, 18299) == AA_PERM_STREAM_WAIT);
+    assert(stream.prepared.active && stream.prepared.first == observed_pause &&
+           stream.prepared.clock_only == !observed_pause);
+    struct aa_perm_tx_fence fence = view_fence(&tx);
+    assert(fence.view_started_ns == second_view &&
+           (observed_pause ? fence.entry_deadline_ns > tx_ns(NULL) : !fence.entry_deadline_ns));
+    assert(aa_perm_stream_view_playing(&stream, tx_ns(NULL)) == 1 && stream.view.after_ns == second_view);
+    assert(aa_perm_tx_deadline_status(&fence, tx_ns(NULL)) == 0);
+    assert(aa_perm_tx_deadline_status(&fence, second_view - 1) == AA_PERM_TX_CLOCK_FAULT);
+    struct aa_perm_tx_fence near_wrap = {.view_started_ns = UINT64_MAX - MS};
+    assert(aa_perm_tx_deadline_status(&near_wrap, UINT64_MAX) == 0);
+    for (tx_now = 18300; tx_now <= 18301; ++tx_now) {
+        assert(aa_perm_tx_entry_allowed(&fence, tx.leg, tx.view, tx_ms));
+        assert(aa_perm_tx_deadline_status(&fence, tx_ns(NULL)) == AA_PERM_TX_VIEW_EXPIRED);
+    }
+    assert(aa_perm_stream_complete(&stream, out, AA_PERM_TX_VIEW_EXPIRED, 18301, 0) ==
+           AA_PERM_STREAM_VIEW_FALLBACK);
+    assert(!stream.prepared.active && !stream.offset && stream.view.after_ns == second_view &&
+           stream.last_pcr27 == previous_pcr && stream.aa_frames == 3 && tx.sent.calls == before_timeout);
+    aa_perm_write(&tx.control.command, (struct aa_perm_value){tx.leg, AA_PERM_REVOKE, 18301, 0});
+    assert(step_deadline(&stream, in, out, &io, 18301) == AA_PERM_STREAM_STOP);
+    aa_perm_write(&tx.control.command, (struct aa_perm_value){tx.leg, AA_PERM_ROUTE, 18301, 0});
+    assert(step_deadline(&stream, in, out, &io, 18301) == AA_PERM_STREAM_VIEW_FALLBACK);
+    assert(tx.sent.calls == before_timeout);
+    aa_perm_stream_view_pause(&stream, (struct aa_perm_phone){0});
+    assert(aa_ring_snapshot(out, &output) == AA_RING_OK && output.available == 1u);
+    assert(aa_perm_stream_flush_view(&stream, out, output.available));
+    tx.sent.result = 1;
+    publish_recovery_fixture(out, wire, sizeof(wire), r16_slate_au, sizeof(r16_slate_au), 1,
+                             0, 0, 1647000u, R16_FLAG_IDR);
+    assert(step_deadline(&stream, in, out, &io, 18331) == AA_PERM_STREAM_PROGRESS);
+    assert(step_deadline(&stream, in, out, &io, 18337) == AA_PERM_STREAM_PROGRESS);
+    assert(stream.slate_frames == 1 && stream.aa_frames == 3 && tx.sent.discontinuities == before_markers + 1u);
+    assert(aa_ring_revoke(out, generation, AA_RING_REASON_STOP, 18338) == AA_RING_OK);
+    assert(step_deadline(&stream, in, out, &io, 18378) == AA_PERM_STREAM_STOP &&
+           stream.fault == AA_PERM_FAULT_OWNER);
+    puts(observed_pause ? "PASS first PES queued +1999 ms, blocked at +2000/+2001 ms, then slate or STOP" :
+                          "PASS marker queued +1999 ms, blocked at +2000/+2001 ms, then slate or STOP");
 }
 
 static void check_codec_recovery_request(struct aa_ring *in, struct aa_ring *out)
@@ -1021,9 +1345,12 @@ int main(int argc, char **argv)
     check_boot_boundary_before_slate(in, out);
     check_pes_deadline_recovery(in, out, retransmit, sizeof(retransmit));
     check_pes_deadline_idr_recovery(in, out);
+    check_same_leg_view_resume(in, out, 0);
+    check_same_leg_view_resume(in, out, 1);
     check_idr_request_binding(out);
     check_aa_frame_timing(out);
     check_codec_recovery_request(in, out);
+    check_encoded_backlog(in, out);
     free(in);
     assert(checked_phone);
     puts("PASS actual engine publishes intact 44-block H.264 PES in expanded ring");
@@ -1032,4 +1359,5 @@ int main(int argc, char **argv)
     puts("PASS codec output ring validates current shape and rejects R29 in both directions");
     free(out);
     puts("R20_ENGINE_PASS held-credit/heartbeat/slate/quiet/STOP/reconnect/rejection");
+    return 0;
 }

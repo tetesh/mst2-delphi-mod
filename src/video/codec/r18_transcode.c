@@ -7,6 +7,9 @@
 #include "h264_annexb_r22.h"
 #include "hwve.h"
 #include "r18_nv12.h"
+#if AID10_WIDGETS
+#include "widget_runtime.h"
+#endif
 #if AID10_SPEED_LIMIT
 #include "bounded_ring.h"
 #include "speed_sign.h"
@@ -24,6 +27,9 @@
 
 #include <libavcodec/avcodec.h>
 #include <libavutil/log.h>
+#if AID10_INPUT_480P
+#include <libavutil/pixdesc.h>
+#endif
 
 enum {
     OUTPUT_W = R22_LAYOUT_OUTPUT_WIDTH, OUTPUT_H = R22_LAYOUT_OUTPUT_HEIGHT,
@@ -32,8 +38,10 @@ enum {
     WIDE_W = R22_LAYOUT_INPUT_WIDTH, WIDE_H = R22_LAYOUT_INPUT_HEIGHT,
     FRAME_NS = 1000000000 / OUTPUT_FPS,
     PENDING_PICTURES = AID_VIDEO_800X480 ? 1 : 2,
+#if !AID10_INPUT_480P
     DISPATCH_TOLERANCE_NS = FRAME_NS / 4,
     PENDING_MAX_NS = FRAME_NS + DISPATCH_TOLERANCE_NS,
+#endif
     CONFIG_MAX = 16384, OUTPUT_SLOTS = 4,
     VE_BITRATE = AID_VIDEO_800X480 ? 5000000 : 6000000,
     VE_TIMEOUT_MS = 500, VE_LOG_SESSIONS = 4,
@@ -65,6 +73,10 @@ struct decoder_state {
 
 struct encoder_state {
     struct hwve *encoder;
+    struct hwve_fault fault;
+    struct hwve_intra_result intra;
+    uint64_t retry_ns;
+    unsigned frame_failures;
     struct aa_h264_headers headers;
     struct aa_h264_au au;
 #if AID10_SPEED_LIMIT
@@ -125,9 +137,15 @@ struct r18_transcode {
 #if AID10_SPEED_LIMIT
     const struct aa_ring *speed_limit_source;
 #endif
+#if AID10_WIDGETS
+    struct aid_widget_runtime *widgets;
+#endif
     int ready, stopping, destroy_on_exit, submitted;
     const char *failure_stage, *quarantine_stage;
     int failure_error, quarantine_error;
+    struct hwve_fault first_fault, last_fault;
+    struct hwve_intra_result reported_intra;
+    unsigned first_fault_final;
 
     uint8_t config[CONFIG_MAX];
     size_t config_size;
@@ -396,10 +414,26 @@ static int decoder_open(struct decoder_state *codec)
     return 0;
 }
 
+/* Encoder owns codec.fault and codec.intra across blocking calls. Copy under the lock
+ * only when a call has returned. Keep the matching teardown on the first
+ * report even if the engine has already advanced to a new phone. */
+static void record_hw_state(struct r18_transcode *worker, int finished)
+{
+    worker->reported_intra = worker->codec.intra;
+    if (!worker->codec.fault.op)
+        return;
+    worker->last_fault = worker->codec.fault;
+    if (!worker->first_fault_final) {
+        worker->first_fault = worker->last_fault;
+        worker->first_fault_final = finished != 0;
+    }
+}
+
 static int encoder_close(struct encoder_state *codec)
 {
     int rc = codec->encoder ? hwve_close(codec->encoder) : 0;
     codec->encoder = NULL;
+    codec->intra = (struct hwve_intra_result){0};
     memset(&codec->headers, 0, sizeof(codec->headers));
     codec->encoded = 0;
     return rc;
@@ -577,6 +611,13 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
     struct hwve_packet packet = {0};
     *scope = FAIL_OUTPUT;
     if (!codec->encoder) {
+        if (codec->retry_ns) {
+            uint64_t now = aa_debug_timing_now_ns();
+            if (!now || now < codec->retry_ns)
+                return 0; /* Decode continues, this picture is still replaceable. */
+            codec->retry_ns = 0;
+        }
+        codec->fault = (struct hwve_fault){0};
         FILE *log = NULL;
         if (worker->logged_sessions < VE_LOG_SESSIONS) {
             ++worker->logged_sessions;
@@ -587,15 +628,24 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
             .fps_milli = OUTPUT_FPS * 1000, .bitrate = VE_BITRATE,
             .library_path = HWVE_LIBRARY, .worker_path = worker->worker_path,
             .lease_path = HWVE_LEASE, .call_timeout_ms = VE_TIMEOUT_MS,
-            .log = log
+#if AID10_WIDGETS
+            .tuned_intra = HWVE_TUNE_INTRA10,
+#endif
+            .log = log, .fault = &codec->fault, .intra_result = &codec->intra
         };
         *stage = "ve_create";
         uint64_t started = timing_start(timing);
         int rc = hwve_create(&codec->encoder, &config);
         timing_end(timing, R18_TIMING_VE_OPEN, started);
         if (rc) {
-            if (!access(HWVE_LEASE, F_OK) || errno != ENOENT)
+            /* EEXIST before claim did not touch hardware. Leave this
+             * lease alone and try O_EXCL again after a bounded pause.
+             * An unresolved exchange never enters this retry path. */
+            if (!codec->fault.lease_busy && ((codec->fault.op && !codec->fault.lease_released) ||
+                !access(HWVE_LEASE, F_OK) || errno != ENOENT))
                 *scope = FAIL_UNSAFE;
+            else
+                codec->retry_ns = aa_debug_timing_now_ns() + UINT64_C(1000000000);
             return rc;
         }
     }
@@ -609,7 +659,29 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
                               (size_t)picture->linesize[2]};
     *stage = "make_picture";
     uint64_t started = timing_start(timing);
+#if AID10_INPUT_480P
+    int chroma_x, chroma_y;
+    if (av_chroma_location_enum_to_pos(&chroma_x, &chroma_y, picture->chroma_location) < 0) {
+        chroma_x = 0;
+        chroma_y = 128;
+    }
+    /* FFmpeg reports offsets from the first luma sample in 1/256 luma
+     * units. The composer uses quarter-chroma units from the source edge. */
+    int fill_side_fields = 1;
+#if AID10_WIDGETS
+    struct aid_widget_runtime *widgets = __atomic_load_n(&worker->widgets, __ATOMIC_ACQUIRE);
+    fill_side_fields = widgets == NULL;
+#endif
+    int rc = r18_prepare_nv12_480p(nv12, stride, planes, strides,
+                                  R18_CHROMA_LEFT + chroma_x / 128,
+                                  R18_CHROMA_LEFT + chroma_y / 128, fill_side_fields);
+#else
     int rc = r18_prepare_nv12(nv12, stride, planes, strides);
+#endif
+#if AID10_WIDGETS
+    if (rc == 0)
+        aid_widget_runtime_blit(widgets, nv12, stride, epoch.phone_generation);
+#endif
     timing_end(timing, R18_TIMING_CANVAS, started);
     if (rc < 0)
         return rc;
@@ -642,8 +714,17 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
     rc = hwve_encode(codec->encoder, recovery && codec->encoded != 0, &packet);
 #endif
     timing_end(timing, R18_TIMING_VE_CALL, started);
-    if (rc)
+    if (rc) {
+        /* One-off failures reopen as soon as cleanup succeeds. Repeated
+         * rejections without any current AU get 0.5/1/2 s cooldown, even
+         * across phone resets. Never use time as proof of hardware release. */
+        if (codec->frame_failures < 4)
+            ++codec->frame_failures;
+        if (codec->frame_failures > 1)
+            codec->retry_ns = aa_debug_timing_now_ns() +
+                (UINT64_C(500000000) << (codec->frame_failures - 2));
         return rc;
+    }
     *stage = "ve_frame_order";
     if (packet.frame != codec->encoded++)
         return AVERROR_INVALIDDATA;
@@ -925,8 +1006,16 @@ static struct encode_frame *oldest_pending(struct r18_transcode *worker, uint64_
         struct encode_frame *pending = &worker->pending_encode[i - 1];
         if (!pending->ready)
             continue;
+#if AID10_INPUT_480P
+        /* The two-picture queue coalesces bursts. Skip only a capture the
+         * transport already considers stale, including after a long pause. */
+        if (pending->captured_ns >= now ||
+            now - pending->captured_ns <= R18_VIDEO_MAX_CAPTURE_AGE_NS)
+            return pending;
+#else
         if (AID_VIDEO_800X480 || now - pending->queued_ns <= PENDING_MAX_NS)
             return pending;
+#endif
         pending->ready = 0;
         pending->canceled = 1;
         pthread_cond_signal(&worker->wake);
@@ -987,6 +1076,7 @@ static void *run_encoder(void *opaque)
                     memset(&worker->codec.speed_sign, 0, sizeof(worker->codec.speed_sign));
 #endif
                 pthread_mutex_lock(&worker->lock);
+                record_hw_state(worker, 1);
                 if (rc)
                     quarantine(worker, "ve_close", rc);
             }
@@ -1015,6 +1105,7 @@ static void *run_encoder(void *opaque)
             discontinue(worker, "ve_clock", AVERROR(EIO), FAIL_OUTPUT);
             continue;
         }
+#if !AID10_INPUT_480P
         /* Coalesce missed turns. A normal wake can be slightly late, but
          * a far-late launch would crowd the next turn. */
         if (next_slot && now > next_slot) {
@@ -1022,6 +1113,7 @@ static void *run_encoder(void *opaque)
             if (now - next_slot > DISPATCH_TOLERANCE_NS)
                 next_slot += FRAME_NS;
         }
+#endif
         if (now < next_slot) {
             int rc = wait_for_slot(worker, now, next_slot);
             if (rc && rc != ETIMEDOUT)
@@ -1034,7 +1126,15 @@ static void *run_encoder(void *opaque)
             continue;
         struct encode_frame job = *pending;
         *pending = (struct encode_frame){0};
-#if !AID_VIDEO_800X480
+#if AID10_INPUT_480P
+        /* A late wake can launch immediately. Start the next interval
+         * here so a slow frame never causes a catch-up burst. The first
+         * successful IDR still anchors the clock after hardware startup. */
+        if (next_slot) {
+            scheduled_ns = now;
+            next_slot = now + FRAME_NS;
+        }
+#elif !AID_VIDEO_800X480
         scheduled_ns = next_slot;
         if (next_slot)
             next_slot += FRAME_NS;
@@ -1052,6 +1152,7 @@ static void *run_encoder(void *opaque)
         pthread_mutex_lock(&worker->lock);
         worker->returned_picture = job.picture;
         pthread_cond_signal(&worker->wake);
+        record_hw_state(worker, worker->codec.encoder == NULL);
         record_frame_timing(worker, epoch, job.ticket, &timing);
         if (rc > 0 && same_epoch(worker->epoch, epoch)) {
 #if !AID_VIDEO_800X480
@@ -1066,6 +1167,7 @@ static void *run_encoder(void *opaque)
             }
 #endif
             publish(worker, epoch, job.captured_ns, scheduled_ns, recovery);
+            worker->codec.frame_failures = 0;
             record_ready(worker, epoch, job.ticket, &timing);
             epoch.recovery_ns = 0;
         } else if (rc < 0) {
@@ -1073,10 +1175,21 @@ static void *run_encoder(void *opaque)
                 quarantine(worker, stage, rc);
             else if (same_epoch(worker->epoch, epoch))
                 discontinue(worker, stage, rc, scope);
+            else if (worker->epoch.encoder_reset == epoch.encoder_reset)
+                /* An IDR request alone fences output without closing VE.
+                 * The superseded call failed, so close it before that IDR. */
+                fence_output(worker, worker->epoch.recovery_ns, 1);
         }
     }
     pthread_mutex_unlock(&worker->lock);
     int rc = encoder_close(&worker->codec);
+    pthread_mutex_lock(&worker->lock);
+    record_hw_state(worker, 1);
+    if (rc && !worker->quarantine_stage) {
+        worker->quarantine_stage = "ve_close";
+        worker->quarantine_error = rc;
+    }
+    pthread_mutex_unlock(&worker->lock);
     if (rc)
         fprintf(stderr, "AA_CODEC_R18_CLOSE_ERROR rc=%d\n", rc);
     return NULL;
@@ -1275,6 +1388,13 @@ free_worker:
     return R18_TRANSCODE_START_FAILED;
 }
 
+#if AID10_WIDGETS
+void r18_transcode_set_widgets(struct r18_transcode *worker, struct aid_widget_runtime *widgets)
+{
+    __atomic_store_n(&worker->widgets, widgets, __ATOMIC_RELEASE);
+}
+#endif
+
 void r18_transcode_reset(struct r18_transcode *worker, uint32_t generation)
 {
     if (!worker)
@@ -1283,6 +1403,10 @@ void r18_transcode_reset(struct r18_transcode *worker, uint32_t generation)
     if (generation != worker->generation) {
         worker->config_size = 0;
         worker->timing.selection = 0;
+#if AID10_WIDGETS
+        struct aid_widget_runtime *widgets = __atomic_load_n(&worker->widgets, __ATOMIC_ACQUIRE);
+        aid_widget_runtime_generation(widgets, generation);
+#endif
     }
     worker->generation = generation;
     worker->frame_state = FRAME_IDLE;
@@ -1440,7 +1564,9 @@ int r18_transcode_poll(struct r18_transcode *worker, struct r18_transcode_au *ou
         worker->output_head = (worker->output_head + 1) % OUTPUT_SLOTS;
         --worker->output_count;
         /* The engine holds this AU and its slot until the next snapshot. */
-        if (worker->output_room != UINT_MAX)
+        /* Room may have closed while this picture was encoding. Draining
+         * the completed reference must not turn zero into unlimited room. */
+        if (worker->output_room && worker->output_room != UINT_MAX)
             --worker->output_room;
         pthread_cond_signal(&worker->encode_wake);
         rc = R18_TRANSCODE_AU;
@@ -1489,6 +1615,18 @@ void r18_transcode_h264_snapshot(struct r18_transcode *worker, struct aa_h264_sn
     pthread_mutex_unlock(&worker->lock);
 }
 
+void r18_transcode_hw_snapshot(struct r18_transcode *worker, struct hwve_fault *first,
+                               struct hwve_fault *last, unsigned *blocked,
+                               struct hwve_intra_result *intra)
+{
+    pthread_mutex_lock(&worker->lock);
+    *first = worker->first_fault;
+    *last = worker->last_fault;
+    *blocked = worker->quarantine_stage != NULL;
+    *intra = worker->reported_intra;
+    pthread_mutex_unlock(&worker->lock);
+}
+
 void r18_transcode_timing_select(struct r18_transcode *worker, uint32_t selection)
 {
     __atomic_store_n(&worker->timing_selection, selection, __ATOMIC_RELEASE);
@@ -1513,10 +1651,11 @@ int r18_transcode_timing_snapshot(struct r18_transcode *worker, struct r18_codec
     return current;
 }
 
-void r18_transcode_close_h264_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out)
+int r18_transcode_close_snapshot(struct r18_transcode *worker, struct aa_h264_snapshot *out,
+                                  struct hwve_fault *first, struct hwve_fault *last)
 {
     if (!worker)
-        return;
+        return 0;
     pthread_mutex_lock(&worker->lock);
     worker->stopping = 1;
     fence_input(worker);
@@ -1524,10 +1663,16 @@ void r18_transcode_close_h264_snapshot(struct r18_transcode *worker, struct aa_h
     pthread_join(worker->thread, NULL);
     if (out)
         r18_transcode_h264_snapshot(worker, out);
+    if (first)
+        *first = worker->first_fault;
+    if (last)
+        *last = worker->last_fault;
+    int blocked = worker->quarantine_stage != NULL;
     destroy_worker(worker);
+    return blocked;
 }
 
 void r18_transcode_close(struct r18_transcode *worker)
 {
-    r18_transcode_close_h264_snapshot(worker, NULL);
+    (void)r18_transcode_close_snapshot(worker, NULL, NULL, NULL);
 }

@@ -146,8 +146,7 @@ bridge](../../src/navigation/java/de/vw/mib/aid/CompanionMedia.java) ·
 
 ## Verified scope
 
-The shared build reproduces all 78 class files, the manifest and the complete
-release JAR for MU0879 and MU0883. Host regression tests exercise the production
+MU0879 and MU0883 share the Java build recipe. The NAR to EU MU0883/17264 profile enables optional compass support. Tests cover an unavailable heading provider and missing optional classes. Host regression tests exercise the production
 serializers with substituted DSI. The MU0883 QNX/J9 check loaded its original
 MIBHMI and checked media linkage with substituted startup and service inputs.
 Physical MU0879 evidence covers the map, guidance and covers. The first

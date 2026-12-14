@@ -18,5 +18,6 @@
     "j9_foundation": "/path/to/j9/classes.zip",
     "asm": "/path/to/asm-9.7.jar",
     "jdk_home": "/path/to/pinned/jdk8"
-  }
+  },
+  "compass_early_helper": "/path/to/pinned/compass/navsd-cold-early"
 }

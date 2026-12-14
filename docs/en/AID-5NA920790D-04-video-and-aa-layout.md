@@ -1,78 +1,51 @@
 # Video stream and Android Auto layout on AID
 
-This article describes a profile that displayed an AA map on `5NA920790D SW1701 HW508`. The numbers define a working Delphi MU0879 pipeline. They do not establish every capability of the AID decoder or the panel's native resolution.
+The 10-inch `5NA920790D` uses a separate map stream in addition to the main Android Auto screen. All supported head units use the same `aid-10` layout. [Compatibility and vehicle results](PROJECT-compatibility-matrix.md#video-1010x376)
 
 ## From phone to cluster
 
 ```text
-Phone: separate AA map stream, H.264, 1280×720
-  → HU CPU decoder
-  → NV12: compose the map and borders directly in the encoder input
-  → MCP/IVA-HD hardware H.264 encoder
-  → H.264 Annex B normalization
-  → MPEG-TS
-  → MOST video channel
-  → AID
+Phone → separate Android Auto H.264 map stream → HU CPU decoder
+      → NV12 map, padding and any available side widgets
+      → MCP/IVA-HD hardware H.264 encoder → MPEG-TS → MOST → AID
 ```
 
-The working pipeline decodes incoming H.264 on the CPU. Hardware re-encodes the prepared picture. Seeing the main AA display on the HU does not establish that the separate cluster stream is working.
+The head unit decodes the map stream, prepares a different output frame and hardware-encodes it. MPEG-TS adds timestamps and service tables. The stream dimensions describe the injected video layer. The head unit sends one video layer. The cluster places it in the selected view and separately renders the gauges, status bar and bottom bar.
 
-**H.264** describes compressed video. **MPEG-TS** carries it with timestamps and service tables. Repackaging into TS does not resize a picture. This pipeline re-encodes to produce a different frame: extracting the map region, forming the required output raster and adding black padding.
+## Map geometry
 
-Forwarding the original AA H.264 using only modified SPS cropping has not been physically validated as a working replacement. Changing SPS does not create black pixels or scale the picture.
+| Video layer | `aid-10` |
+|---|---|
+| Full Android Auto input | `800×480` |
+| Map viewport in input | `704×298` from `(48,91)` |
+| Margins around viewport, per side | `48` left/right, `91` top/bottom |
+| Content and stable UI insets within viewport | `222` left/right, `0` top/bottom |
+| Map origin in visible AID video | `(154,38)` |
+| Requested central UI region on visible AID video | `x=[376,636)`, `y=[38,336)` |
+| Coded / visible H.264 output | `1024×384` / `1010×376` |
+| Black padding above / below | `38` / `40` rows |
+| Android Auto UI density | `130 DPI` |
 
-## Four different geometries
+Coordinates are zero-based and include black padding in the output. The map occupies `x=[154,858)`, `y=[38,336)` before the side panels are applied. The map is copied at `1:1`. The source Y coordinate is odd, so the compositor averages neighboring chroma rows to preserve alignment with luma. Limited-range black uses `Y=16`, `U=V=128`. [Shared geometry constants](../../src/common/r22_layout.h)
 
-| Layer | Size and position | Meaning |
-|---|---|---|
-| Full AA input frame | `1280×720` | Decoded phone stream |
-| Useful AA viewport | `1008×302`, starting at `(136,209)` | Region the phone is asked to use for the separate map |
-| Visible output frame | `1010×376` | The `1008×302` map starts at `(2,34)`; 34 black rows above and 40 below |
-| Coded H.264 output frame | `1024×384` | Macroblock-aligned raster; SPS describes the visible `1010×376` region |
+Margins define the map viewport on the phone. Content insets and stable insets reserve the preferred area for the app's controls within that viewport. The compositor draws the black padding and the optional side panels after decoding. The navigation app ultimately controls the camera and vehicle marker. The side panels appear in full-screen map view. The cluster uses its factory layout in other views, including the map between the gauges.
 
-These are video-stream pixels. They do not determine the full physical resolution of the AID panel. Its gauges, status bar and bottom bar are rendered separately over or around the video layer.
+## Side widgets in full-screen map view
 
-Map luma is copied at `1:1`, without stretching `1008×302` over the entire output frame. The source coordinate `Y=209` is odd; the implementation adjusts YUV420 chroma phase to avoid shifting color relative to luma. Black in this YUV profile is `Y=16`, `U=V=128`.
+The mod draws two shaped side panels into the video, overlapping the map at their curved inner edges. The left panel shows the next maneuver and its distance, plus a street name when the app sends one. A roundabout uses three counterclockwise arrows and shows the exit number when supplied. The right panel shows the playing track, artist and artwork when available. With no guidance or playback, the panels show their respective inactive states. Album artwork can tint the dark background slightly. The mod also draws the speed-limit sign on the map when it can read the Yandex Maps speed widget.
 
-## Margins, UI insets and black padding
-
-These are three separate mechanisms.
-
-1. **Margins / viewport** constrain the separate map inside the full AA frame. Total horizontal margins are `272`, total vertical margins `418`: `136` per side and `209` at both top and bottom, leaving `1008×302`.
-2. **Content insets** describe the desired UI area within that viewport. **Stable insets** describe persistent constraints in the same coordinate system. In the investigated configuration, both sets use `left=374`, `right=374`, `top=0`, `bottom=0`, relative to the viewport. The remaining central UI region is `260×302`.
-3. **Black padding** is inserted by our pixel-processing stage after decoding. It occupies `34` output rows above the map and `40` below. UI insets do not generate these black pixels.
-
-Exact rectangle mapping:
-
-| Region | Full AA frame | Visible AID video frame |
-|---|---|---|
-| Map | `x=[136,1144)`, `y=[209,511)` | `x=[2,1010)`, `y=[34,336)` |
-| Requested UI area | `x=[510,770)`, `y=[209,511)` | `x=[376,636)`, `y=[34,336)` |
-
-Right and bottom bounds are exclusive. UI insets do not paint over the map: it can occupy the full useful viewport while the application positions controls according to the constraints it supports.
-
-The narrow central UI area was chosen for the AID view with large gauges. It is the investigated configuration, not a calibrated universal boundary for every cluster view. There is no separate paired vehicle measurement isolating the effect of `374/374`. Card placement depends on the application and mode; some elements can overlap the gauges.
-
-## DPI and vehicle-marker position
-
-The separate AA display uses `DPI=134`. DPI affects layout and UI dimensions; the navigation application determines camera and vehicle-marker positioning. Changing DPI does not guarantee centering or specify an exact marker coordinate.
-
-The video profile records this value as `aa_dpi`. It is the phone-facing layout density. Evaluate that density, the requested AA canvas and the coded AID dimensions separately when testing another cluster.
-
-Google Maps may shift its vehicle marker when route guidance starts. Similar movement was observed on the main HU display with a different layout, so it cannot automatically be attributed to our video extraction. Insets request an available UI region. Check the result with and without a route, both in the wide AID view and between the gauges.
-
-Driver-seat position is not used as a centering adjustment because it also changes the main HU layout.
+These panels are part of the composed video. Factory AID widgets use separate navigation and media data. The [guidance and media article](HU-MST2-Delphi-MU0879-04-aa-video-guidance-and-media.md) explains the distinction.
 
 ## Frame rate and quality
 
-| Parameter | `aid-10` in 0.0.4 | Evidence boundary |
-|---|---|---|
-| Encoder frame-rate target | `20 fps` | Encoder target. Android Auto input and display cadence are measured separately. |
-| Nominal interval at 20 fps | `4500` ticks at `90 kHz`, or `50 ms` | Output PTS preserves input intervals within a continuous phase. |
-| Encoder setting | `6,000,000 bit/s` | A configured target. Actual bitrate varies. |
-| Vehicle validation of the release ZIP | Passed | The 0.0.4 package was tested on EU 17263 · MU0879 with AID `5NA920790D` and the `aid-10` video profile. [Vehicle test result](PROJECT-validation-summary.md#compat-0009) |
+| Encoder setting | `aid-10` |
+|---|---|
+| Target frame rate | `20 fps` |
+| Nominal PTS step | `4500` ticks at `90 kHz`, or `50 ms` |
+| Target bitrate | `6,000,000 bit/s` |
+| Intra interval | Requests `10` and checks encoder readback. A correlated refusal or interval mismatch can fall back to `5` after verified cleanup. |
 
-Motion pixelation can originate in the second H.264 encoding stage. Decoding reconstructs already compressed pixels; color conversion, scaling and cropping errors can also degrade the result. A higher bitrate generally reduces encoding loss but increases data volume, peak picture size and queue/transport demand. Frame rate need not decrease while the entire pipeline keeps up.
+These are sender settings. Actual bitrate and cadence depend on the input, encode and transport. Output driver acceptance and display on AID are measured separately. See [pipeline internals](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md) and [validation records](PROJECT-validation-summary.md).
 
 ## Output packaging
 

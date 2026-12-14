@@ -21,7 +21,7 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  private final NavSession.Clock clock;
  private final long budget;
  private final Thread ownerThread;
- private final boolean permanentNegotiation;
+ private final boolean persistentTransport,permanentNegotiation;
  private boolean initialized,retired;
  private volatile boolean blocked;
  private volatile boolean readyForSource;
@@ -31,7 +31,8 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  private boolean trialAuto,trialCapable,trialRequested;private long trialAt=-1,trialDelay;
  private boolean trialBySource,trialExplicitWithdraw,trialAwaitingObservation;
  private long trialSourceToken,trialRecoveryToken,trialWithdrawalAt=-1;
- private boolean receiverCleanup,applyingVideo;
+ private boolean applyingVideo,audioObserverNeedsBind;
+ private volatile long receiverRecoverySeen;
  private long receiverSourceFloor;
  private DSIBAP service;
  private volatile NavSession session;
@@ -40,7 +41,8 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  private NavBootstrapTarget videoTarget;
  private NavHmiUnit(BAPDispatcher d,NavEndpoint.MapControl c,NavSession.Clock k,long b){
   dispatcher=d;control=c;clock=k;budget=b;ownerThread=Thread.currentThread();
-  permanentNegotiation=c instanceof NavRamTransport&&((NavRamTransport)c).persistent()&&
+  persistentTransport=c instanceof NavRamTransport&&((NavRamTransport)c).persistent();
+  permanentNegotiation=persistentTransport&&
    "true".equals(System.getProperty("aidnav.negotiateFirst"));
  }
  public static NavHmiUnit attach(BAPDispatcher d,NavEndpoint.MapControl c,NavSession.Clock k,long budget)throws Exception {
@@ -68,8 +70,22 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
    // A passive ownership notification must never interrupt registration.
   }
  }
+ /** Stock BAPDispatcherTarget has one listener for the default DSIBAP instance. */
+ public static void dispatcherServiceUnregistered(BAPDispatcher dispatcher,String name,int instance){
+  if(instance!=0||!"org.dsi.ifc.bap.DSIBAP".equals(name))return;
+  BAPLogicalControlUnit registered=dispatcher.getLogicalControlUnit(50);
+  if(!(registered instanceof NavHmiUnit))return;
+  NavHmiUnit unit=(NavHmiUnit)registered;
+  if(unit.dispatcher!=dispatcher)return;
+  if(Thread.currentThread()!=unit.ownerThread){unit.revokeOwner();return;}
+  // The target keeps its DSIBAP proxy. Clearing our accepted service means
+  // the next stock setService reopens the attachment even for that proxy.
+  unit.setService(null);
+ }
+ boolean permitsWire(DSIBAP expected){return Thread.currentThread()==ownerThread&&service==expected&&ours();}
  private void revokeOwner(){
   blocked=true;readyForSource=false;routeGuidanceSnapshot=-1;AudioNativeObserver.unbind(this);
+  if(persistentTransport)((NavRamTransport)control).revokeReadyThrough(0);
   NavSession current=session;
   if(current!=null)current.closeGuidanceInput();
  }
@@ -92,7 +108,14 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  public boolean isInitialized(){return initialized;}
  public void setService(DSIBAP d){
   if(!ownerActive())return;
-  if(session!=null){if(d!=service)block();return;}
+  if(session!=null){
+   if(d==service)return;
+   if(!permanentNegotiation){block();return;}
+   readyForSource=false;routeGuidanceSnapshot=-1;service=d;
+   rebindAudioObserver();
+   session.serviceChanged(d);settle();
+   return;
+  }
   if(d==null)return;
   service=d;
   try{
@@ -127,7 +150,8 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  public boolean readyForSource(){
   NavSession current=session;
   // The source can revoke RUNNING before a synchronous DSI cleanup returns.
-  return !blocked&&readyForSource&&(!permanentNegotiation||current!=null&&current.phase().equals("RUNNING"));
+  return !blocked&&readyForSource&&(!permanentNegotiation||current!=null&&
+   current.receiverRecoverySerial()==receiverRecoverySeen&&current.phase().equals("RUNNING"));
  }
  public String diagnostic(){NavSession s=session;String base=s==null?phase():new StringBuffer(phase()).append(" ").append(s.diagnostic()).toString();return videoLease==null?base:new StringBuffer(base).append(" ").append(videoLease.diagnostic()).toString();}
  public void enableTrialAutoMap(long delay){checkThread();if(delay<1000||delay>10000)throw new IllegalArgumentException();trialAuto=true;trialDelay=delay;}
@@ -140,17 +164,16 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
   boolean running=!blocked&&!retired&&ph.equals("RUNNING");
   int rg=session==null?-1:session.publishedRg();
   long token=videoLease==null?0:videoLease.currentToken();
-  boolean waiting=session!=null&&session.awaitingReceiverCleanup();
-  if(waiting&&!receiverCleanup){
-   receiverSourceFloor=Math.max(receiverSourceFloor,Math.max(trialSourceToken,token));
-   ((NavRamTransport)control).revokeReadyThrough(receiverSourceFloor);
+  long recovery=session.receiverRecoverySerial();
+  if(recovery!=receiverRecoverySeen){
+   receiverSourceFloor=((NavRamTransport)control).revokeReadyThrough(Math.max(trialSourceToken,token));
    trialCapable=false;trialRequested=false;trialAwaitingObservation=false;
    session.resetVideoSelection();
+   receiverRecoverySeen=recovery;
   }
-  receiverCleanup=waiting;
   if(!applyingVideo||!running){
    readyForSource=running&&(receiverSourceFloor==0||token>receiverSourceFloor);
-   if(!applyingVideo&&receiverSourceFloor!=0&&token>receiverSourceFloor)
+   if(!applyingVideo&&persistentTransport&&token>receiverSourceFloor)
     ((NavRamTransport)control).receiverTokenApplied(token);
   }
   routeGuidanceSnapshot=readyForSource&&(rg==0||(rg==3&&token!=0))?((long)rg<<32)|token:-1;
@@ -165,6 +188,7 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
   if(!running)trialAt=-1;
   if(session.phase().equals("STOPPED")||session.phase().equals("UNCERTAIN")){
    AudioNativeObserver.unbind(this);
+   if(persistentTransport)((NavRamTransport)control).revokeReadyThrough(0);
    if(timer!=null)try{timer.stop();}catch(RuntimeException failure){block();}
   }
  }
@@ -188,7 +212,7 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  void videoHandoffAt(long postedAt,long now){if(videoLease!=null)videoLease.handoffAt(postedAt,now);}
  boolean acceptVideoCoveredNow(byte[] record,long receivedAt,long coveredFrom,boolean breakBefore,long now){
   if(!active()||videoLease==null||session.phase().equals("STOPPED")||session.phase().equals("UNCERTAIN"))return false;
-  if(receiverSourceFloor==0)return videoLease.acceptCoveredAt(record,receivedAt,coveredFrom,breakBefore,now);
+  if(!persistentTransport)return videoLease.acceptCoveredAt(record,receivedAt,coveredFrom,breakBefore,now);
   // A single valid observation can internally withdraw and replace its old
   // video state. Publish readiness only when that observation is fully applied.
   boolean accepted;
@@ -210,7 +234,15 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  boolean ownsVideoTarget(NavBootstrapTarget target){
   return videoTarget==target&&active()&&!session.phase().equals("STOPPED")&&!session.phase().equals("UNCERTAIN");
  }
- public void stop(){checkThread();routeGuidanceSnapshot=-1;readyForSource=false;AudioNativeObserver.unbind(this);if(blocked||retired)return;if(session==null){retired=true;return;}if(active()){routeGuidanceSnapshot=-1;session.closeGuidanceInput();session.stop();if(videoLease!=null)videoLease.stopped();settle();}}
+ public void stop(){
+  checkThread();routeGuidanceSnapshot=-1;readyForSource=false;AudioNativeObserver.unbind(this);
+  if(blocked||retired)return;
+  if(session==null){retired=true;return;}
+  if(active()){
+   if(persistentTransport)((NavRamTransport)control).revokeReadyThrough(0);
+   session.closeGuidanceInput();session.stop();if(videoLease!=null)videoLease.stopped();settle();
+  }
+ }
  public void videoState(boolean a,boolean c,boolean m,boolean t){videoState(a,c,m,t,false);}
  public void videoState(boolean a,boolean c,boolean m,boolean t,boolean capable){
   if(!active())return;
@@ -261,6 +293,7 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  public void timerFired(int info){
   if(!active())return;
   try{
+   rebindAudioObserver();
    if(videoTarget!=null)videoTarget.drainVideoFor(this);
    if(videoTarget!=null)videoTarget.tickVideoFor(this);
    else if(videoLease!=null)videoLease.tick(clock.now());
@@ -270,17 +303,33 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
    if(!blocked&&!session.phase().equals("STOPPED")&&!session.phase().equals("UNCERTAIN"))timer.retrigger(0);
   }catch(RuntimeException failure){block();}
  }
+ private void rebindAudioObserver(){
+  if(audioObserverNeedsBind&&service!=null&&AudioNativeObserver.bind(this,this))audioObserverNeedsBind=false;
+ }
  /** Passive tap preserves the stock Audio49 registry owner and its callbacks. */
  public void state(int value){
   if(Thread.currentThread()!=ownerThread){lost();return;}
   if(active()){routeGuidanceSnapshot=-1;session.bapStateStatus(49,value);settle();}
  }
  public void lost(){
-  if(Thread.currentThread()==ownerThread)block();else revokeOwner();
+  if(Thread.currentThread()!=ownerThread){revokeOwner();return;}
+  if(!permanentNegotiation){block();return;}
+  if(!active())return;
+  audioObserverNeedsBind=true;
+  // The passive hook also reports generic dispatcher exceptions. Only a
+  // genuine Audio49 state callback establishes the loss of readiness.
+  session.audioObserverLost();
  }
  public void bapStateStatus(int lcu,int state){if(active()){routeGuidanceSnapshot=-1;session.bapStateStatus(lcu,state);settle();}}
  public void acknowledge(int lcu,int function,int type){if(active()){routeGuidanceSnapshot=-1;session.acknowledge(lcu,function,type);settle();}}
  public void indicationVoid(int lcu,int function,int type){if(active()){routeGuidanceSnapshot=-1;session.indicationVoid(lcu,function,type);settle();}}
+ /** Accepted Compass selection withdraws auto-MAP for this video session. */
+ void compassSelected(){
+  if(trialBySource){
+   trialExplicitWithdraw=true;
+   trialWithdrawalAt=clock.now();
+  }
+ }
  public void indication(int lcu,int function,int datatype,int type,int value){
   if(!active())return;
   routeGuidanceSnapshot=-1;

@@ -22,6 +22,9 @@ struct r16_engine {
     uint64_t anchor_clock_ns, anchor_pts, last_raw_us;
     uint64_t recovery_seen_ns, recovery_pending_ns;
     uint32_t input_pid, phone_generation, heartbeat_ms;
+    /* Sole producer's cost ledger. The consumer may report partial progress. */
+    uint32_t next_output_ticket;
+    uint8_t output_blocks[R16_OUTPUT_MAX_AUS];
     uint32_t published_slate, published_phone, dropped, overflow, resync;
     const char *first_fail_stage;
     uint32_t first_fail_generation;

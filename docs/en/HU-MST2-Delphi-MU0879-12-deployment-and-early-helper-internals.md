@@ -48,4 +48,12 @@ Basic waits for local readiness/failure up to a ceiling and captures once. Debug
 
 The `metadata_only` diagnostic fast path validates recorded installation/profile binding, not every runtime file anew. Full `status` and installation checks have different scope. SD writing can affect video; assess normal runtime separately without the card. Neither `successfully` nor a local frame counter establishes physical AID decoding.
 
+<a id="persistent-recovery-record"></a>
+
+### Persistent recovery record
+
+The mod can record a serious failure and the last recovery stage with or without SD. A background writer alternates `/persistence/mst2-delphi-mod/recovery-0.txt` and `recovery-1.txt`, with up to 1024 bytes per record. The collector chooses the newest complete record by checksum and sequence and can recover the older slot when a newer write is incomplete. Records begin with `MST2_RECOVERY_1`. The `boot` field identifies the original boot.
+
+Both basic and debug collect the optional `previous-recovery` source. The path ending in `recovery.latest` is the collector’s logical source, resolved to the validated slots. Missing records do not make a collection fail. The controller exposes write errors in `journal_errno`. The record depends on writable internal storage and a completed write. Full debug still records the live event timeline. [Source definition](../../installer/diagnostics-default.json) · [Record format](../../src/common/recovery_fault_record.h)
+
 [File map](HU-MST2-Delphi-MU0879-05-package-file-map.md) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)

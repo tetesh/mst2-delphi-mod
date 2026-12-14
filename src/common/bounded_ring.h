@@ -138,6 +138,15 @@ int aa_ring_publish_parts_ticket(struct aa_ring *ring, uint32_t kind, uint32_t g
 int aa_ring_snapshot(const struct aa_ring *ring, struct aa_ring_snapshot *snapshot);
 int aa_ring_peek(const struct aa_ring *ring, struct aa_ring_record *record);
 int aa_ring_consume(struct aa_ring *ring, const struct aa_ring_record *record);
+/* Optional output pacing hint in the existing consumer cache line. Only the
+ * sole consumer may advance the matching head, after a real nonfinal block
+ * completes. The sole producer may subtract this hint from that ticket's
+ * known cost. Zero means charge its whole cost. Neither operation grants
+ * transmit authority, retires data, acknowledges a frame or changes a lease. */
+int aa_ring_output_advance(struct aa_ring *ring, const struct aa_ring_record *record,
+                           uint32_t sent_blocks, uint32_t total_blocks);
+uint32_t aa_ring_output_progress(const struct aa_ring *ring, uint32_t generation,
+                                 uint32_t ticket, uint32_t total_blocks);
 /* Only the ring consumer may retire a matching ACTIVE DATA record with a receipt.
  * An already retired generation returns STALE and leaves the record untouched.
  * Ordinary consume leaves the bounded receipt history untouched. A receipt

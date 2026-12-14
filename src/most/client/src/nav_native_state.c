@@ -26,7 +26,7 @@ size_t nav_native_sample_frame(struct nav_native_state*s,struct nav_native_obser
  unsigned f=s->flags;
  unsigned available=(f&1)&&!(f&8)&&((f&16)||(f&6)==6);
  uint32_t epoch=o->epoch;
- if(!o->seen||o->available!=available||at-o->at>=500||
+ if(!o->seen||o->available!=available||at-o->at>=NAV_VIDEO_TIMED_TTL_MS||
     s->token!=o->token||s->label!=o->label||s->width!=o->width){
   if(epoch==UINT32_MAX)return 0;
   ++epoch;

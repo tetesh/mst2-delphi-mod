@@ -83,7 +83,7 @@ static void *tx_loop(void *context)
         if (job.timing.epoch)
             job.timing.entered_ns = executor->clock();
         int result = executor->driver(&job, executor->bytes);
-        if (job.timing.epoch)
+        if (executor->clock && (job.timing.epoch || (result == 1 && job.fence.record_accepted_aa)))
             job.timing.returned_ns = executor->clock();
         pthread_mutex_lock(&executor->lock);
         executor->job.result = result;

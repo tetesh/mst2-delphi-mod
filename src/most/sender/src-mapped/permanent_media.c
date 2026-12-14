@@ -14,8 +14,9 @@ enum { PACKET_BYTES = R16_TS_PACKET_BYTES, PAT_PID = 0, PMT_PID = 16, VIDEO_PID 
        PTS_DECODE_MS = 40, PTS_STALL_MS = 200,
        PTS_MAX_BUDGET_MS = R16_TS_MAX_BLOCKS * PTS_BLOCK_BUDGET_MS + PTS_DECODE_MS + PTS_STALL_MS,
        PTS_EPOCH_LEAD_TICKS = ((PTS_MAX_BUDGET_MS + 39u) / 40u) * 40u * TICKS_PER_MS };
-enum { PES_RETRY_STABLE_MS = 6000, PES_RETRY_STABLE_FRAMES = 8,
-       PES_RETRY_AA_GAP_MS = 1000, PES_RETRY_WINDOW_MS = 30000 };
+enum { PES_RETRY_STABLE_FRAMES = 8 };
+#define PES_RETRY_STABLE_NS UINT64_C(2000000000)
+#define PES_RETRY_AA_GAP_NS UINT64_C(1000000000)
 #define PTS_MASK ((UINT64_C(1) << 33) - 1u)
 
 static unsigned payload_offset(const uint8_t *packet)
@@ -157,6 +158,7 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
         !!(result.flags & R16_FLAG_IDR) != decodable)
         return 0;
     result.startup = decodable && (result.flags & R16_FLAG_IDR);
+    result.startup_tables = tables;
     if (result.type == R16_SOURCE_SLATE) {
         if (result.phone_generation || result.captured_ns || !result.startup || !tables)
             return 0;
@@ -189,13 +191,14 @@ enum aa_perm_gate aa_perm_media_current(const struct aa_ring *output, uint64_t b
 }
 
 static enum aa_perm_gate phone_current(const struct aa_ring *input, uint64_t boot,
-                                       uint32_t producer, uint32_t generation, uint32_t now)
+                                       uint32_t producer, uint32_t generation, uint32_t state, uint32_t now)
 {
     if (!input) return AA_PERM_DENY;
     struct aa_ring_snapshot source;
     int rc = aa_ring_snapshot(input, &source);
     if (rc == AA_RING_RETRY) return AA_PERM_RETRY;
-    if (rc != AA_RING_OK || source.boot != boot || source.state != AA_RING_ACTIVE ||
+    if (rc != AA_RING_OK || source.boot != boot || source.state != state ||
+        (state == AA_RING_REVOKED && source.reason != AA_RING_REASON_STOP) ||
         source.generation != generation || (producer && source.producer_pid != producer))
         return AA_PERM_DENY;
     if (aa_perm_fresh(now, source.heartbeat_ms, AA_PERM_TTL_MS))
@@ -206,13 +209,28 @@ static enum aa_perm_gate phone_current(const struct aa_ring *input, uint64_t boo
 int aa_perm_tx_entry_allowed(const struct aa_perm_tx_fence *fence, uint32_t generation,
                              uint32_t view_epoch, aa_perm_clock clock)
 {
+    const uint32_t phone_state = fence->phone_state ? fence->phone_state : AA_RING_ACTIVE;
     return aa_perm_media_current(fence->output, fence->boot, fence->output_pid,
                                  fence->output_generation, clock, 0) == AA_PERM_ALLOW &&
            (!fence->phone_generation ||
             (fence->phone_pid && phone_current(fence->input, fence->boot, fence->phone_pid,
-                                              fence->phone_generation, clock()) == AA_PERM_ALLOW)) &&
+                                              fence->phone_generation, phone_state, clock()) == AA_PERM_ALLOW &&
+             (!fence->phone_binding || aa_ring_connection_read(fence->input) == fence->phone_binding))) &&
            aa_perm_may_tx(fence->control, fence->boot, fence->parent, fence->child,
                           generation, view_epoch, clock) == AA_PERM_ALLOW;
+}
+
+int aa_perm_tx_deadline_status(const struct aa_perm_tx_fence *fence, uint64_t now_ns)
+{
+    if (!now_ns || now_ns < fence->view_started_ns || now_ns < fence->recovery_started_ns)
+        return AA_PERM_TX_CLOCK_FAULT;
+    if (fence->view_started_ns && now_ns - fence->view_started_ns >= AA_PERM_VIEW_WAIT_NS)
+        return AA_PERM_TX_VIEW_EXPIRED;
+    if (fence->recovery_started_ns && now_ns - fence->recovery_started_ns >= AA_PERM_RECOVERY_WAIT_NS)
+        return AA_PERM_TX_RECOVERY_EXPIRED;
+    if (fence->entry_deadline_ns && now_ns > fence->entry_deadline_ns)
+        return AA_PERM_TX_EXPIRED;
+    return 0;
 }
 
 static enum aa_perm_stream_result failed(struct aa_perm_stream *stream, unsigned reason)
@@ -362,32 +380,48 @@ static enum aa_perm_stream_result pts_fault(struct aa_perm_stream *stream, enum 
 }
 
 int aa_perm_pes_retry_allowed(const struct aa_perm_pes_retry *retry,
-                             const struct aa_perm_stream *stream, uint32_t view, uint32_t now)
+                             const struct aa_perm_stream *stream, struct aa_perm_phone phone,
+                             uint32_t view, uint64_t now_ns)
 {
-    if (!retry->attempts) return 1;
+    if (!retry->attempted) return 1;
     return !retry->pending && !stream->resume_slate && stream->last_source == R16_SOURCE_AA &&
-        retry->view_epoch == view && retry->phone_generation == stream->last_phone_generation &&
-        retry->phone_generation == stream->pes.phone_generation &&
+        retry->view_epoch == view && retry->phone.pid == phone.pid &&
+        retry->phone.binding == phone.binding && retry->phone.generation == phone.generation &&
+        phone.generation == stream->last_phone_generation && phone.generation == stream->pes.phone_generation &&
         stream->aa_stable_frames >= PES_RETRY_STABLE_FRAMES &&
-        now - stream->aa_stable_at_ms >= PES_RETRY_STABLE_MS &&
-        now - stream->aa_last_ms <= PES_RETRY_AA_GAP_MS &&
-        (retry->attempts < 2u || now - retry->previous_ms >= PES_RETRY_WINDOW_MS);
+        stream->aa_last_ns - stream->aa_stable_at_ns >= PES_RETRY_STABLE_NS &&
+        now_ns >= stream->aa_last_ns && now_ns - stream->aa_last_ns <= PES_RETRY_AA_GAP_NS;
 }
 
-void aa_perm_pes_retry_started(struct aa_perm_pes_retry *retry, uint32_t now)
+void aa_perm_pes_retry_started(struct aa_perm_pes_retry *retry)
 {
-    retry->previous_ms = retry->last_ms;
-    retry->last_ms = now;
-    if (retry->attempts < 2u) ++retry->attempts;
+    retry->attempted = 1;
     retry->pending = 1;
 }
 
-void aa_perm_pes_retry_resumed(struct aa_perm_pes_retry *retry, struct aa_perm_stream *stream, uint32_t view)
+void aa_perm_pes_retry_resumed(struct aa_perm_pes_retry *retry, struct aa_perm_stream *stream,
+                               struct aa_perm_phone phone, uint32_t view)
 {
     stream->aa_stable_frames = 0;
-    retry->phone_generation = stream->last_phone_generation;
+    retry->phone = phone;
     retry->view_epoch = view;
     retry->pending = 0;
+}
+
+/* A confirmed same-leg view return can replace the INPUT generation. Only
+ * the completed, fenced IDR establishes the new identity. Keep the attempt
+ * spent until the new view has earned its own continuous run of AA frames. */
+void aa_perm_pes_retry_view_accepted(struct aa_perm_pes_retry *retry, struct aa_perm_stream *stream,
+                                     struct aa_perm_phone phone, uint32_t view)
+{
+    if (!retry->attempted || retry->pending || view <= retry->view_epoch ||
+        !phone.pid || !phone.binding || !phone.generation ||
+        phone.pid != retry->phone.pid || phone.binding != retry->phone.binding ||
+        phone.generation < retry->phone.generation || phone.generation != stream->last_phone_generation ||
+        stream->last_source != R16_SOURCE_AA || stream->view.after_ns || stream->resume_slate ||
+        !stream->pes.startup || !stream->pes.startup_tables)
+        return;
+    aa_perm_pes_retry_resumed(retry, stream, phone, view);
 }
 
 static int consume(struct aa_perm_stream *stream, struct aa_ring *output)
@@ -426,9 +460,43 @@ int aa_perm_stream_flush_view(struct aa_perm_stream *stream, struct aa_ring *out
     stream->aa_stable_frames = 0;
     stream->resume_slate = 1;
     stream->recovery_request_ns = 0;
+    stream->recovery_phone = (struct aa_perm_phone){0};
     stream->discontinuity = stream->submitted;
     stream->skip_recovery_slate = 0;
     return 1;
+}
+
+void aa_perm_stream_view_pause(struct aa_perm_stream *stream, struct aa_perm_phone phone)
+{
+    stream->view = (struct aa_perm_view_resume){0};
+    if (stream->submitted && !stream->resume_slate && stream->last_source == R16_SOURCE_AA &&
+        phone.pid && phone.binding && phone.generation == stream->last_phone_generation)
+        stream->view.prior = phone;
+}
+
+int aa_perm_stream_view_playing(struct aa_perm_stream *stream, uint64_t confirmed_ns)
+{
+    if (!stream->view.prior.generation) return 0;
+    if (stream->view.after_ns) return 1;
+    if (!confirmed_ns) return -1;
+    stream->view.after_ns = confirmed_ns;
+    stream->resume_slate = 0;
+    return 1;
+}
+
+void aa_perm_stream_view_focus(struct aa_perm_stream *stream, struct aa_ring *output,
+                               uint32_t phone_generation, uint64_t now_ns)
+{
+    struct aa_perm_view_resume *view = &stream->view;
+    if (!view->after_ns || now_ns < view->after_ns ||
+        phone_generation < view->prior.generation || phone_generation <= view->phone_generation)
+        return;
+    if (phone_generation == view->prior.generation) {
+        if (aa_ring_request_recovery(output, stream->generation, phone_generation, now_ns) != AA_RING_OK)
+            return;
+        view->request_ns = now_ns;
+    }
+    view->phone_generation = phone_generation;
 }
 
 int aa_perm_stream_resume_deadline(struct aa_perm_stream *stream, struct aa_ring *output,
@@ -449,10 +517,11 @@ int aa_perm_stream_resume_deadline(struct aa_perm_stream *stream, struct aa_ring
 }
 
 int aa_perm_stream_recover_idr(struct aa_perm_stream *stream, struct aa_ring *output,
-                              uint64_t request_ns)
+                              struct aa_perm_phone phone, uint64_t request_ns)
 {
     struct aa_ring_record head;
-    if (!request_ns || stream->prepared.active || stream->recovery_request_ns ||
+    if (!request_ns || !phone.pid || !phone.binding || phone.generation != stream->pes.phone_generation ||
+        stream->prepared.active || stream->recovery_request_ns ||
         !stream->submitted || stream->fault != AA_PERM_FAULT_PTS ||
         stream->pts_fault.phase == AA_PERM_PTS_ORDER || stream->pes.type != R16_SOURCE_AA ||
         stream->last_source != R16_SOURCE_AA ||
@@ -463,6 +532,8 @@ int aa_perm_stream_recover_idr(struct aa_perm_stream *stream, struct aa_ring *ou
     stream->waiting_busy = 0;
     stream->fault = AA_PERM_FAULT_NONE;
     stream->recovery_request_ns = request_ns;
+    stream->recovery_phone = phone;
+    stream->recovery_phone_state = AA_RING_ACTIVE;
     return 1;
 }
 
@@ -494,11 +565,62 @@ static void transport_discontinuity(struct aa_perm_stream *stream, uint64_t pcr)
     pid_discontinuity(packet, VIDEO_PID, stream->continuity[2]);
 }
 
+static enum aa_perm_gate recovery_phone_current(const struct aa_perm_stream *stream,
+                                                const struct aa_ring *input, uint64_t boot, uint32_t now)
+{
+    const struct aa_perm_phone *phone = &stream->recovery_phone;
+    enum aa_perm_gate gate = phone_current(input, boot, phone->pid, phone->generation,
+                                           stream->recovery_phone_state, now);
+    if (aa_ring_connection_read(input) != phone->binding)
+        return AA_PERM_DENY;
+    if (gate != AA_PERM_DENY || stream->recovery_phone_state != AA_RING_REVOKED)
+        return gate;
+    /* A replacement can become active after the controller sampled retirement.
+     * Hold the block until the controller can bind it to that generation. */
+    struct aa_ring_snapshot live;
+    if (aa_ring_snapshot(input, &live) == AA_RING_OK && live.boot == boot &&
+        live.producer_pid == phone->pid && live.state == AA_RING_ACTIVE && live.generation > phone->generation)
+        return AA_PERM_RETRY;
+    return AA_PERM_DENY;
+}
+
+static enum aa_perm_gate view_phone_current(const struct aa_perm_view_resume *view,
+                                            const struct aa_ring *input, uint64_t boot, uint32_t now)
+{
+    if (!view->phone_generation || aa_ring_connection_read(input) != view->prior.binding)
+        return AA_PERM_DENY;
+    return phone_current(input, boot, view->prior.pid, view->phone_generation, AA_RING_ACTIVE, now);
+}
+
+static enum aa_perm_gate final_permit(const struct aa_perm_stream *stream,
+                                      const struct aa_perm_stream_io *io, uint32_t now)
+{
+    return io->permit_final ? io->permit_final(io->context, stream->generation, now) :
+                              io->permit(io->context, stream->generation);
+}
+
 enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         const struct aa_ring *input, struct aa_ring *output, uint64_t boot,
         uint32_t now, const struct aa_perm_stream_io *io)
 {
     if (stream->prepared.active) return AA_PERM_STREAM_WAIT;
+    const struct aa_perm_view_resume *view = &stream->view;
+    const int view_resume = view->after_ns != 0;
+    uint64_t view_checked_ns = 0;
+    if (view_resume) {
+        /* An empty queue during resume still has to observe revoked authority. */
+        enum aa_perm_gate gate = aa_perm_media_current(output, boot, stream->owner,
+                                    stream->generation, io->current_ms, 0);
+        if (gate == AA_PERM_DENY) stream->fault = AA_PERM_FAULT_OWNER;
+        if (gate == AA_PERM_ALLOW) gate = final_permit(stream, io, io->current_ms());
+        if (gate != AA_PERM_ALLOW)
+            return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
+        view_checked_ns = io->current_ns(io->context);
+        if (view_checked_ns < view->after_ns)
+            return failed(stream, AA_PERM_FAULT_CLOCK);
+        if (!stream->offset && view_checked_ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
+            return AA_PERM_STREAM_VIEW_FALLBACK;
+    }
     if (!stream->record.data) {
         int rc = aa_ring_peek(output, &stream->record);
         if (rc == AA_RING_RETRY) return AA_PERM_STREAM_WAIT;
@@ -543,9 +665,31 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             }
         }
     }
+    if (view_resume) {
+        if (!stream->record.data) return AA_PERM_STREAM_WAIT;
+        const struct aa_perm_pes *pes = &stream->pes;
+        enum aa_perm_gate phone = view_phone_current(view, input, boot, now);
+        if (phone == AA_PERM_RETRY) return AA_PERM_STREAM_WAIT;
+        /* Use the capture clock, including for records published after flush. */
+        if (phone != AA_PERM_ALLOW || pes->type != R16_SOURCE_AA || !pes->startup ||
+            !pes->startup_tables ||
+            pes->phone_generation != view->phone_generation || pes->captured_ns <= view->after_ns ||
+            (pes->phone_generation == view->prior.generation &&
+             (!(pes->flags & R16_FLAG_RECOVERY) || pes->captured_ns < view->request_ns)))
+            return stream->offset ? AA_PERM_STREAM_VIEW_FALLBACK : discard_phone(stream, output);
+    }
     int phone_retry = 0;
-    if (stream->record.data && !stream->offset && stream->pes.type == R16_SOURCE_AA) {
-        enum aa_perm_gate phone = phone_current(input, boot, 0, stream->pes.phone_generation, now);
+    if (stream->recovery_phone.generation) {
+        if (!stream->recovery_request_ns && !stream->resume_slate && stream->record.data &&
+            (stream->recovery_phone_state != AA_RING_ACTIVE || stream->pes.type != R16_SOURCE_AA ||
+             stream->pes.phone_generation != stream->recovery_phone.generation ||
+             !stream->pes.startup || !stream->pes.startup_tables))
+            return stream->offset ? AA_PERM_STREAM_STOP : discard_phone(stream, output);
+        enum aa_perm_gate phone = recovery_phone_current(stream, input, boot, io->current_ms());
+        if (phone != AA_PERM_ALLOW)
+            return phone == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
+    } else if (!view_resume && stream->record.data && !stream->offset && stream->pes.type == R16_SOURCE_AA) {
+        enum aa_perm_gate phone = phone_current(input, boot, 0, stream->pes.phone_generation, AA_RING_ACTIVE, now);
         if (phone == AA_PERM_DENY || (phone == AA_PERM_ALLOW && !stream->pes.startup &&
             (stream->last_source != R16_SOURCE_AA ||
              stream->last_phone_generation != stream->pes.phone_generation)))
@@ -577,13 +721,23 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
 
     uint64_t ns = io->current_ns(io->context);
-    if (!ns || (stream->clock_base_ns && ns < stream->clock_base_ns))
+    if (!ns || ns < view_checked_ns || (stream->clock_base_ns && ns < stream->clock_base_ns))
         return failed(stream, AA_PERM_FAULT_CLOCK);
     uint64_t elapsed = stream->clock_base_ns ? ns - stream->clock_base_ns : 0;
     uint64_t pcr = pcr27_at(elapsed);
     if (stream->submitted && pcr <= stream->last_pcr27)
         return failed(stream, AA_PERM_FAULT_CLOCK);
     now = (uint32_t)(ns / 1000000u);
+    if (view_resume && stream->pes.captured_ns > ns) return AA_PERM_STREAM_WAIT;
+    if (view_resume && !stream->offset && ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
+        return AA_PERM_STREAM_VIEW_FALLBACK;
+    uint64_t recovery_started_ns = stream->offset ? 0 : stream->recovery_request_ns;
+    if (ns < stream->recovery_request_ns)
+        return failed(stream, AA_PERM_FAULT_CLOCK);
+    if (recovery_started_ns && ns - recovery_started_ns >= AA_PERM_RECOVERY_WAIT_NS)
+        return AA_PERM_STREAM_WAIT;
+    if (stream->recovery_request_ns && stream->record.data && stream->pes.captured_ns > ns)
+        return AA_PERM_STREAM_WAIT;
     uint64_t pts = stream->tx_pts90;
     uint64_t entry_deadline_ns = 0;
     uint8_t cc[3] = {stream->continuity[0], stream->continuity[1], stream->continuity[2]};
@@ -630,48 +784,72 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     if (gate == AA_PERM_DENY) stream->fault = AA_PERM_FAULT_OWNER;
     if (gate != AA_PERM_ALLOW)
         return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
-    if (first && stream->pes.type == R16_SOURCE_AA) {
-        gate = phone_current(input, boot, 0, stream->pes.phone_generation, now);
+    if (view_resume) {
+        gate = view_phone_current(view, input, boot, now);
+        if (gate == AA_PERM_RETRY) return AA_PERM_STREAM_WAIT;
+        if (gate != AA_PERM_ALLOW)
+            return stream->offset ? AA_PERM_STREAM_VIEW_FALLBACK : discard_phone(stream, output);
+    } else if (stream->recovery_phone.generation) {
+        gate = recovery_phone_current(stream, input, boot, io->current_ms());
+        if (gate != AA_PERM_ALLOW)
+            return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
+    } else if (first && stream->pes.type == R16_SOURCE_AA) {
+        gate = phone_current(input, boot, 0, stream->pes.phone_generation, AA_RING_ACTIVE, now);
         if (gate == AA_PERM_RETRY) return AA_PERM_STREAM_WAIT;
         if (gate != AA_PERM_ALLOW) return discard_phone(stream, output);
     }
-    gate = io->permit_final ? io->permit_final(io->context, stream->generation, now) :
-                             io->permit(io->context, stream->generation);
+    gate = final_permit(stream, io, now);
     if (gate != AA_PERM_ALLOW)
         return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
     uint32_t phone_generation = 0;
-    if (stream->recovery_request_ns)
-        phone_generation = stream->last_phone_generation;
+    if (view_resume)
+        phone_generation = view->phone_generation;
+    else if (stream->recovery_phone.generation)
+        phone_generation = stream->recovery_phone.generation;
     else if (first && stream->pes.type == R16_SOURCE_AA)
         phone_generation = stream->pes.phone_generation;
     stream->prepared = (struct aa_perm_prepared){
         .ns = ns, .pcr = pcr, .pts = pts, .entry_deadline_ns = entry_deadline_ns, .now = now,
+        /* Bound the marker and first PES entry. Once a PES starts, its
+         * remaining blocks keep the normal PTS and ownership fences. */
+        .view_started_ns = view_resume && !stream->offset ? view->after_ns : 0,
+        .recovery_started_ns = recovery_started_ns,
         .continuity = {cc[0], cc[1], cc[2]}, .first = first,
         .phone_generation = phone_generation,
-        .clock_only = clock_only, .active = 1
+        .phone_pid = view_resume ? view->prior.pid : stream->recovery_phone.pid,
+        .phone_binding = view_resume ? view->prior.binding : stream->recovery_phone.binding,
+        .phone_state = stream->recovery_phone.generation ? stream->recovery_phone_state : AA_RING_ACTIVE,
+        .clock_only = clock_only, .active = 1,
+        .final_aa = !clock_only && stream->pes.type == R16_SOURCE_AA &&
+                    stream->offset + AA_PERM_BLOCK_BYTES == stream->pes.ts.size
     };
     int rc = io->tx(io->context, stream->block, AA_PERM_BLOCK_BYTES);
     if (rc == AA_PERM_TX_COMPLETE_PENDING) return AA_PERM_STREAM_WAIT;
-    return aa_perm_stream_complete(stream, output, rc, now,
-                                   rc == AA_PERM_TX_EXPIRED ? io->current_ns(io->context) : 0);
+    uint64_t result_ns = rc == AA_PERM_TX_EXPIRED || (rc == 1 && stream->prepared.final_aa)
+        ? io->current_ns(io->context) : 0;
+    return aa_perm_stream_complete(stream, output, rc, now, result_ns);
 }
 
 enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream,
-        struct aa_ring *output, int rc, uint32_t completed_ms, uint64_t expired_ns)
+        struct aa_ring *output, int rc, uint32_t completed_ms, uint64_t result_ns)
 {
     if (!stream->prepared.active) return AA_PERM_STREAM_WAIT;
     const struct aa_perm_prepared sent = stream->prepared;
     stream->prepared.active = 0;
     if (rc == AA_PERM_TX_CANCELLED) return AA_PERM_STREAM_WAIT;
+    if (rc == AA_PERM_TX_RECOVERY_EXPIRED)
+        return sent.recovery_started_ns ? AA_PERM_STREAM_WAIT : failed(stream, AA_PERM_FAULT_TX);
     if (rc == AA_PERM_TX_CLOCK_FAULT) return failed(stream, AA_PERM_FAULT_CLOCK);
+    if (rc == AA_PERM_TX_VIEW_EXPIRED)
+        return sent.view_started_ns ? AA_PERM_STREAM_VIEW_FALLBACK : failed(stream, AA_PERM_FAULT_TX);
     if (rc == AA_PERM_TX_EXPIRED) {
         if (sent.clock_only || !sent.entry_deadline_ns)
             return failed(stream, AA_PERM_FAULT_TX);
-        if (expired_ns <= sent.entry_deadline_ns)
+        if (result_ns <= sent.entry_deadline_ns)
             return failed(stream, AA_PERM_FAULT_CLOCK);
         uint64_t base = stream->clock_base_ns ? stream->clock_base_ns : sent.ns;
         unsigned blocks = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
-        return pts_fault(stream, AA_PERM_PTS_TX_ENTRY, sent.pts, pcr27_at(expired_ns - base), blocks);
+        return pts_fault(stream, AA_PERM_PTS_TX_ENTRY, sent.pts, pcr27_at(result_ns - base), blocks);
     }
     if (rc == 0) {
         if (stream->busy != UINT32_MAX) ++stream->busy;
@@ -710,6 +888,13 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
         stream->tx_pts90 = sent.pts;
     }
     stream->offset += AA_PERM_BLOCK_BYTES;
+    if (stream->offset < stream->pes.ts.size) {
+        /* Only the committed media block reduces the producer's remaining
+         * transport budget. Clock-only, pending and rejected calls never do.
+         * A stale progress hint is ignored and keeps the full-head budget. */
+        (void)aa_ring_output_advance(output, &stream->record,
+            stream->offset / AA_PERM_BLOCK_BYTES, stream->pes.ts.size / AA_PERM_BLOCK_BYTES);
+    }
     if (stream->offset == stream->pes.ts.size) {
         if (stream->pes.type == R16_SOURCE_AA) {
             int new_run = stream->last_source != R16_SOURCE_AA ||
@@ -717,18 +902,25 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
             if (new_run && stream->aa_runs != UINT32_MAX)
                 ++stream->aa_runs;
             if (stream->aa_frames != UINT32_MAX) ++stream->aa_frames;
-            if (new_run || !stream->aa_stable_frames || completed_ms - stream->aa_last_ms > PES_RETRY_AA_GAP_MS) {
-                stream->aa_stable_at_ms = completed_ms;
+            /* Collection can be delayed. Only the sampled driver return credits progress. */
+            if (!result_ns || result_ns < sent.ns || result_ns < stream->aa_last_ns) {
                 stream->aa_stable_frames = 0;
+            } else {
+                if (new_run || !stream->aa_stable_frames || result_ns - stream->aa_last_ns > PES_RETRY_AA_GAP_NS) {
+                    stream->aa_stable_at_ns = result_ns;
+                    stream->aa_stable_frames = 0;
+                }
+                if (stream->aa_stable_frames != UINT32_MAX) ++stream->aa_stable_frames;
+                stream->aa_last_ns = result_ns;
             }
-            if (stream->aa_stable_frames != UINT32_MAX) ++stream->aa_stable_frames;
-            stream->aa_last_ms = completed_ms;
         } else {
             if (stream->slate_frames != UINT32_MAX) ++stream->slate_frames;
             stream->aa_stable_frames = 0;
         }
         stream->resume_slate = 0;
+        stream->view = (struct aa_perm_view_resume){0};
         stream->recovery_request_ns = 0;
+        stream->recovery_phone = (struct aa_perm_phone){0};
         stream->last_source = stream->pes.type;
         stream->last_phone_generation = stream->pes.phone_generation;
         if (!consume(stream, output))

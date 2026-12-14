@@ -13,8 +13,15 @@ void r14_direct_speed_limit(unsigned kmh, uint64_t captured_ms, uint32_t generat
 #endif
 /* Stable after successful initialization. Same validated epoch as the ring. */
 const char *r14_direct_boot_hex(void);
+enum r14_video_focus_display { R14_FOCUS_MAIN, R14_FOCUS_CLUSTER };
+void r14_direct_focus_observer_ready(int bound);
+void r14_direct_focus_request_seen(enum r14_video_focus_display display, unsigned mode, unsigned reason);
+void r14_direct_focus_indication_seen(enum r14_video_focus_display display, unsigned mode,
+                                      unsigned unsolicited, int accepted);
+void r14_direct_navigation_focus_seen(unsigned mode, int accepted);
 void r14_direct_setup(uint32_t binding);
 void r14_direct_lost(uint32_t binding);
+int r14_direct_main_focus(uint32_t binding, unsigned mode);
 void r14_direct_dispatch(uint32_t binding, int (*set_focus)(int));
 void r14_direct_ack(uint32_t binding, int (*ack)(uint32_t, uint32_t, int));
 int r14_direct_ack_thread(void);

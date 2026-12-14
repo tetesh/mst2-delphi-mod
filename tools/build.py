@@ -12,7 +12,7 @@ import sys
 import zlib
 
 from build_inputs import adapter_inputs
-from build_video import AID12_VIDEO_BACKEND, CM_OWNER_BACKEND, DEFAULT_VIDEO_BACKEND
+from build_video import AID10_480P_VIDEO_BACKEND, AID12_VIDEO_BACKEND, CM_OWNER_BACKEND, DEFAULT_VIDEO_BACKEND
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = '/extbin/apps/bin/.aa-live-permanent-r1'
@@ -29,13 +29,24 @@ VIDEO_BACKENDS = {
     DEFAULT_VIDEO_BACKEND: {
         'input_pixels': [1280, 720], 'coded_pixels': [1024, 384],
         'visible_pixels': [1010, 376], 'fps_target': 20, 'encoder_bit_rate': 6000000, 'aa_dpi': 134,
-        'viewport': {'x': 136, 'y': 209, 'width': 1008, 'height': 302},
-        'map_destination': {'x': 2, 'y': 34}, 'black_rows': {'top': 34, 'bottom': 40},
+        'viewport': {'x': 136, 'y': 211, 'width': 1008, 'height': 298},
+        'map_destination': {'x': 2, 'y': 38}, 'black_rows': {'top': 38, 'bottom': 40},
+    },
+    AID10_480P_VIDEO_BACKEND: {
+        'input_pixels': [800, 480], 'coded_pixels': [1024, 384],
+        'visible_pixels': [1010, 376], 'fps_target': 20, 'encoder_bit_rate': 6000000, 'aa_dpi': 130,
+        'viewport': {'x': 48, 'y': 91, 'width': 704, 'height': 298},
+        'map_destination': {'x': 154, 'y': 38, 'width': 704, 'height': 298},
+        'black_rows': {'top': 38, 'bottom': 40},
+        'ui_insets': {'left': 222, 'right': 222, 'top': 0, 'bottom': 0},
+        'widget_panels': {'width': 192, 'minimum_visible_map_width': 628, 'height': 298},
+        'speed_sign_center': [646, 306],
+        'encoder_intra_interval': 10, 'encoder_intra_fallback': 5,
     },
     AID12_VIDEO_BACKEND: {
-        'input_pixels': [1280, 720], 'coded_pixels': [800, 480],
+        'input_pixels': [800, 480], 'coded_pixels': [800, 480],
         'visible_pixels': [800, 480], 'fps_target': 25, 'encoder_bit_rate': 5000000, 'aa_dpi': 134,
-        'viewport': {'x': 240, 'y': 120, 'width': 800, 'height': 480},
+        'viewport': {'x': 0, 'y': 0, 'width': 800, 'height': 480},
         'map_destination': {'x': 0, 'y': 0}, 'black_rows': {'top': 0, 'bottom': 0},
         'ui_insets': {'top': 52, 'bottom': 82, 'left': 127, 'right': 127},
     },
@@ -67,11 +78,11 @@ def load_profile(profile_id):
     adapter = source_path('src/platform/' + binding['firmware_adapter'])
     if not adapter.is_relative_to(ROOT / 'src/platform/delphi'):
         raise ValueError('firmware adapter escapes src/platform/delphi/')
-    adapter_inputs(adapter, profile['target'])
+    adapter_inputs(adapter, profile['target'], binding)
     return profile_dir, profile, binding, adapter
 
 
-def select_video_profile(binding, requested=None):
+def video_profile_data(binding, requested=None):
     default = binding['video_profile']
     allowed = binding.get('video_profiles', [default])
     if (not isinstance(allowed, list) or not all(isinstance(item, str) and
@@ -85,14 +96,28 @@ def select_video_profile(binding, requested=None):
     geometry = json.loads(path.read_text())
     if geometry['schema'] != 1 or geometry['id'] != selected:
         raise ValueError(f'{path}: invalid video profile identity')
-    backend = VIDEO_BACKENDS.get(geometry['backend'])
+    backend_id = geometry['backend']
+    backend = VIDEO_BACKENDS.get(backend_id)
     if backend is None:
-        raise ValueError(f'{path}: unsupported video backend {geometry["backend"]!r}')
-    if (selected == AID12_ID) != (geometry['backend'] == AID12_VIDEO_BACKEND):
+        raise ValueError(f'{path}: unsupported video backend {backend_id!r}')
+    if (selected == AID10_ID) != (backend_id == AID10_480P_VIDEO_BACKEND):
+        raise ValueError(f'{path}: AID 10 video identity and backend must match')
+    if (selected == AID12_ID) != (backend_id == AID12_VIDEO_BACKEND):
         raise ValueError(f'{path}: AID 12 video identity and backend must match')
     if any(geometry.get(key) != value for key, value in backend.items()):
         raise ValueError(f'{path}: video geometry differs from the selected backend')
-    return selected
+    return selected, geometry
+
+
+def select_video_profile(binding, requested=None):
+    return video_profile_data(binding, requested)[0]
+
+
+def select_video_backend(binding, requested=None, *, portable):
+    _, geometry = video_profile_data(binding, requested)
+    if not portable and geometry['backend'] == AID10_480P_VIDEO_BACKEND:
+        return DEFAULT_VIDEO_BACKEND
+    return geometry['backend']
 
 
 def check_startup(profile, runtime, reference_profile=None, *, stock=False):
@@ -161,7 +186,8 @@ def refresh_runtime_pin(path, artifact):
 def build(args):
     profile_dir, profile, binding, adapter = load_profile(args.profile)
     mu = profile['target']['mu_version']
-    requirement, _ = adapter_inputs(adapter, profile['target'])
+    requirement, _ = adapter_inputs(adapter, profile['target'], binding)
+    compass = requirement.get('compass', False)
     native_recipe = requirement['native_recipe']
     cm_owner = requirement.get('cm_owner_recovery') if args.portable else None
     startup_dir = args.startup_dir or (adapter / 'runtime')
@@ -170,7 +196,7 @@ def build(args):
         raise ValueError('component map escapes source project')
     components = json.loads(component_path.read_text())
     video_id = select_video_profile(binding, args.video_profile)
-    video_backend = AID12_VIDEO_BACKEND if video_id == AID12_ID else DEFAULT_VIDEO_BACKEND
+    video_backend = select_video_backend(binding, video_id, portable=args.portable)
     speed_limit_overlay = args.portable and video_id == AID10_ID
     if args.without_speed_limit and not speed_limit_overlay:
         raise ValueError('--without-speed-limit requires the portable AID 10 profile')
@@ -184,6 +210,17 @@ def build(args):
     config = json.loads(args.config.read_text())
     if config['schema'] != 1:
         raise ValueError('unsupported local build configuration')
+    video = config['video']
+    ffmpeg_key = 'ffmpeg_widgets' if video_backend == AID10_480P_VIDEO_BACKEND else 'ffmpeg'
+    ffmpeg = video.get(ffmpeg_key)
+    if not isinstance(ffmpeg, str) or not Path(ffmpeg).is_absolute():
+        raise ValueError(f'video.{ffmpeg_key}: expected an absolute path to the built FFmpeg tree')
+    compass_helper = None
+    if compass:
+        value = config.get('compass_early_helper')
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError('compass_early_helper: missing or not an absolute input path')
+        compass_helper = Path(value)
     output = args.output.resolve()
     if output.exists() or output.is_relative_to(ROOT):
         raise ValueError('output must be a new directory outside the source project')
@@ -203,12 +240,14 @@ def build(args):
 
     run('installer', 'build_installer.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
                                           '--output', output / 'installer'])
-    run('helpers', 'build_helpers.py', ['--mu', native_recipe, '--toolchain-bin', toolchain,
-                                      '--target-libc', config['target_libc'], '--output', output / 'helpers'])
-    video = config['video']
+    helper_options = ['--mu', native_recipe, '--toolchain-bin', toolchain,
+                      '--target-libc', config['target_libc'], '--output', output / 'helpers']
+    if compass_helper is not None:
+        helper_options += ['--compass-early-helper', compass_helper]
+    run('helpers', 'build_helpers.py', helper_options)
     video_options = ['--out', output / 'video', '--sdk', sdk,
         '--cc', toolchain / 'arm-none-eabi-gcc', '--binutils-prefix', str(toolchain / 'arm-none-eabi-'),
-        '--oem-libc', config['target_libc'], '--ffmpeg', video['ffmpeg']]
+        '--oem-libc', config['target_libc'], '--ffmpeg', ffmpeg]
     if args.portable:
         video_options += ['--portable', '--video-backend', video_backend]
         video_options += cm_owner_video_options(requirement, args.portable)
@@ -221,6 +260,8 @@ def build(args):
     options = ['--output-dir', output / 'java']
     for key in ('oem_api', 'jdsi', 'dsi_api', 'j9_foundation', 'asm', 'jdk_home'):
         options += ['--' + key.replace('_', '-'), java[key]]
+    if compass:
+        options.append('--compass')
     run('java', 'build_java.py', options)
 
     flat = output / 'runtime-inputs'
@@ -272,6 +313,8 @@ def build(args):
         else:
             source = adapter / 'runtime' / destination.lstrip('/')
             kind = 'source-text'
+        if compass_helper is not None and destination == '/ffs/sbin/navsd-cold-early':
+            kind = 'external-pinned-binary'
         if args.portable and destination == RUNTIME + '/runtime.pins.sh':
             source = flat / 'runtime.pins.sh'
             kind = 'generated-data'
@@ -303,7 +346,7 @@ def build(args):
                  for row in rows)
     report = {'schema': 1, 'profile_id': args.profile, 'mu': mu, 'pass': passed,
               'runtime_files': rows, 'installer': installer, 'installer_equal': installer_equal,
-              'expected_installer': components['installer'], 'video_profile': video_id,
+              'expected_installer': components['installer'], 'video_profile': video_id, 'video_backend': video_backend,
               'video_configuration': 'validated source constants; no runtime reconfiguration',
               'package_created': False,
               'physical_execution': False, 'git_actions': False}
@@ -312,6 +355,7 @@ def build(args):
         if speed_limit_overlay:
             report['speed_limit_capture'] = not args.without_speed_limit
         report['target_video_fps'] = VIDEO_BACKENDS[video_backend]['fps_target']
+        report['video_geometry'] = VIDEO_BACKENDS[video_backend]
         report['pipelined_video_encode'] = True
     if cm_owner:
         report['cm_owner_recovery'] = cm_owner

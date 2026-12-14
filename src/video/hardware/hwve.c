@@ -22,7 +22,10 @@
 
 extern char **environ;
 
-enum { WAIT_REAP_MS = 50 };
+/* A frame's publication deadline is not proof that its DMA has stopped.
+ * Reserve the bounded hardware budget up front, including EasyLink get().
+ * The same child and the same pipes stay exclusively bound through drain. */
+enum { WAIT_REAP_MS = 50, REPLY_GRACE_MS = 250 };
 enum hwve_state { HWVE_ACTIVE, HWVE_MEDIA_FAULT, HWVE_CLEANED, HWVE_QUARANTINED };
 
 struct hwve {
@@ -36,6 +39,8 @@ struct hwve {
     uint32_t timeout, sequence, frames, idrs, max_au, last_idr, max_idr_gap;
     FILE *log;
     enum hwve_state state;
+    struct hwve_fault *fault;
+    unsigned reply_late;
 #if HWVE_WORKER_DIAGNOSTICS
     uint64_t command_sent_ns, reply_read_ns;
 #endif
@@ -56,8 +61,11 @@ static void close_fd(int fd)
 static int claim_lease(struct hwve *e)
 {
     int fd = open(e->lease_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0)
+    if (fd < 0) {
+        if (errno == EEXIST && e->fault)
+            e->fault->lease_busy = 1;
         return errno == EEXIST ? VE_E_UNSAFE : VE_E_IO;
+    }
     int rc = fstat(fd, &e->lease);
     close(fd);
     return rc ? VE_E_IO : VE_OK;
@@ -199,6 +207,8 @@ static void destroy(struct hwve *e, int terminate, int safe_release)
 
     if (safe_release) {
         int release = release_lease(e);
+        if (e->fault)
+            e->fault->lease_released = release == VE_OK;
         if (release)
             ve_trace(e->log, "hwve lease-release result=%d", release);
     }
@@ -223,12 +233,15 @@ static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_comple
     struct pollfd fd = {e->response_fd, POLLIN, 0};
     ssize_t n;
     int rc, wait;
+    e->reply_late = 0;
     if (ve_now_ms(NULL, &now))
         return VE_E_IO;
     if (e->sequence == UINT32_MAX)
         return VE_E_STATE;
     cmd->sequence = ++e->sequence;
-    cmd->deadline = now + e->timeout;
+    uint64_t publish_deadline = now + e->timeout;
+    cmd->deadline = now + VE_MAX_WAIT_MS;
+    uint64_t reply_deadline = cmd->deadline + REPLY_GRACE_MS;
     hwve_shared_barrier();
     do {
 #if HWVE_WORKER_DIAGNOSTICS
@@ -236,13 +249,15 @@ static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_comple
             e->command_sent_ns = ve_now_ns();
 #endif
         n = write(e->command_fd, cmd, sizeof(*cmd));
-    } while (n < 0 && errno == EINTR && remaining(cmd->deadline));
+    } while (n < 0 && errno == EINTR && remaining(publish_deadline));
     /* The parent retains the pipe reader only to avoid delivering SIGPIPE to
      * the codec if the worker already exited. The reply pipe detects that exit. */
     if (n != (ssize_t)sizeof(*cmd))
         return VE_E_IO;
 
-    while ((wait = remaining(cmd->deadline)) > 0) {
+    if (cmd->op == HWVE_STOP && e->fault)
+        e->fault->stop_sent = 1;
+    while ((wait = remaining(reply_deadline)) > 0) {
         rc = poll(&fd, 1, wait);
         if (rc < 0 && errno == EINTR)
             continue;
@@ -261,10 +276,10 @@ static int transact(struct hwve *e, struct hwve_command *cmd, struct hwve_comple
             memset(rsp, 0, sizeof(*rsp));
             return VE_E_REPLY;
         }
-        if (!remaining(cmd->deadline)) {
-            memset(rsp, 0, sizeof(*rsp));
-            return VE_E_TIMEOUT;
-        }
+        /* Never erase a correlated completion merely because the caller
+         * woke late. A successful FRAME has already released its frame
+         * reference in the worker. STOP still has to settle the session. */
+        e->reply_late = !remaining(publish_deadline);
 #if HWVE_WORKER_DIAGNOSTICS
         if (cmd->measure_timing && rsp->result == VE_OK)
             e->reply_read_ns = ve_now_ns();
@@ -293,8 +308,22 @@ static const char *stage_name(uint32_t stage)
     case HWVE_FORCE_IDR: return "force-idr";
     case HWVE_RESET_FORCE: return "reset-force";
     case HWVE_IDR_OUTPUT: return "idr-output";
+    case HWVE_VERIFY_INTRA: return "verify-intra";
     default: return "supervisor";
     }
+}
+
+static void save_fault(struct hwve *e, unsigned op, const struct hwve_completion *rsp, int rc)
+{
+    if (!e->fault || e->fault->op)
+        return;
+    e->fault->op = op;
+    e->fault->sequence = e->sequence;
+    e->fault->stage = rsp->stage;
+    e->fault->status = rsp->stage ? rsp->status : UINT32_MAX;
+    e->fault->result = (uint32_t)rc;
+    e->fault->safe_release = rsp->safe_release;
+    e->fault->late = e->reply_late;
 }
 
 static void log_failure(struct hwve *e, const struct hwve_completion *rsp, int rc)
@@ -310,11 +339,14 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
     struct hwve_geometry geometry;
     struct hwve *e;
     int rc;
+    if (config && config->intra_result)
+        *config->intra_result = (struct hwve_intra_result){0};
     if (!out)
         return -VE_E_ARGUMENT;
     *out = NULL;
-    if (!config || hwve_geometry_init(&geometry, config->image_width, config->image_height) ||
-        !config->fps_milli || !config->bitrate || config->tuned_intra > 1 ||
+    const uint32_t requested_intra = config ? hwve_intra_interval(config->tuned_intra) : 0;
+    if (!requested_intra || hwve_geometry_init(&geometry, config->image_width, config->image_height) ||
+        !config->fps_milli || !config->bitrate ||
         !config->worker_path || config->worker_path[0] != '/' ||
         !config->library_path || config->library_path[0] != '/' ||
         !config->lease_path || config->lease_path[0] != '/' ||
@@ -332,6 +364,9 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
     e->geometry = geometry;
     e->timeout = config->call_timeout_ms;
     e->log = config->log;
+    e->fault = config->fault;
+    if (e->fault)
+        *e->fault = (struct hwve_fault){0};
     e->lease_path = strdup(config->lease_path);
     e->packet = malloc(HWVE_OUTPUT_POOL);
     if (!e->packet || !e->lease_path) {
@@ -341,12 +376,14 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
 
     rc = claim_lease(e);
     if (rc) {
+        save_fault(e, HWVE_START, &(struct hwve_completion){0}, rc);
         ve_trace(e->log, "hwve lease-claim result=%d errno=%d", rc, errno);
         destroy(e, 0, 0);
         return -rc;
     }
     rc = spawn_worker(e, config);
     if (rc) {
+        save_fault(e, HWVE_START, &(struct hwve_completion){0}, rc);
         destroy(e, 0, rc != VE_E_UNSAFE);
         return -rc;
     }
@@ -359,26 +396,36 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
     cmd.fps_milli = config->fps_milli;
     cmd.bitrate = config->bitrate;
     cmd.tuned_intra = config->tuned_intra;
-    if (cmd.tuned_intra) {
+    if (cmd.tuned_intra == HWVE_TUNE_LEGACY) {
         const char *periodic = getenv("AA_HWVE_PERIODIC_IDR");
         cmd.idr_interval = periodic && !strcmp(periodic, "0") ? 0 : HWVE_IDR_INTERVAL;
     }
     rc = transact(e, &cmd, &rsp);
     if (rc) {
+        save_fault(e, HWVE_START, &rsp, rc);
         log_failure(e, &rsp, rc);
         destroy(e, !rsp.safe_release, rsp.safe_release);
         return -rc;
     }
-    const uint32_t expected_intra = cmd.tuned_intra && !rsp.params_fallback_status ?
-        HWVE_INTRA_INTERVAL : HWVE_OPEN_INTRA;
+    const uint32_t expected_intra = rsp.params_fallback_status ? HWVE_OPEN_INTRA : requested_intra;
     const uint32_t expected_idr = rsp.params_fallback_status ? 0 : cmd.idr_interval;
+    const int fallback_valid =
+        (cmd.tuned_intra != HWVE_TUNE_DEFAULT && rsp.params_fallback_status == VE_PARAMS_REJECTED) ||
+        (cmd.tuned_intra == HWVE_TUNE_INTRA10 && rsp.params_fallback_status == HWVE_INTRA_READBACK_MISMATCH);
     if (rsp.intra_interval != expected_intra || rsp.idr_interval != expected_idr ||
-        (rsp.params_fallback_status &&
-         (!cmd.tuned_intra || rsp.params_fallback_status != VE_PARAMS_REJECTED))) {
+        (rsp.params_fallback_status && !fallback_valid)) {
+        save_fault(e, HWVE_START, &rsp, VE_E_REPLY);
         destroy(e, 1, 0);
         return -VE_E_REPLY;
     }
     e->state = HWVE_ACTIVE;
+    if (e->reply_late) {
+        save_fault(e, HWVE_START, &rsp, VE_E_TIMEOUT);
+        /* START really acquired ownership. Discard the late session only
+         * after an independent, serialized STOP on this exact handle. */
+        int stopped = hwve_close(e);
+        return stopped ? stopped : -VE_E_TIMEOUT;
+    }
     ve_trace(e->log, "hwve open status=%" PRIu32 " max=%" PRIu32 "x%" PRIu32
              " input_bus=0x%08" PRIx32 " input_pool=%" PRIu32
              " output_bus=0x%08" PRIx32 " output_pool=%" PRIu32
@@ -389,6 +436,8 @@ int hwve_create(struct hwve **out, const struct hwve_config *config)
              rsp.output_bus, rsp.output_bytes, geometry.width, geometry.height,
              geometry.stride, geometry.input_bytes, config->fps_milli, config->bitrate,
              rsp.intra_interval, rsp.idr_interval, rsp.params_fallback_status);
+    if (config->intra_result)
+        *config->intra_result = (struct hwve_intra_result){rsp.intra_interval, rsp.params_fallback_status};
     *out = e;
     return VE_OK;
 }
@@ -432,19 +481,37 @@ int hwve_encode(struct hwve *e, int force_idr, struct hwve_packet *packet)
     cmd.measure_timing = timing != NULL;
 #endif
     rc = transact(e, &cmd, &rsp);
+    if (rc == VE_E_PEER_STATUS && rsp.stage == HWVE_ENCODE && !rsp.safe_release &&
+        rsp.status == VE_ENCODE_REJECTED && rsp.frame == e->frames && !rsp.bytes) {
+        /* The synchronous encoder rejected this operation, but the
+         * handle is still ours. Only a successful serial STOP releases it. */
+        e->state = HWVE_MEDIA_FAULT;
+        save_fault(e, HWVE_FRAME, &rsp, rc);
+        log_failure(e, &rsp, rc);
+        return -rc;
+    }
     if (rc || rsp.bytes == 0 || rsp.bytes > HWVE_OUTPUT_POOL || rsp.frame != e->frames) {
         const int cleaned = rc && rsp.safe_release;
         e->state = cleaned ? HWVE_CLEANED : HWVE_QUARANTINED;
         rc = rc ? rc : VE_E_REPLY;
+        save_fault(e, HWVE_FRAME, &rsp, rc);
         log_failure(e, &rsp, rc);
         /* The caller may retain the inert handle until teardown. */
         reap_worker(e, !cleaned);
         return -rc;
     }
 
+    if (e->reply_late) {
+        /* Neither publish this frame nor reuse a reference dependent on
+         * it. The caller's output fence closes this child before reopen. */
+        e->state = HWVE_MEDIA_FAULT;
+        save_fault(e, HWVE_FRAME, &rsp, VE_E_TIMEOUT);
+        return -VE_E_TIMEOUT;
+    }
     memcpy(e->packet, e->shared->output, rsp.bytes);
     if (hwve_check_annexb(e->packet, rsp.bytes, g->width, g->height, e->frames == 0, &idr)) {
         e->state = HWVE_MEDIA_FAULT;
+        save_fault(e, HWVE_FRAME, &rsp, VE_E_REPLY);
         ve_trace(e->log, "hwve invalid-annexb frame=%" PRIu32 " bytes=%" PRIu32, rsp.frame, rsp.bytes);
         return -VE_E_REPLY;
     }
@@ -514,6 +581,14 @@ int hwve_close(struct hwve *e)
     } else {
         cmd.op = HWVE_STOP;
         rc = transact(e, &cmd, &rsp);
+        if (!rc && (!rsp.safe_release || rsp.stage != HWVE_FINISH))
+            rc = VE_E_REPLY;
+        if (rc || e->reply_late)
+            save_fault(e, HWVE_STOP, &rsp, rc ? rc : VE_E_TIMEOUT);
+        if (e->fault) {
+            e->fault->stop_result = (uint32_t)rc;
+            e->fault->stop_safe = rsp.safe_release;
+        }
     }
     if (rc || !rsp.safe_release) {
         rc = rc ? rc : VE_E_REPLY;
@@ -521,6 +596,10 @@ int hwve_close(struct hwve *e)
     } else {
         rc = release_lease(e);
         released = rc == VE_OK;
+        if (rc)
+            save_fault(e, HWVE_STOP, &rsp, rc);
+        if (e->fault)
+            e->fault->lease_released = (unsigned)released;
     }
     ve_trace(e->log, "hwve close result=%d lease_released=%d frames=%" PRIu32
              " idrs=%" PRIu32 " max_au=%" PRIu32 " max_idr_gap=%" PRIu32

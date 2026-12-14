@@ -19,7 +19,7 @@
 #define AA_PERM_TAKEOVER_FILE "controller.takeover"
 #define AA_PERM_ARM_READY_FILE "armed.ready"
 #define AA_PERM_MAGIC 0x31435041u /* APC1 */
-#define AA_PERM_VERSION 5u
+#define AA_PERM_VERSION 6u
 #define AA_PERM_TTL_MS 1800u
 #define AA_PERM_PARENT_TTL_MS 3000u
 #define AA_PERM_TICK_MS 100u
@@ -74,6 +74,8 @@ struct aa_perm_page {
     /* Parent publishes a failed local delivery observation for the old
      * Disconnect. Only the child is allowed to acknowledge its mutation. */
     struct release_lane disconnect_ack;
+    /* Diagnostic only. The SAL FSM publishes after a receive slice returns. */
+    uint32_t child_loop_ms;
 };
 struct aa_perm_mapping {
     struct aa_perm_page *page;

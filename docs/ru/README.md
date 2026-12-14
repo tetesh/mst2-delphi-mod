@@ -4,6 +4,7 @@
 
 - [Матрица совместимости по ГУ, AID и версии мода](PROJECT-compatibility-matrix.md)
 - [Установка, обновление, удаление и диагностика](PROJECT-user-guide.md)
+- [Заметки о выпуске 0.0.7](PROJECT-release-0.0.7.md)
 - [Изменения в 0.0.6](PROJECT-release-0.0.6.md)
 - [Изменения в 0.0.4](PROJECT-release-0.0.4.md)
 - [Отчёты о проверках](PROJECT-validation-summary.md)
@@ -22,7 +23,7 @@
 Эталонное ГУ работает на `MST2_EU_VW_P0879D`, MU `0879`, с заводским вариантом `17263` (EU). В некоторых главах также описаны общие компоненты или приведено сравнение с адаптером MU0883.
 
 1. [CRC32 и проверка целостности SystemManager](HU-MST2-Delphi-MU0879-01-crc32-and-integrity.md)
-2. [Идентификация, заводской variant и регион ПО](HU-MST2-Delphi-MU0879-02-identity-and-variants.md)
+2. [Как определить своё ГУ: производитель, класс, ПО и заводской Variant](PROJECT-hu-identification.md)
 3. [Загрузка QNX, VIP, NavSD и RAM-подготовка](HU-MST2-Delphi-MU0879-03-startup-and-navsd.md)
 4. [Видео Android Auto, навигационные подсказки и медиа](HU-MST2-Delphi-MU0879-04-aa-video-guidance-and-media.md)
 5. [Файлы эталонного профиля и их исходники](HU-MST2-Delphi-MU0879-05-package-file-map.md)

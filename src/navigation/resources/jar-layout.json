@@ -15,6 +15,8 @@
       "aidnav/AudioNativeObserver$Listener.class",
       "aidnav/AudioNativeObserver.class",
       "aidnav/NavBootstrapTarget.class",
+      "aidnav/NavCompass$Heading.class",
+      "aidnav/NavCompass.class",
       "aidnav/NavEndpoint$MapControl.class",
       "aidnav/NavEndpoint.class",
       "aidnav/NavHmiUnit$1.class",

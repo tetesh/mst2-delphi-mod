@@ -9,8 +9,11 @@ import org.dsi.ifc.bap.DSIBAPListener;
  * because this bounded profile accepts no byte-sequence SetGet functions.
  */
 public final class NavSession implements DSIBAPListener {
+ // Replaced in the staged source only for the compass build.
+ private static final boolean COMPASS_ENABLED=false;
  public interface Clock {long now();}
  private final Clock clock;
+ private final NavHmiUnit owner;
  private final NavSource source;
  private final NavWire wire;
  private final NavGuidance guidance;
@@ -28,8 +31,10 @@ public final class NavSession implements DSIBAPListener {
  }
  NavSession(DSIBAP d,NavEndpoint.MapControl c,Clock clock,long budget,NavHmiUnit owner){
   if(clock==null)throw new IllegalArgumentException("clock");
-  this.clock=clock;wire=new NavWire(d,owner==null?GuidanceOutput.Profile.BASELINE:GuidanceOutput.Profile.NATIVE_GUIDANCE);
-  source=new NavSource(wire,budget,c instanceof NavRamTransport&&((NavRamTransport)c).persistent());
+  this.clock=clock;this.owner=owner;
+  wire=new NavWire(d,owner==null?GuidanceOutput.Profile.BASELINE:GuidanceOutput.Profile.NATIVE_GUIDANCE,
+   COMPASS_ENABLED&&owner!=null,owner);
+  source=new NavSource(wire,budget,c instanceof NavRamTransport&&((NavRamTransport)c).persistent(),wire.hasCompass());
   if(c==null)throw new IllegalArgumentException("control");
   control=c;
   guidance=owner==null?null:new NavGuidance(owner,source,wire);
@@ -42,7 +47,11 @@ public final class NavSession implements DSIBAPListener {
   if(accepted)resetVideoSelection();
   return accepted;
  }
- public void tick(){source.tick(clock.now());}
+ public void tick(){
+  long now=clock.now();
+  source.tick(now);
+  if(source.phase().equals("RUNNING"))wire.pollCompass(now);
+ }
  void closeGuidanceInput(){
   if(guidance!=null)guidance.closeInput();
  }
@@ -55,7 +64,12 @@ public final class NavSession implements DSIBAPListener {
  public void stop(){source.stop(clock.now());}
  public String phase(){return source.phase();}
  public String reason(){return source.reason();}
- boolean awaitingReceiverCleanup(){return source.awaitingReceiverCleanup();}
+ long receiverRecoverySerial(){return source.receiverRecoverySerial();}
+ void audioObserverLost(){source.audioObserverLost(clock.now());}
+ void serviceChanged(DSIBAP next){
+  wire.service(next);
+  source.serviceChanged(next!=null,clock.now());
+ }
  void resetVideoSelection(){
   selectedRg=-1;lastSelect="none";sourceAvailable=sourceStreaming=sourceCapable=sourceTemporary=false;
   sourceToken=0;
@@ -70,12 +84,17 @@ public final class NavSession implements DSIBAPListener {
   return selectMap(3,token);
  }
  private boolean selectMap(int type,long token){
-  if(!source.phase().equals("RUNNING")||(type!=0&&type!=3&&type!=255)){lastSelect="denied_phase_or_type";return false;}
+  boolean compass=type==2&&wire.hasCompass();
+  if(!source.phase().equals("RUNNING")||(type!=0&&type!=3&&type!=255&&!compass)){lastSelect="denied_phase_or_type";return false;}
   if(type==3&&(!sourceAvailable||(!sourceCapable&&!sourceStreaming)||sourceTemporary)){lastSelect="denied_source_state";return false;}
   if(type==3&&token==0)token=sourceToken;
-  boolean queued=token==0?control.request(type):((NavRamTransport)control).requestForSource(type,token);
-  if(!queued){lastSelect="denied_transport";return false;}
-  selectedRg=type==3?3:0;
+  if(!compass||sourceAvailable){
+   int nativeType=compass?0:type;
+   boolean queued=token==0?control.request(nativeType):((NavRamTransport)control).requestForSource(nativeType,token);
+   if(!queued){lastSelect="denied_transport";return false;}
+  }
+  selectedRg=type==3||compass?type:0;
+  if(compass&&owner!=null)owner.compassSelected();
   lastSelect=new StringBuffer("accepted:").append(type).toString();
   // A permanent resource leg has a new native generation/token. Its first
   // accepted MAP must physically submit the current tuple even if observation
@@ -90,7 +109,8 @@ public final class NavSession implements DSIBAPListener {
   // A selected presentation may precede stream establishment. With no
   // explicit choice, preserve the legacy observed-stream interpretation.
   boolean map=sourceAvailable&&(selectedRg==3||(selectedRg==-1&&sourceStreaming));
-  source.sourceState(sourceAvailable,map?2:sourceAvailable?1:0,sourceTemporary,clock.now(),reassert);
+  boolean compass=wire.hasCompass()&&selectedRg!=0&&(!map||sourceTemporary);
+  source.sourceState(sourceAvailable,map?2:sourceAvailable?1:0,sourceTemporary,clock.now(),reassert,compass);
  }
  /** Inputs are observed completion states, never merely issued requests.
   * This adapter cannot itself establish their provenance or native ownership.
@@ -120,7 +140,7 @@ public final class NavSession implements DSIBAPListener {
  public void indication(int lcu,int function,int datatype,int type,int value){endpoint.setGet(lcu,function,datatype,type,value,clock.now());}
  public void indicationByteSequence(int a,int b,int c,byte[] d){}
  public void indicationError(int lcu,int function,int error){
-  if(lcu==50&&(guidance==null||!NavGuidance.ownsFunction(function)))
+  if(lcu==50&&!(function==16&&wire.hasCompass())&&(guidance==null||!NavGuidance.ownsFunction(function)))
    source.transportError(new StringBuffer("indication_error:").append(function).append(':').append(error).toString(),clock.now());
  }
  public void asyncException(int type,String text,int id){source.transportError(new StringBuffer("async_exception:").append(type).append(':').append(id).toString(),clock.now());}

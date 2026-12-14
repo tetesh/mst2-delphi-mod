@@ -8,6 +8,7 @@ enum {
     VE_WIRE_BYTES = 56,
     VE_OPEN_WORDS = 12,
     VE_MAX_WAIT_MS = 5000,
+    VE_ENCODE_REJECTED = 9,
     VE_PARAMS_REJECTED = 19
 };
 

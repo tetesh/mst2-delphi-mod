@@ -1,6 +1,7 @@
 #ifndef AA_HWVE_WORKER_PROTOCOL_H
 #define AA_HWVE_WORKER_PROTOCOL_H
 
+#include "hwve.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -16,6 +17,7 @@ enum {
     HWVE_LEVEL = 31,
     HWVE_OPEN_INTRA = 5,
     HWVE_INTRA_INTERVAL = 25,
+    HWVE_INTRA10_INTERVAL = 10,
     HWVE_IDR_INTERVAL = 50,
     HWVE_FORCE_IDR_VALUE = 3
 };
@@ -26,8 +28,19 @@ enum hwve_operation { HWVE_START = 1, HWVE_FRAME, HWVE_STOP };
 enum hwve_stage {
     HWVE_BIND = 1, HWVE_CONNECT, HWVE_HANDSHAKE, HWVE_CAPS, HWVE_MAP,
     HWVE_OPEN, HWVE_ENCODE, HWVE_CLOSE, HWVE_DEINIT, HWVE_FINISH,
-    HWVE_GET_PARAMS, HWVE_SET_INTRA, HWVE_FORCE_IDR, HWVE_RESET_FORCE, HWVE_IDR_OUTPUT
+    HWVE_GET_PARAMS, HWVE_SET_INTRA, HWVE_FORCE_IDR, HWVE_RESET_FORCE, HWVE_IDR_OUTPUT,
+    HWVE_VERIFY_INTRA
 };
+
+static inline uint32_t hwve_intra_interval(uint32_t tuning)
+{
+    switch (tuning) {
+    case HWVE_TUNE_DEFAULT: return HWVE_OPEN_INTRA;
+    case HWVE_TUNE_LEGACY: return HWVE_INTRA_INTERVAL;
+    case HWVE_TUNE_INTRA10: return HWVE_INTRA10_INTERVAL;
+    default: return 0;
+    }
+}
 
 struct hwve_command {
     uint64_t deadline;

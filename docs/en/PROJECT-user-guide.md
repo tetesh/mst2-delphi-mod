@@ -8,18 +8,17 @@ This mod is for advanced users and developers. Check your HU and instrument clus
 
 ## Before installation
 
-- Get the **latest complete SD ZIP** from the release assets, or use a ZIP you built with the release packager. Read the notes for that release for supported profiles, limitations and any special upgrade steps. GitHub’s “Source code” download contains the build inputs tracked by Git. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build an SD ZIP](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
-- Identify the HU’s software train, MU version, variant, class and factory region. In the matrix, find your HU row and the column for the version in your SD package. Open the linked report to check which AID model, software and scenarios were tested. [HU identification](HU-MST2-Delphi-MU0879-02-identity-and-variants.md) · [Compatibility matrix for this package version](PROJECT-compatibility-matrix.md)
-- The HU must already have the **Congo and Duke MST2 activator**, with working SD execution of `delphi.sh`. Install the activator separately.
-- **AID coding may be required.** On the tested `5NA920790D` with a HU without factory navigation, compass/navigation display must be enabled. Save the original coding and follow the [CarScanner instructions](AID-5NA920790D-02-coding-carscanner.md). The mod installer does not perform this coding.
-- Other modifications to affected files may be replaced. Complete the removal of another mod that has its own removal procedure before installing. Updating this project does not require uninstalling it first.
-
-Video uses the existing MOST connection between the HU and cluster. The mod does not add missing hardware or wiring.
+1. **Identify your head unit.** Record the full train, MU, software class, factory Variant and factory region. [How to identify your head unit, software version and Variant](PROJECT-hu-identification.md).
+2. **Check compatibility.** Find the matrix row matching your configuration and the column for the mod version you intend to use. Open the linked report for the tested AID model, software and scenarios. [Compatibility matrix](PROJECT-compatibility-matrix.md). Video uses the existing MOST connection between the HU and cluster. The mod does not add missing hardware or wiring.
+3. **Check the activator.** The HU must already have the Congo and Duke MST2 activator, with working SD execution of `delphi.sh`. Install the activator separately.
+4. **Check AID coding.** On the tested `5NA920790D` with a HU without factory navigation, compass/navigation display must be enabled. Save the original coding and follow the [CarScanner instructions](AID-5NA920790D-02-coding-carscanner.md). The mod installer does not perform this coding.
+5. **Account for other modifications.** Changes to affected files may be replaced. Complete the removal of another mod that has its own removal procedure before installing. Updating this project does not require uninstalling it first.
+6. **Choose a release and download its complete SD ZIP.** The release must support your configuration. Read its notes for limitations and any special upgrade steps. Download the complete SD ZIP from that release's assets, or use a ZIP you built with the release packager. GitHub’s “Source code” download contains the source files for a build. [Releases](https://github.com/tetesh/mst2-delphi-mod/releases) · [Build an SD ZIP](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release).
 
 > [!IMPORTANT]
 > Make sure the vehicle battery is sufficiently charged before starting. Keep the ignition on and avoid cutting power to the HU during installation, updates, rollback, and removal. Reboot the HU when the procedure calls for it. If the ignition is off, keep the driver’s door closed until the operation finishes. Opening it can shut down the HU. [Volkswagen owner’s manual](https://www.volkswagen.co.in/idhub/content/dam/onehub_pkw/importers/in/pdf/Tiguan-User-Manual.pdf#page=243)
 
-Check your HU and AID combination in the compatibility matrix. If `MANIFEST.json` contains `video_profile_choices`, it lists the video profiles provided for each HU.
+If `MANIFEST.json` contains `video_profile_choices`, it lists the video profiles provided for each HU. See the [config.ini settings](#configuration) for video profile selection.
 
 ## Prepare the SD card
 
@@ -54,11 +53,11 @@ diagnostics_duration_sec=180
 
 Normal operation needs no SD after testing. To capture a later problem, set `action=collect` and `diagnostics=debug` on the computer. Boot with the card in the HU’s SD1 slot, reproduce the problem within the observation window, and wait for `successfully` before removing the card. Check the result files below for the collection outcome.
 
-For 0.0.6, `aid-10` is the default on a fresh install. If your package includes the experimental 800×480 profile for a 12.3-inch AID, set `video_profile=aid-12` in `config.ini` before installation or update to select it. Vehicle validation of `aid-12` with 0.0.6 remains open.
+`aid-10` is the default for a fresh install. On all supported head units, it displays guidance and media in side panels in full-screen map view. Other views use the factory cluster layout. To select the experimental 800×480 layout for the 12.3-inch AID, set `video_profile=aid-12` in `config.ini` before installation or update. [Layout and compatibility](PROJECT-compatibility-matrix.md)
 
 `aid-10` draws the detected Yandex Maps speed limit while the speed widget is visible on the head unit's main Android Auto screen in full view or split view. The mod reads the sign from the image because this Android Auto connection carries no separate speed-limit value from the phone. The sign appears to the right of the arrival information. About two seconds after the last successful reading, newly encoded frames omit the sign. If the cluster is still displaying a frozen frame, the sign can remain visible until the picture refreshes.
 
-Use the normal update procedure for `0.0.3`. To replace a development build, complete both [removal phases](#removal) using its matching SD package before installing this release.
+For a published release, follow the normal update procedure and check the requirements in the target release notes. To replace a development build, complete both [removal phases](#removal) using its matching SD package before installing this release.
 
 An explicit video choice takes effect during a fresh install or an update to a newer version. An attempt to switch on the installed version returns `VIDEO_PROFILE_CHANGE_REQUIRES_UPDATE`. To switch while keeping the same version, complete both [removal phases](#removal), then reinstall with the chosen `video_profile`. The installer stops if an update omits the installed alternative. Use a package with video-profile support for rollback and removal after installing an alternative.
 
@@ -123,6 +122,8 @@ After completed removal, reuse the same SD by selecting `action=install`. You do
 ## Diagnostics and results
 
 Use `basic` for a normal check and `debug` for a problem that occurs later. Diagnostics can add load. After collection finishes, assess normal smoothness during the next boot without SD.
+
+If the map gets stuck or disappears without an SD card, run `action=collect` with `diagnostics=basic` or `diagnostics=debug` afterwards. A recorded serious failure appears as `previous-recovery` in the collection. Its `boot` field identifies the boot during which it happened, even when the file is collected after reboot. The record is small and depends on internal storage being writable.
 
 **Read result files on your computer after removing the card.** Start with `result/run-*/entry.status`. A collection can display `successfully` even when its status is `DIAGNOSTICS_PARTIAL_READY_REMOVE_SD`. `diagnostics.result.json` in that run records the reason and the `run` directory name under `result/diagnostics/`. Save the complete `result/` directory, including `backup-*`, before repeating tests. Older diagnostic captures can be removed when the collector makes space for a new one.
 

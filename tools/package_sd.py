@@ -13,8 +13,8 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from build import (AA_PROBE, AID12_ID, ROOT, RUNTIME, load_profile, select_video_profile, sha,
-                   source_path, with_portable_hashes)
+from build import (AA_PROBE, AID10_480P_VIDEO_BACKEND, AID12_ID, ROOT, RUNTIME, load_profile,
+                   select_video_backend, select_video_profile, sha, source_path, with_portable_hashes)
 
 RELEASE_DOCS = {
     'RUNBOOK_EN.md': 'docs/en/PROJECT-user-guide.md',
@@ -139,6 +139,8 @@ def verified_build(identifier, output, binding, components, profile, cm_owner=No
     video = select_video_profile(binding, receipt.get('video_profile'))
     if video == AID12_ID and hashes is None:
         raise ValueError(f'{identifier}: AID 12 requires a portable build')
+    if receipt.get('video_backend') != select_video_backend(binding, video, portable=hashes is not None):
+        raise ValueError(f'{identifier}: build does not match the profile video backend')
     expected_owner = cm_owner if hashes is not None else None
     if receipt.get('cm_owner_recovery') != expected_owner:
         raise ValueError(f'{identifier}: build does not match the adapter MOST recovery backend')
@@ -185,6 +187,7 @@ def build_entries(args):
     portable_build = None
     video_profiles = {}
     video_choices = {}
+    includes_widget_font = False
     for identifier, outputs in profiles.items():
         profile_dir, profile, binding, adapter = load_profile(identifier)
         cm_owner = json.loads((adapter / 'adapter.json').read_text()).get('cm_owner_recovery') if adapter else None
@@ -202,6 +205,8 @@ def build_entries(args):
             if video in builds:
                 raise ValueError(f'{identifier}: duplicate build for video profile {video}')
             builds[video] = (output, hashes, deployed)
+            if select_video_backend(binding, video, portable=hashes is not None) == AID10_480P_VIDEO_BACKEND:
+                includes_widget_font = True
             if installer is None:
                 installer = current
         if len(builds) > 1:
@@ -257,6 +262,8 @@ def build_entries(args):
             dirs[name] = int(directory['mode'], 8)
     for name, data in installer.items():
         add(f'installer/{name}', data, 0o755)
+    if includes_widget_font:
+        add('docs/WIDGET_FONT_LICENSE.txt', read_verified(ROOT, 'src/video/codec/widget_font.LICENSE'), 0o644)
     config = CONFIG.replace(b'profile=auto\n', b'profile=auto\nvideo_profile=auto\n', 1) if portable_build else CONFIG
     add('config.ini', config, 0o644)
 

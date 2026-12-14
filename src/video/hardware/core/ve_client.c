@@ -300,7 +300,10 @@ int ve_encode(struct ve_client *c, const uint8_t *source, size_t source_bytes,
         return result;
     *status = word(reply + 24);
     if (*status) {
-        c->state = FAULTED;
+        /* For synchronous ENCODE on the supported MCPs, 9 is emitted
+         * after the backend returned an error. This exact, correlated
+         * completion permits CLOSE only. No picture or lease is issued. */
+        c->state = *status == VE_ENCODE_REJECTED ? CLOSE_ONLY : FAULTED;
         return VE_E_PEER_STATUS;
     }
     if (word(reply + 8) != word(request + 8) ||

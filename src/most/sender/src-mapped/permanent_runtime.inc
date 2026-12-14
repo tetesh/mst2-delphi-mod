@@ -1,5 +1,7 @@
 #include "r14_focus_posix.h"
 #include "tx_executor.h"
+#include "progress_watchdog.h"
+#include "recovery_fault_writer.h"
 #include "../../../common/aa_debug_timing_stats.h"
 #include "process_identity.h"
 #include "owner_lease.h"
@@ -49,7 +51,7 @@ static void permanent_cm_save(void)
 
 enum { PERM_RESET_IDLE, PERM_RESET_RETIRING, PERM_RESET_STARTING };
 enum { PES_RESUME_IDLE, PES_RESUME_INPUT, PES_RESUME_SLATE, PES_RESUME_AA, PES_RESUME_FAST };
-enum { PES_RESUME_TIMEOUT_MS = 10000u, PES_RESUME_FAST_MS = 500u, PES_TIMING_DEPTH = 8u };
+enum { PES_RESUME_TIMEOUT_MS = 10000u, PES_TIMING_DEPTH = 8u };
 enum { TX_TIME_QUEUE, TX_TIME_GATE, TX_TIME_CALL, TX_TIME_COLLECT, TX_TIME_TOTAL, TX_TIME_COUNT };
 enum { TX_TIMING_WORST = 4 };
 
@@ -78,7 +80,8 @@ struct permanent_runtime {
     struct r14_recovery recovery;
     struct r14_focus_mapping focus;
     struct aa_perm_stream stream;
-    uint32_t phone_pid, phone_generation, focus_at;
+    struct aa_perm_progress_watchdog progress;
+    uint32_t phone_pid, phone_generation, phone_binding, focus_at;
     uint32_t view_epoch, view_pending_epoch;
     unsigned blocks, busy, tx_last_ms, tx_gap_ms, media_reason;
     unsigned iso_writes, callback_accepts;
@@ -94,6 +97,8 @@ struct permanent_runtime {
     const char *status_state;
     unsigned status_at;
     unsigned requested_at, cleanup_at, last_status, source_seen_at, playing_stamp;
+    unsigned client_loop_checked_at, client_loop_seen, client_loop_watch_at;
+    uint32_t client_loop_generation;
     unsigned route_lost, quarantined, waiting_clean, stopping, terminal;
     unsigned child_reaped, tx_attempted, tx_error;
     unsigned reset_stage, reset_at, reset_attempted;
@@ -114,6 +119,7 @@ struct permanent_runtime {
     struct aa_perm_aa_timing aa_timing;
     struct permanent_tx_sample worst_tx[TX_TIMING_WORST], expired_tx;
     struct permanent_cleanup_sample cleanup_sample;
+    struct recovery_fault_record fault_record;
     struct tx_priority most_priority, worker_priority;
 };
 
@@ -139,11 +145,116 @@ static void permanent_publish(struct permanent_runtime *runtime, unsigned flags)
 
 static unsigned permanent_hex(char *, uint32_t, unsigned);
 
+/* Sample the actual client loop. Only stalled negotiation can request
+ * an ordinary revoke. During cleanup the age is diagnostic only. */
+static int permanent_client_loop_sample(struct permanent_runtime *runtime, unsigned now)
+{
+    enum { POLL_MS = 1000, MAX_POLL_GAP_MS = 2500, STALL_MS = 5000 };
+    unsigned previous = runtime->client_loop_checked_at;
+    if (previous && now - previous < POLL_MS) return 0;
+    runtime->client_loop_checked_at = now;
+    runtime->client_loop_generation = 0;
+    runtime->client_loop_seen = 0;
+    if (!now || (previous && now - previous > MAX_POLL_GAP_MS)) {
+        runtime->client_loop_watch_at = 0;
+        return 0;
+    }
+
+    const struct aa_perm_page *page = g_perm_map.page;
+    uint32_t generation = runtime->command.generation;
+    struct aa_perm_value reply;
+    if (!generation || runtime->child_reaped || endpoint_client_pid <= 0 ||
+        !aa_perm_matches(page, g_perm_boot, g_perm_pid) ||
+        aa_perm_get(&page->child_pid) != (uint32_t)endpoint_client_pid ||
+        !(aa_perm_get(&page->child_start_lo) || aa_perm_get(&page->child_start_hi)) ||
+        !aa_perm_read(&page->reply, &reply) || reply.generation != generation ||
+        (reply.state != AA_PERM_NEGOTIATING && reply.state != AA_PERM_REVOKED)) {
+        runtime->client_loop_watch_at = 0;
+        return 0;
+    }
+
+    unsigned stamp = aa_perm_get(&page->child_loop_ms);
+    unsigned started = runtime->command.state & AA_PERM_REVOKE ? runtime->cleanup_at : runtime->requested_at;
+    int started_valid = started && (int32_t)(now - started) >= 0;
+    if (started_valid && aa_perm_fresh(now, stamp, now - started)) {
+        runtime->client_loop_generation = generation;
+        runtime->client_loop_seen = stamp;
+    }
+    if (runtime->command.state != AA_PERM_ROUTE || reply.state != AA_PERM_NEGOTIATING ||
+        !started_valid ||
+        !aa_perm_fresh(now, reply.stamp_ms, now - started) ||
+        (stamp && (int32_t)(now - stamp) < 0)) {
+        runtime->client_loop_watch_at = 0;
+        return 0;
+    }
+
+    /* A fresh NEGOTIATING publication supplies the starting point even when
+     * the first receive never returns. Require continuous observations so
+     * the controller waking up after sleep does not cancel by itself. */
+    unsigned progress = runtime->client_loop_seen;
+    if (!progress || now - progress > now - reply.stamp_ms)
+        progress = reply.stamp_ms;
+    if (!runtime->client_loop_watch_at)
+        runtime->client_loop_watch_at = now;
+    return now - runtime->client_loop_watch_at >= STALL_MS && now - progress >= STALL_MS;
+}
+
+static void permanent_fault_status(struct permanent_runtime *runtime, const char *state)
+{
+    if (!runtime->command.generation) return;
+    unsigned stage = recovery_fault_stage_for_status(state);
+    if (!stage) return;
+    struct recovery_fault_record *record = &runtime->fault_record;
+    const unsigned severe = runtime->media_reason || runtime->tx_error ||
+        (runtime->control_reason && runtime->control_reason != 10u);
+    /* A routine tab pause or explicit selection does not start a report. A
+     * stuck drain or cleanup is still a fault even when revocation was normal. */
+    if (!record->origin_leg || record->stage == REC_FAULT_MAP) {
+        if (stage == REC_FAULT_REVOKED ? (!severe || runtime->stopping) :
+            stage != REC_FAULT_WAIT_TX && stage != REC_FAULT_WAIT_CLEANUP &&
+            stage != REC_FAULT_QUARANTINED)
+            return;
+        *record = (struct recovery_fault_record){
+            .boot_hi = (uint32_t)(g_perm_boot >> 32), .boot_lo = (uint32_t)g_perm_boot,
+            .origin_leg = runtime->command.generation, .origin_ms = runtime->status_at,
+            .origin_media = runtime->media_reason, .origin_control = runtime->control_reason,
+            .disconnect_state = UINT32_MAX
+        };
+    }
+    if (stage == REC_FAULT_MAP) {
+        if (runtime->stream.aa_frames)
+            stage = REC_FAULT_MAP;
+        else if (runtime->stream.slate_frames)
+            stage = REC_FAULT_SLATE;
+        else
+            return;
+    }
+    if (record->stage == stage && record->leg == runtime->command.generation)
+        return;
+    record->stage = stage;
+    record->leg = runtime->command.generation;
+    record->sampled_ms = runtime->status_at;
+    record->last_media = runtime->media_reason;
+    record->last_control = runtime->control_reason;
+    if (record->origin_leg == record->leg) {
+        struct release_record old;
+        record->tx_done = !!(runtime->command.state & AA_PERM_TXDONE);
+        record->cleanup = runtime->command.detail;
+        if (g_perm_map.page && release_read(&g_perm_map.page->mutation[MUT_DISCONNECT], &old) &&
+            old.generation == record->origin_leg) {
+            record->disconnect_state = old.state;
+            record->disconnect_result = old.result;
+        }
+    }
+    recovery_fault_report(record);
+}
+
 static void permanent_status(struct permanent_runtime *runtime, const char *state)
 {
-    char report[448];
+    char report[480];
     runtime->status_state = state;
     runtime->status_at = now_ms();
+    permanent_fault_status(runtime, state);
     unsigned n = 0;
     n += scpy(report + n, "state="); n += scpy(report + n, state);
     n += scpy(report + n, " boot="); n += scpy(report + n, g_perm_boot_hex);
@@ -162,6 +273,15 @@ static void permanent_status(struct permanent_runtime *runtime, const char *stat
     n += scpy(report + n, " heartbeat="); n += u2s(report + n, runtime->command.stamp_ms);
     n += scpy(report + n, " job="); n += u2s(report + n, runtime->tx_id);
     n += scpy(report + n, " tx_state="); n += u2s(report + n, tx_executor_state(runtime->executor));
+    n += scpy(report + n, " client_loop_ms=");
+    if (runtime->client_loop_generation == runtime->command.generation &&
+        runtime->client_loop_seen &&
+        (int32_t)(runtime->status_at - runtime->client_loop_seen) >= 0)
+        n += u2s(report + n, runtime->status_at - runtime->client_loop_seen);
+    else
+        n += scpy(report + n, "unknown");
+    n += scpy(report + n, " journal_errno=");
+    n += u2s(report + n, (unsigned)recovery_fault_writer_error());
     n += scpy(report + n, " end=1\n");
     /* QNX /dev/shmem has no rename. A complete one-write snapshot has a
      * closing marker. Restore checks that marker and the boot identity. */
@@ -744,13 +864,11 @@ static int permanent_tx_driver(struct tx_job *job, const void *bytes)
         rd32(A_READY_ST) != 7u || rb_worker_read(0) != job->fence.coid)
         return AA_PERM_TX_CANCELLED;
     uint64_t ns = 0;
-    if (job->fence.entry_deadline_ns) {
+    if (job->fence.entry_deadline_ns || job->fence.view_started_ns || job->fence.recovery_started_ns) {
         ns = permanent_tx_clock_ns();
-        if (!ns) return AA_PERM_TX_CLOCK_FAULT;
-        if (ns > job->fence.entry_deadline_ns) {
-            permanent_tx_expired_ns = ns;
-            return AA_PERM_TX_EXPIRED;
-        }
+        int deadline_status = aa_perm_tx_deadline_status(&job->fence, ns);
+        if (deadline_status == AA_PERM_TX_EXPIRED) permanent_tx_expired_ns = ns;
+        if (deadline_status) return deadline_status;
     }
     if (job->timing.epoch) job->timing.call_ns = ns ? ns : permanent_tx_clock_ns();
     if (job->fd >= 0) {
@@ -774,13 +892,20 @@ static int permanent_tx(void *context, const void *bytes, unsigned short size)
         .output = runtime->output.ring, .output_pid = runtime->stream.owner,
         .output_generation = runtime->stream.generation,
         .phone_generation = runtime->stream.prepared.phone_generation,
-        .entry_deadline_ns = runtime->stream.prepared.entry_deadline_ns
+        .phone_binding = runtime->stream.prepared.phone_binding,
+        .phone_state = runtime->stream.prepared.phone_state,
+        .record_accepted_aa = runtime->stream.prepared.final_aa,
+        .entry_deadline_ns = runtime->stream.prepared.entry_deadline_ns,
+        .view_started_ns = runtime->stream.prepared.view_started_ns,
+        .recovery_started_ns = runtime->stream.prepared.recovery_started_ns
     };
     if (fence.phone_generation) {
         struct aa_ring_snapshot phone;
         fence.input = runtime->input.ring;
         if (!fence.input || aa_ring_snapshot(fence.input, &phone) != AA_RING_OK ||
-            phone.generation != fence.phone_generation || !phone.producer_pid)
+            phone.generation != fence.phone_generation || phone.state != fence.phone_state || !phone.producer_pid ||
+            (runtime->stream.prepared.phone_pid && phone.producer_pid != runtime->stream.prepared.phone_pid) ||
+            (fence.phone_binding && aa_ring_connection_read(fence.input) != fence.phone_binding))
             return AA_PERM_TX_CANCELLED;
         fence.phone_pid = phone.producer_pid;
     }
@@ -805,6 +930,7 @@ static int permanent_tx(void *context, const void *bytes, unsigned short size)
 static void
 permanent_media_fault(struct permanent_runtime *, unsigned, unsigned, unsigned);
 static void permanent_pts_fault(struct permanent_runtime *, unsigned);
+static void permanent_view_fallback(struct permanent_runtime *, unsigned);
 
 static void permanent_tx_note(const char *name, unsigned generation, unsigned job, unsigned value)
 {
@@ -839,7 +965,8 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
         return;
     }
     int no_entry = result == AA_PERM_TX_CANCELLED || result == AA_PERM_TX_EXPIRED ||
-                   result == AA_PERM_TX_CLOCK_FAULT;
+                   result == AA_PERM_TX_CLOCK_FAULT || result == AA_PERM_TX_VIEW_EXPIRED ||
+                   result == AA_PERM_TX_RECOVERY_EXPIRED;
     record.state = result == 1 ? SUBMITTED : result == 0 || no_entry ? NOT_SUBMITTED : DELIVERY_UNKNOWN;
     record.result = (uint32_t)result;
     release_write(ledger, record);
@@ -872,9 +999,19 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
         aa_perm_aa_timing_accept(&runtime->aa_timing, &runtime->stream, result,
                                  job.timing.returned_ns, runtime->recovery.leg, job.view_epoch))
         runtime->pes_event_dirty = 1;
+    int resumed_view = runtime->stream.view.after_ns != 0;
     enum aa_perm_stream_result step = aa_perm_stream_complete(&runtime->stream, runtime->output.ring,
-        result, now, result == AA_PERM_TX_EXPIRED ? permanent_tx_expired_ns : 0);
-    if (step == AA_PERM_STREAM_EXPIRED) {
+        result, now, result == AA_PERM_TX_EXPIRED ? permanent_tx_expired_ns : job.timing.returned_ns);
+    if (step == AA_PERM_STREAM_PROGRESS && resumed_view && !runtime->stream.view.after_ns) {
+        const struct aa_perm_phone phone = {
+            job.fence.phone_pid, job.fence.phone_generation, job.fence.phone_binding
+        };
+        aa_perm_pes_retry_view_accepted(&runtime->pes_retry, &runtime->stream, phone, job.view_epoch);
+        log_line("VIEW_RESUME_IDR", runtime->recovery.leg, "view", job.view_epoch);
+    }
+    if (step == AA_PERM_STREAM_VIEW_FALLBACK) {
+        permanent_view_fallback(runtime, now);
+    } else if (step == AA_PERM_STREAM_EXPIRED) {
         permanent_pts_fault(runtime, now);
     } else if (step == AA_PERM_STREAM_ERROR) {
         unsigned fault = runtime->stream.fault;
@@ -892,7 +1029,7 @@ static void permanent_focus_stop(struct permanent_runtime *runtime, unsigned now
         runtime->recovery.epoch, now, R14_FOCUS_STOP
     };
     r14_focus_write(runtime->focus.page, &request);
-    runtime->phone_pid = runtime->phone_generation = 0;
+    runtime->phone_pid = runtime->phone_generation = runtime->phone_binding = 0;
 }
 
 static void permanent_focus_refresh(struct permanent_runtime *runtime, unsigned now)
@@ -910,10 +1047,18 @@ static void permanent_focus_refresh(struct permanent_runtime *runtime, unsigned 
         permanent_focus_stop(runtime, now);
         return;
     }
+    uint32_t binding = aa_ring_connection_read(runtime->input.ring);
+    const struct aa_perm_view_resume *view = &runtime->stream.view;
+    if (view->after_ns && (source.producer_pid != view->prior.pid || binding != view->prior.binding ||
+                          source.generation < view->prior.generation)) {
+        permanent_focus_stop(runtime, now);
+        return;
+    }
     struct aa_ring_snapshot checked;
     if (aa_ring_snapshot(runtime->input.ring, &checked) != AA_RING_OK ||
         checked.state != AA_RING_ACTIVE || checked.producer_pid != source.producer_pid ||
         checked.generation != source.generation ||
+        binding != aa_ring_connection_read(runtime->input.ring) ||
         permanent_permit_final(runtime, runtime->stream.generation, now_ms()) != AA_PERM_ALLOW)
         return;
     if (runtime->phone_pid != source.producer_pid || runtime->phone_generation != source.generation)
@@ -924,6 +1069,12 @@ static void permanent_focus_refresh(struct permanent_runtime *runtime, unsigned 
     r14_focus_write(runtime->focus.page, &request);
     runtime->phone_pid = source.producer_pid;
     runtime->phone_generation = source.generation;
+    /* A replacement binding can become visible just before the old INPUT
+     * generation is retired. Retain the binding first seen for this focus. */
+    if (!runtime->phone_binding) runtime->phone_binding = binding;
+    if (view->after_ns && view->phone_generation != source.generation)
+        aa_perm_stream_view_focus(&runtime->stream, runtime->output.ring,
+                                   source.generation, permanent_ns(runtime));
 }
 
 static int permanent_attach(struct aa_ring_mapping *mapping, const char *path,
@@ -976,7 +1127,7 @@ static void permanent_start_leg(struct permanent_runtime *runtime, uint32_t leg,
     runtime->command.generation = leg;
     runtime->command.detail = 0;
     runtime->requested_at = runtime->source_seen_at = now;
-    runtime->cleanup_at = runtime->playing_stamp = 0;
+    runtime->cleanup_at = runtime->playing_stamp = runtime->client_loop_watch_at = 0;
     runtime->tx_attempted = runtime->tx_error = runtime->media_submitted_event = 0;
     runtime->pes_resume_state = PES_RESUME_IDLE;
     runtime->pes_retry = (struct aa_perm_pes_retry){0};
@@ -1097,37 +1248,64 @@ static int permanent_cleanup_confirmed(const struct permanent_runtime *runtime)
     return aa_perm_drain_proven(runtime->command.state) && runtime->tx.fd < 0;
 }
 
-/* A stock SAL failure can retire a coid while gfxclient remains alive.
- * Leave cleanup fenced until the same boot, client and route are verified. */
-static int permanent_restore_disconnect_route(struct permanent_runtime *runtime)
+/* A receive receipt settles one old Disconnect. The client still checks the
+ * peer and parked request and must independently finish resource cleanup. */
+static int permanent_match_disconnect_receipt(const struct permanent_runtime *runtime,
+                                               struct release_record *ack, int *retained)
 {
-    struct release_record ack, pending;
+    struct release_record pending;
     if (!permanent_cleanup_confirmed(runtime) || direct_coid <= 0 || runtime->child_reaped)
         return 0;
     struct aa_perm_page *page = g_perm_map.page;
     unsigned generation = runtime->command.generation;
-    int retained = release_read(&page->disconnect_ack,&ack) && ack.generation == generation;
-    if (!retained && (!send_probe_disconnect_ack(&ack) || ack.generation != generation ||
-                      ack.endpoint != (unsigned)direct_coid))
+    *retained = release_read(&page->disconnect_ack, ack) && ack->generation == generation;
+    if (!*retained && (!send_probe_disconnect_ack(ack) || ack->generation != generation ||
+                       ack->endpoint != (unsigned)direct_coid))
         return 0;
-    if (!release_read(&page->mutation[MUT_DISCONNECT],&pending))
-        return aa_perm_get(&page->mutation[MUT_DISCONNECT].sequence) != 0;
-    if (!disconnect_ack_correlates(&ack,&pending,generation,ack.endpoint) ||
+    if (!release_read(&page->mutation[MUT_DISCONNECT], &pending))
+        return aa_perm_get(&page->mutation[MUT_DISCONNECT].sequence) ? -1 : 0;
+    if (!disconnect_ack_correlates(ack, &pending, generation, ack->endpoint) ||
         (pending.state != SUBMITTING && pending.state != SUBMITTED && pending.state != DELIVERY_UNKNOWN &&
          !(pending.state == ACKED && pending.result == D6_DISCONNECT_ACK)))
         return 0;
     uint64_t expected = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
                         aa_perm_get(&page->child_start_lo);
-    if (!expected || aa_perm_get(&page->child_pid) != (unsigned)endpoint_client_pid ||
-        !live_owner_running(endpoint_client_pid) ||
-        process_identity_start((unsigned)endpoint_client_pid) != expected)
-        return 0;
+    return expected && aa_perm_matches(page, g_perm_boot, g_perm_pid) &&
+        aa_perm_get(&page->child_pid) == (unsigned)endpoint_client_pid &&
+        live_owner_running(endpoint_client_pid) &&
+        process_identity_start((unsigned)endpoint_client_pid) == expected;
+}
+
+static void permanent_publish_disconnect_receipt(const struct release_record *ack)
+{
+    release_write(&g_perm_map.page->disconnect_ack, *ack);
+    log_line("Disconnect ACK retained", ack->generation, "tag", ack->tag);
+}
+
+static void permanent_recheck_disconnect_receipt(const struct permanent_runtime *runtime)
+{
+    struct release_record ack;
+    int retained;
+    if (runtime->stopping || runtime->quarantined || !permanent_route_owned() ||
+        !permanent_cleanup_confirmed(runtime))
+        return;
+    if (release_read(&g_perm_map.page->disconnect_ack, &ack) &&
+        ack.generation == runtime->command.generation)
+        return;
+    if (permanent_match_disconnect_receipt(runtime, &ack, &retained) == 1 && !retained)
+        permanent_publish_disconnect_receipt(&ack);
+}
+
+/* A local SAL failure can retire a coid while gfxclient remains alive. */
+static int permanent_restore_disconnect_route(struct permanent_runtime *runtime)
+{
+    struct release_record ack;
+    int retained;
+    int matched = permanent_match_disconnect_receipt(runtime, &ack, &retained);
+    if (matched <= 0) return matched < 0;
     int result = direct_recover_disconnect_route();
     if (result == RB_BOUND) {
-        if (!retained) {
-            release_write(&page->disconnect_ack,ack);
-            log_line("Disconnect ACK retained",ack.generation,"tag",ack.tag);
-        }
+        if (!retained) permanent_publish_disconnect_receipt(&ack);
         runtime->route_lost = 0;
         return 1;
     }
@@ -1141,7 +1319,9 @@ static void permanent_finish_clean(struct permanent_runtime *runtime, const stru
         runtime->opted_out = 1;
         if (!runtime->recovery.connection_token) runtime->stopping = 1;
     }
-    if (runtime->blocks)
+    /* A slate is not recovery of the requested map. Empty/repeated failures
+     * retain exponential backoff until a real complete AA picture was sent. */
+    if (runtime->stream.aa_frames)
         runtime->recovery.attempts = 0;
     r14_recovery_end(&runtime->recovery, now);
 }
@@ -1483,9 +1663,52 @@ static void permanent_pes_fallback(struct permanent_runtime *runtime, unsigned n
 
 static void permanent_pes_start_slate(struct permanent_runtime *runtime, unsigned now)
 {
+    struct aa_perm_stream *stream = &runtime->stream;
+    enum aa_perm_gate gate = permanent_permit(runtime, stream->generation);
+    if (gate == AA_PERM_RETRY) return;
+    if (gate != AA_PERM_ALLOW) {
+        permanent_pes_fallback(runtime, now, "authority_lost");
+        return;
+    }
+    if (aa_ring_producer_alive(runtime->pes_resume_pid) != 1 ||
+        aa_ring_producer_alive(stream->owner) != 1) {
+        permanent_pes_fallback(runtime, now, "authority_lost");
+        return;
+    }
+    struct aa_ring_snapshot input;
+    int rc = aa_ring_snapshot(runtime->input.ring, &input);
+    if (rc == AA_RING_RETRY) return;
+    if (rc != AA_RING_OK || input.boot != g_perm_boot || input.state != AA_RING_ACTIVE ||
+        input.producer_pid != runtime->pes_resume_pid || input.generation != runtime->pes_resume_phone ||
+        aa_ring_connection_read(runtime->input.ring) != runtime->pes_resume_binding ||
+        runtime->phone_pid != input.producer_pid || runtime->phone_generation != input.generation ||
+        runtime->phone_binding != runtime->pes_resume_binding) {
+        permanent_pes_fallback(runtime, now, "phone_changed");
+        return;
+    }
+    uint32_t checked_at = now_ms();
+    if (input.heartbeat_ms != checked_at && aa_perm_fresh(input.heartbeat_ms, checked_at, AA_PERM_TTL_MS))
+        return;
+    if (!aa_perm_fresh(checked_at, input.heartbeat_ms, AA_PERM_TTL_MS)) {
+        permanent_pes_fallback(runtime, now, "phone_stale");
+        return;
+    }
+
+    gate = aa_perm_media_current(runtime->output.ring, g_perm_boot,
+                                     stream->owner, stream->generation, now_ms, 0);
+    if (gate == AA_PERM_ALLOW)
+        gate = permanent_permit_final(runtime, stream->generation, now_ms());
+    if (gate == AA_PERM_RETRY) return;
+    if (gate != AA_PERM_ALLOW) {
+        permanent_pes_fallback(runtime, now, "authority_lost");
+        return;
+    }
+
+    now = now_ms();
     runtime->pes_resume_state = PES_RESUME_INPUT;
     runtime->pes_resume_at = now;
-    runtime->stream.recovery_request_ns = 0;
+    stream->recovery_request_ns = 0;
+    stream->recovery_phone = (struct aa_perm_phone){0};
     permanent_focus_stop(runtime, now);
     runtime->focus_at = 0;
     log_line("PES_DEADLINE_RECOVERY", runtime->recovery.leg, "phone", runtime->pes_resume_phone);
@@ -1496,29 +1719,35 @@ static void permanent_pts_fault(struct permanent_runtime *runtime, unsigned now)
     struct aa_perm_stream *stream = &runtime->stream;
     struct aa_ring_snapshot input;
     if (runtime->pes_resume_state == PES_RESUME_FAST &&
-        stream->pts_fault.phase != AA_PERM_PTS_ORDER) {
-        permanent_pes_start_slate(runtime, now);
+        stream->pts_fault.phase != AA_PERM_PTS_ORDER)
+        return; /* Keep the fault until the recovery turn revalidates ownership. */
+    if (stream->view.after_ns && stream->pts_fault.phase != AA_PERM_PTS_ORDER) {
+        permanent_view_fallback(runtime, now);
         return;
     }
     int idle = runtime->pes_resume_state == PES_RESUME_IDLE;
     if (idle) runtime->pes_resume_retired_head = 0;
+    const struct aa_perm_phone phone = {runtime->phone_pid, runtime->phone_generation, runtime->phone_binding};
     int retry_allowed = idle &&
-        aa_perm_pes_retry_allowed(&runtime->pes_retry, stream, runtime->view_epoch, now);
+        aa_perm_pes_retry_allowed(&runtime->pes_retry, stream, phone, runtime->view_epoch, permanent_ns(runtime));
     if (stream->pts_fault.phase == AA_PERM_PTS_ORDER || !retry_allowed ||
         !runtime->recovery.admitted_at_ns || runtime->tx_error || stream->prepared.active ||
         (!stream->offset && stream->last_source != R16_SOURCE_AA) ||
         !stream->submitted || stream->resume_slate ||
         stream->pes.type != R16_SOURCE_AA || !runtime->phone_pid || !runtime->phone_generation ||
         stream->pes.phone_generation != runtime->phone_generation || !runtime->focus.page ||
+        !runtime->phone_binding ||
+        aa_ring_connection_read(runtime->input.ring) != runtime->phone_binding ||
         tx_executor_state(runtime->executor) != TX_IDLE ||
         permanent_permit(runtime, stream->generation) != AA_PERM_ALLOW ||
+        aa_ring_producer_alive(runtime->phone_pid) != 1 ||
+        aa_perm_media_current(runtime->output.ring, g_perm_boot, stream->owner, stream->generation,
+                             now_ms, aa_ring_producer_alive) != AA_PERM_ALLOW ||
         aa_ring_snapshot(runtime->input.ring, &input) != AA_RING_OK ||
         input.boot != g_perm_boot || input.state != AA_RING_ACTIVE ||
         input.producer_pid != runtime->phone_pid || input.generation != runtime->phone_generation ||
-        aa_ring_producer_alive(input.producer_pid) != 1 ||
         !aa_perm_fresh(now_ms(), input.heartbeat_ms, AA_PERM_TTL_MS) ||
-        aa_perm_media_current(runtime->output.ring, g_perm_boot, stream->owner, stream->generation,
-                             now_ms, aa_ring_producer_alive) != AA_PERM_ALLOW ||
+        aa_ring_connection_read(runtime->input.ring) != runtime->phone_binding ||
         permanent_permit_final(runtime, stream->generation, now_ms()) != AA_PERM_ALLOW) {
         const char *cause = retry_allowed ? "ineligible" : "second_fault";
         (void)permanent_pes_record(runtime, now, cause);
@@ -1526,28 +1755,37 @@ static void permanent_pts_fault(struct permanent_runtime *runtime, unsigned now)
         return;
     }
 
-    aa_perm_pes_retry_started(&runtime->pes_retry, now);
     runtime->pes_resume_phone = input.generation;
     runtime->pes_resume_pid = input.producer_pid;
     runtime->pes_resume_coid = (uint32_t)direct_coid;
     runtime->pes_resume_child = (uint32_t)endpoint_client_pid;
-    runtime->pes_resume_binding = aa_ring_connection_read(runtime->input.ring);
+    runtime->pes_resume_binding = runtime->phone_binding;
     runtime->pes_event_active = permanent_pes_record(runtime, now, "pending");
     uint64_t request_ns = permanent_ns(runtime);
-    if (aa_perm_stream_recover_idr(stream, runtime->output.ring, request_ns)) {
-        runtime->pes_resume_retired_head = 1;
-        if (aa_ring_request_recovery(runtime->output.ring, stream->generation,
-                                     input.generation, request_ns) == AA_RING_OK) {
-            runtime->pes_resume_state = PES_RESUME_FAST;
-            runtime->pes_resume_at = now_ms();
-            log_line("PES_DEADLINE_IDR_REQUEST", runtime->recovery.leg, "phone", input.generation);
-            return;
-        }
+    uint32_t request_ms = (uint32_t)(request_ns / 1000000u);
+    if (!request_ns ||
+        !aa_perm_pes_retry_allowed(&runtime->pes_retry, stream, phone, runtime->view_epoch, request_ns) ||
+        !aa_perm_fresh(request_ms, input.heartbeat_ms, AA_PERM_TTL_MS) ||
+        aa_ring_connection_read(runtime->input.ring) != phone.binding ||
+        permanent_permit_final(runtime, stream->generation, request_ms) != AA_PERM_ALLOW) {
+        permanent_pes_fallback(runtime, now, "request_stale");
+        return;
     }
-    if (!stream->offset && !runtime->pes_resume_retired_head)
-        permanent_pes_fallback(runtime, now, "ineligible");
-    else
+    aa_perm_pes_retry_started(&runtime->pes_retry);
+    if (stream->offset && stream->last_source != R16_SOURCE_AA) {
         permanent_pes_start_slate(runtime, now_ms());
+        return;
+    }
+    if (!aa_perm_stream_recover_idr(stream, runtime->output.ring, phone, request_ns) ||
+        aa_ring_request_recovery(runtime->output.ring, stream->generation,
+                                 input.generation, request_ns) != AA_RING_OK) {
+        permanent_pes_fallback(runtime, now, "request_failed");
+        return;
+    }
+    runtime->pes_resume_retired_head = 1;
+    runtime->pes_resume_state = PES_RESUME_FAST;
+    runtime->pes_resume_at = request_ms;
+    log_line("PES_DEADLINE_IDR_REQUEST", runtime->recovery.leg, "phone", input.generation);
 }
 
 static int permanent_pes_resume_turn(struct permanent_runtime *runtime, unsigned now)
@@ -1601,6 +1839,7 @@ static int permanent_pes_resume_turn(struct permanent_runtime *runtime, unsigned
         return 0;
     }
 
+    const struct aa_perm_phone phone = {input.producer_pid, input.generation, runtime->pes_resume_binding};
     if (stage == PES_RESUME_FAST) {
         if (input.state != AA_RING_ACTIVE || input.generation != runtime->pes_resume_phone) {
             permanent_pes_fallback(runtime, now, "phone_changed");
@@ -1608,15 +1847,32 @@ static int permanent_pes_resume_turn(struct permanent_runtime *runtime, unsigned
         }
         if (!stream->recovery_request_ns) {
             runtime->pes_resume_state = PES_RESUME_IDLE;
-            aa_perm_pes_retry_resumed(&runtime->pes_retry, stream, runtime->view_epoch);
+            aa_perm_pes_retry_resumed(&runtime->pes_retry, stream, phone, runtime->view_epoch);
             permanent_pes_mark(runtime, "idr_resumed");
             log_line("PES_DEADLINE_IDR_RESUMED", runtime->recovery.leg, "phone", input.generation);
+            return 1;
+        }
+        uint64_t ns = permanent_ns(runtime);
+        if (ns < stream->recovery_request_ns) {
+            permanent_pes_fallback(runtime, now, "clock_fault");
+            return 0;
+        }
+        if (stream->fault == AA_PERM_FAULT_PTS ||
+            (!stream->offset && ns - stream->recovery_request_ns >= AA_PERM_RECOVERY_WAIT_NS)) {
+            permanent_pes_start_slate(runtime, now_ms());
+            return 0;
         }
         return 1;
     }
+    int retired = input.state == AA_RING_REVOKED && input.generation == runtime->pes_resume_phone &&
+                  input.reason == AA_RING_REASON_STOP;
+    int replaced = input.state == AA_RING_ACTIVE && input.generation > runtime->pes_resume_phone;
     if (stage == PES_RESUME_INPUT) {
-        int retired = input.state == AA_RING_REVOKED && input.generation == runtime->pes_resume_phone;
-        int replaced = input.state == AA_RING_ACTIVE && input.generation > runtime->pes_resume_phone;
+        if (input.state == AA_RING_REVOKED && !retired &&
+            (input.generation != runtime->pes_resume_phone || input.reason != AA_RING_REASON_INTERRUPTED)) {
+            permanent_pes_fallback(runtime, now, "phone_changed");
+            return 0;
+        }
         if ((!retired && !replaced) || (rd32(A_BUSY) & 1u))
             return 0;
         int flushed = runtime->pes_resume_retired_head ?
@@ -1636,12 +1892,23 @@ static int permanent_pes_resume_turn(struct permanent_runtime *runtime, unsigned
         }
         runtime->pes_resume_state = PES_RESUME_AA;
         log_line("PES_DEADLINE_SLATE", runtime->recovery.leg, "phone", runtime->pes_resume_phone);
-    } else if (stage == PES_RESUME_AA && stream->last_source == R16_SOURCE_AA &&
-               stream->last_phone_generation > runtime->pes_resume_phone) {
+    } else if (stage == PES_RESUME_AA && replaced && stream->last_source == R16_SOURCE_AA &&
+               stream->last_phone_generation > runtime->pes_resume_phone &&
+               input.generation == stream->last_phone_generation) {
         runtime->pes_resume_state = PES_RESUME_IDLE;
-        aa_perm_pes_retry_resumed(&runtime->pes_retry, stream, runtime->view_epoch);
+        aa_perm_pes_retry_resumed(&runtime->pes_retry, stream, phone, runtime->view_epoch);
         permanent_pes_mark(runtime, "resumed");
         log_line("PES_DEADLINE_AA", runtime->recovery.leg, "phone", stream->last_phone_generation);
+    }
+    if (runtime->pes_resume_state == PES_RESUME_SLATE || runtime->pes_resume_state == PES_RESUME_AA) {
+        if (!retired && !replaced) {
+            permanent_pes_fallback(runtime, now, "phone_changed");
+            return 0;
+        }
+        /* The slate and first complete AA picture still belong to this input binding.
+         * Before driver entry, allow only the sampled retired or replacement generation. */
+        stream->recovery_phone = phone;
+        stream->recovery_phone_state = input.state;
     }
     return 1;
 }
@@ -1655,6 +1922,11 @@ static int permanent_view_ready(struct permanent_runtime *runtime,
     if (!reply->detail || reply->detail < runtime->view_pending_epoch)
         return 0;
     if (reply->detail != runtime->view_pending_epoch) {
+        struct aa_perm_phone phone = {0};
+        if (runtime->recovery.admitted_at_ns && !runtime->initial_slate_pending)
+            phone = (struct aa_perm_phone){runtime->phone_pid, runtime->phone_generation,
+                                           runtime->phone_binding};
+        aa_perm_stream_view_pause(&runtime->stream, phone);
         permanent_focus_stop(runtime, now);
         runtime->focus_at = 0;
         runtime->view_pending_epoch = reply->detail;
@@ -1684,10 +1956,17 @@ static int permanent_view_ready(struct permanent_runtime *runtime,
     }
     /* The final submission fence independently checks the prepared epoch.
      * A quick Rate2 may reach us before any sampled PAUSED, so its changed
-     * epoch also has to pass through this discard and fresh SLATE gate. */
+     * epoch also has to pass through the queue and focus boundary. */
     if (runtime->recovery.admitted_at_ns && !r14_recovery_refocus(&runtime->recovery)) {
         permanent_revoke(runtime, now);
         return 0;
+    }
+    if (runtime->stream.view.prior.generation) {
+        if (aa_perm_stream_view_playing(&runtime->stream, permanent_ns(runtime)) < 0) {
+            permanent_media_fault(runtime, AA_RING_REASON_INTERRUPTED, AA_PERM_FAULT_CLOCK, now);
+            return 0;
+        }
+        log_line("VIEW_RESUME_WAIT_IDR", runtime->recovery.leg, "view", reply->detail);
     }
     runtime->view_epoch = reply->detail;
     runtime->last_status = 0;
@@ -1740,6 +2019,33 @@ static int permanent_recovery_slate(struct permanent_runtime *runtime, unsigned 
     return 0;
 }
 
+static void permanent_view_fallback(struct permanent_runtime *runtime, unsigned now)
+{
+    uint32_t generation = runtime->stream.generation;
+    enum aa_perm_gate gate = permanent_permit(runtime, generation);
+    if (gate == AA_PERM_RETRY) return;
+    if (gate != AA_PERM_ALLOW) {
+        permanent_revoke(runtime, now);
+        return;
+    }
+    struct aa_ring_snapshot output;
+    int rc = aa_ring_snapshot(runtime->output.ring, &output);
+    if (rc == AA_RING_RETRY) return;
+    if (rc != AA_RING_OK || output.boot != g_perm_boot || output.state != AA_RING_ACTIVE ||
+        output.producer_pid != runtime->stream.owner || output.generation != generation) {
+        permanent_media_fault(runtime, AA_RING_REASON_WRITER_LOST, AA_PERM_FAULT_OWNER, now);
+        return;
+    }
+    permanent_focus_stop(runtime, now);
+    runtime->focus_at = 0;
+    aa_perm_stream_view_pause(&runtime->stream, (struct aa_perm_phone){0});
+    if (!aa_perm_stream_flush_view(&runtime->stream, runtime->output.ring, output.available)) {
+        permanent_media_fault(runtime, AA_RING_REASON_CORRUPT, AA_PERM_FAULT_RING, now);
+        return;
+    }
+    log_line("VIEW_RESUME_SLATE_FALLBACK", runtime->recovery.leg, "view", runtime->view_epoch);
+}
+
 static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now)
 {
     uint32_t gen = runtime->recovery.source_generation;
@@ -1774,7 +2080,11 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
     }
 
     if (runtime->stream.prepared.active || !permanent_pes_resume_turn(runtime, now)) return;
-    if (!runtime->stream.resume_slate && (!runtime->focus_at || now - runtime->focus_at >= 200u)) {
+    uint64_t view_after_ns = runtime->stream.view.after_ns;
+    int view_wait_expired = view_after_ns && !runtime->stream.offset &&
+        (int32_t)(now - (uint32_t)(view_after_ns / 1000000u)) >= (int32_t)AA_PERM_VIEW_WAIT_MS;
+    if (!runtime->stream.resume_slate && !view_wait_expired &&
+        (!runtime->focus_at || now - runtime->focus_at >= 200u)) {
         enum aa_perm_gate gate = permanent_permit(runtime, gen);
         if (gate == AA_PERM_DENY) {
             permanent_revoke(runtime, now);
@@ -1799,6 +2109,10 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
             permanent_revoke(runtime, now);
         return;
     }
+    if (step == AA_PERM_STREAM_VIEW_FALLBACK) {
+        permanent_view_fallback(runtime, now);
+        return;
+    }
     if (step == AA_PERM_STREAM_EXPIRED ||
         (step == AA_PERM_STREAM_ERROR && runtime->stream.fault == AA_PERM_FAULT_PTS)) {
         permanent_pts_fault(runtime, now);
@@ -1817,7 +2131,7 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
     if (runtime->recovery_old_leg && runtime->stream.aa_frames)
         permanent_recovery_note(runtime, PERM_REC_MEDIA, runtime->recovery.connection_pid,
                                 runtime->recovery_binding);
-    if (!runtime->stream.resume_slate && runtime->blocks &&
+    if (!runtime->stream.resume_slate && !runtime->stream.view.after_ns && runtime->blocks &&
         (!runtime->last_status || now - runtime->last_status >= 1000u)) {
         permanent_status(runtime, "PLAYING");
         permanent_media_status(runtime, "PLAYING");
@@ -1845,13 +2159,9 @@ static void permanent_service_view(struct permanent_runtime *runtime, int has_re
             permanent_pes_fallback(runtime, now, "authority_lost");
             return;
         }
-        if (runtime->pes_resume_state == PES_RESUME_FAST && runtime->stream.recovery_request_ns &&
-            !runtime->stream.prepared.active && now - runtime->pes_resume_at >= PES_RESUME_FAST_MS) {
-            permanent_pes_start_slate(runtime, now);
-            return;
-        }
     }
-    if (paused && runtime->stream.prepared.active)
+    if (runtime->stream.prepared.active &&
+        (paused || (permission == AA_PERM_ALLOW && reply->detail != runtime->view_epoch)))
         tx_executor_cancel_queued(runtime->executor);
     if ((permission == AA_PERM_ALLOW || paused) && source == AA_PERM_ALLOW) {
         if (!runtime->stream.prepared.active && permanent_view_ready(runtime, reply, now))
@@ -1861,6 +2171,61 @@ static void permanent_service_view(struct permanent_runtime *runtime, int has_re
         /* Seqlock retry permits no submissions. Stale or withdrawn
          * authority ends even an otherwise retained generation. */
         permanent_revoke(runtime, now);
+    }
+}
+
+/* A five-second lack of complete AA pictures is a local pipeline stall only
+ * while real work remains for the exact authorized phone/view. Static maps,
+ * camera pauses and receiver negotiation never spend this window. The existing
+ * revoke/drain/CLEAN path retains all hardware custody; this is not an AID ACK. */
+static void permanent_progress_poll(struct permanent_runtime *runtime, int in_leg,
+                                     enum aa_perm_gate source, unsigned now)
+{
+    struct aa_perm_progress_sample sample = {
+        .leg = runtime->recovery.leg, .view = runtime->view_epoch,
+        .phone_pid = runtime->phone_pid, .phone_generation = runtime->phone_generation,
+        .phone_binding = runtime->phone_binding, .aa_frames = runtime->stream.aa_frames
+    };
+    struct aa_ring_snapshot input, output;
+    if (in_leg && source == AA_PERM_ALLOW && !runtime->stopping && !runtime->quarantined &&
+        runtime->recovery.admitted_at_ns && runtime->pes_resume_state == PES_RESUME_IDLE &&
+        !runtime->initial_slate_pending && !runtime->stream.resume_slate &&
+        !runtime->stream.view.after_ns && runtime->phone_pid &&
+        runtime->command.state == AA_PERM_ROUTE &&
+        aa_ring_snapshot(runtime->input.ring, &input) == AA_RING_OK &&
+        aa_ring_snapshot(runtime->output.ring, &output) == AA_RING_OK &&
+        input.boot == g_perm_boot && input.state == AA_RING_ACTIVE &&
+        input.producer_pid == runtime->phone_pid && input.generation == runtime->phone_generation &&
+        aa_ring_connection_read(runtime->input.ring) == runtime->phone_binding &&
+        output.boot == g_perm_boot && output.state == AA_RING_ACTIVE &&
+        output.producer_pid == runtime->stream.owner && output.generation == runtime->stream.generation &&
+        aa_perm_fresh(now, input.heartbeat_ms, AA_PERM_TTL_MS) &&
+        aa_perm_fresh(now, output.heartbeat_ms, AA_PERM_TTL_MS) &&
+        permanent_permit_final(runtime, runtime->stream.generation, now) == AA_PERM_ALLOW) {
+        sample.permitted = 1;
+        /* Depth is an input backlog hint, not a borrowed current-AU record.
+         * The codec alone owns its tail; an observer must not peek freed slots. */
+        sample.pending = input.available != 0 ||
+            (runtime->stream.offset && runtime->stream.pes.type == R16_SOURCE_AA &&
+             runtime->stream.pes.phone_generation == runtime->phone_generation);
+        if (!sample.pending && output.available) {
+            struct aa_ring_record record;
+            /* A bounded header is enough to observe queued work. Full PES
+             * validation belongs to normal media admission, not a 100-ms poll. */
+            if (aa_ring_peek(runtime->output.ring, &record) == AA_RING_OK &&
+                record.kind == AA_RING_DATA && record.generation == runtime->stream.generation &&
+                record.data && record.size > R16_PES_HEADER &&
+                record.data[0] == 'R' && record.data[1] == '1' &&
+                record.data[2] == '6' && record.data[3] == 'P' &&
+                r16_u32(record.data + 12) == runtime->stream.generation &&
+                r16_u32(record.data + 4) == R16_SOURCE_AA &&
+                r16_u32(record.data + 8) == runtime->phone_generation)
+                sample.pending = 1;
+        }
+    }
+    if (aa_perm_progress_stalled(&runtime->progress, sample, now)) {
+        log_line("AA_PROGRESS_STALL", runtime->recovery.leg, "phone", runtime->phone_generation);
+        permanent_media_fault(runtime, AA_RING_REASON_INTERRUPTED, AA_PERM_FAULT_PROGRESS, now);
     }
 }
 
@@ -1922,12 +2287,14 @@ static int permanent_worker(void)
         return 0;
     }
     runtime.worker_priority = tx_executor_priority(runtime.executor);
+    (void)recovery_fault_writer_start();
     tx_priority_raise(TX_PRIORITY_DELTA, &runtime.most_priority);
     session_mint();                    /* endpoint nonce, fixed for this boot */
     endpoint_start();
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
     if (!cm_runtime_start()) {
         permanent_status(&runtime, "CM_OWNER_ERROR");
+        recovery_fault_writer_stop();
         cm_runtime_stop();
         session_end();
         (void)tx_executor_stop(runtime.executor);
@@ -1941,6 +2308,7 @@ static int permanent_worker(void)
     if (!aa_owner_publish(ppath(AA_PERM_SPAWN_INTENT_FILE), g_perm_boot, g_perm_pid,
                           g_perm_parent_start, g_perm_owner_epoch) || ctrl_spawn() <= 0) {
         permanent_status(&runtime, "SPAWN_ERROR");
+        recovery_fault_writer_stop();
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
         cm_runtime_stop();
 #endif
@@ -2032,6 +2400,8 @@ static int permanent_worker(void)
                 if (permanent_route_owned()) flags |= AA_PERM_ROUTE;
                 else flags &= ~AA_PERM_ROUTE;
                 permanent_publish(&runtime, flags);
+                if (in_leg || runtime.waiting_clean)
+                    permanent_recheck_disconnect_receipt(&runtime);
             }
             if (!runtime.stopping && !runtime.quarantined) {
                 uint32_t owner = 0, token = permanent_connection(&runtime, &owner);
@@ -2114,6 +2484,8 @@ static int permanent_worker(void)
             }
         }
 
+        if (periodic) permanent_progress_poll(&runtime, in_leg, source, now);
+
         if ((runtime.quarantined || runtime.opted_out) && !runtime.stopping &&
             !runtime.reset_stage && now - runtime.last_status >= 1000u) {
             permanent_status(&runtime, runtime.quarantined ? "QUARANTINED" : "RECOVERY_WAIT_BINDING");
@@ -2134,6 +2506,15 @@ static int permanent_worker(void)
         if (runtime.pes_event_epoch && in_leg && !(runtime.command.state & AA_PERM_REVOKE))
             permanent_aa_pause_poll(&runtime, now, own_reply && reply.state == AA_PERM_PLAYING &&
                 reply.detail == runtime.view_epoch && aa_perm_fresh(now, reply.stamp_ms, AA_PERM_TTL_MS));
+        if (periodic && (!runtime.client_loop_checked_at ||
+                         now - runtime.client_loop_checked_at >= 1000u)) {
+            unsigned observed = now_ms();
+            if (permanent_client_loop_sample(&runtime, observed) && in_leg &&
+                !runtime.stopping && !runtime.quarantined && !g_clock_bad) {
+                permanent_revoke(&runtime, observed);
+                log_line("CLIENT_LOOP_STALL", runtime.command.generation, "last_ms", runtime.client_loop_seen);
+            }
+        }
         permanent_status_refresh(&runtime, now);
         permanent_pes_report(&runtime, now);
         int wait_rc = in_leg && runtime.stream.prepared.active
@@ -2147,6 +2528,7 @@ static int permanent_worker(void)
         runtime.quarantined = 1;
     if (!tx_executor_stop(runtime.executor)) {
         permanent_status(&runtime, "SHUTDOWN_PENDING");
+        recovery_fault_writer_stop();
         return 1;
     }
     runtime.executor = 0;
@@ -2167,5 +2549,6 @@ static int permanent_worker(void)
     unlink(F_SKEY);
     unsetenv("AAVIDEO_SESSION");
     permanent_status(&runtime, runtime.quarantined ? "SHUTDOWN_QUARANTINED" : "SHUTDOWN_CLEAN");
+    recovery_fault_writer_stop();
     return 1;
 }

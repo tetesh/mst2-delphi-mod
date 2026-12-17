@@ -74,8 +74,14 @@ public final class Maneuver {
     }
 
     private static Maneuver roundabout(AaPayload.Turn turn) {
-        if (turn.angle < 1 || turn.angle > 360) return NEUTRAL_RING;
-        int around = turn.angle - 180;
+        int travelAngle = turn.angle;
+        if ((travelAngle == -1 || travelAngle == 0) && turn.number >= 1 && turn.number <= 19) {
+            // Some AA apps supply only the exit ordinal. Approximate the exit direction
+            // for the cluster's directional symbol without replacing a supplied angle.
+            travelAngle = Math.min(turn.number * 90, 315);
+        }
+        if (travelAngle < 1 || travelAngle > 360) return NEUTRAL_RING;
+        int around = travelAngle - 180;
         if (turn.side == LEFT)
             return new Maneuver(Maneuver_1.MAIN_ELEMENT_ROUNDABOUT_TRS_LEFT, direction(-around));
         if (turn.side == RIGHT)

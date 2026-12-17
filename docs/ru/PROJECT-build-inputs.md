@@ -16,6 +16,9 @@
 inputs/
   oem/0879/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
   oem/0883/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
+  carplay/0879/  (заводские файлы CarPlay MU0879, перечень ниже)
+  carplay/0883/  (заводские файлы CarPlay MU0883, перечень ниже)
+  compass/navsd-cold-early  (только NAR → EU 17264)
   java/{mibhmi-0879.jar,jdsi.jar,dsiifc.jar,classes.zip,asm-9.7.jar,jdk8/}
   qnx6/
   toolchain/bin/  (если arm-none-eabi-* недоступны через PATH)
@@ -25,8 +28,25 @@ inputs/
 Перед компиляцией проверьте штатные входы, Java, QNX SDK, исполняемые файлы инструментов ARM и архивы зависимостей. По умолчанию команда проверяет все три профиля и за один вызов перечисляет отсутствующие файлы и несовпадающие хеши.
 
 ```sh
-python3 -B tools/build_release.py --check-inputs
+python3 -B tools/build_release.py --check-inputs --experimental-carplay111
 ```
+
+### Заводские файлы для сборки с CarPlay
+
+Извлеките перечисленные элементы из `MMC01/EXTBIN_APPS/1/default/EXTBIN_APPS.bin` соответствующего MU. Сначала проверьте имена командой `tar -tzf`: в этих заводских образах используется префикс `extbin/apps.tmp/`. Положите каждый файл в соответствующий `inputs/carplay/<MU>/` под его базовым именем. Установленный изменённый `iap2.cfg` не подходит как заводской вход.
+
+| Заводской путь внутри `extbin/apps.tmp/` | Локальные имена файлов |
+| --- | --- |
+| `bin/` | `CarPlay`, `CarPlayServices`, `MediaHandler` |
+| `cfg/` | `MHConfig.cfg`, `iap2.cfg` |
+| `lib/` | `ipod-drvr-iap2.so`, `libAirPlay.so`, `libAirPlaySupport.so`, `libiap2client.so.1` |
+| `usr/bin/` | `mm-ipod` |
+
+Передайте `--experimental-carplay111` переносимой сборке выпуска, чтобы добавить CarPlay для выбранных ГУ и видеопрофилей. Подготовьте заводские файлы нужной прошивки в `inputs/carplay/0879/` или `inputs/carplay/0883/`. Оба профиля MU0883 используют один набор MU0883. В пользовательском конфиге укажите абсолютные пути в `carplay_oem_dirs.0879` и `carplay_oem_dirs.0883`. Сборщики сверяют каждый файл по общим и профильным SHA-256. Для обеих геометрий AID используется один и тот же OEM-каталог. [Перечень файлов и SHA-256](../../tools/carplay_inputs.py) · [Статус CarPlay](PROJECT-carplay.md)
+
+Подготовленные стартовые файлы этого дерева выбирают лаунчер CarPlay, поэтому полная сборка текущего профиля требует `--experimental-carplay111`, даже если автомобильный тест использует только Android Auto. Флаг выбирает состав собираемых компонентов, а не принудительный источник телефона. Проверка дополнительных входов: `python3 -B tools/build_release.py --check-inputs --experimental-carplay111`.
+
+Настройка NowPlaying получается из проверенного заводского `iap2.cfg`: включается только его секция `[nowplaying]`, итоговый hash закреплён. Полный OEM-файл остаётся локальным входом и не хранится в исходниках проекта.
 
 ## 2. Подготовьте входы для текущих сборщиков
 
@@ -51,7 +71,7 @@ python3 -B tools/build_release.py --check-inputs
 
 Ищите `jdsi.jar` и `dsiifc.jar` в `extbin/apps/jar/`. В некоторых заводских архивах дерево называется `extbin/apps.tmp/`. Для `classes.zip` нужен архив J9 Foundation. Распакуйте [Azul Zulu JDK для macOS arm64](https://cdn.azul.com/zulu/bin/zulu8.78.0.19-ca-jdk8.0.412-macosx_aarch64.tar.gz) и поместите его каталог `Contents/Home` в `inputs/java/jdk8/`. ASM 9.7 возьмите из [репозитория Maven](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). Сборщик Java сверяет SHA-256 необходимых файлов.
 
-Три штатных файла ГУ можно также взять из `payload` нужного профиля [проверенного SD-релиза](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3). При копировании переименуйте `AndroidAuto.aa0879.orig` в `AndroidAuto`, а `ClusterServices.original` — в `ClusterServices`. Имя `libautoreceiver.so.1` сохраните. Для `libc.so.3` и Java используйте источники, указанные выше.
+Три штатных файла ГУ можно также взять из `payload` нужного профиля [проверенного SD-релиза](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.7). При копировании переименуйте `AndroidAuto.aa0879.orig` в `AndroidAuto`, а `ClusterServices.original` — в `ClusterServices`. Имя `libautoreceiver.so.1` сохраните. В этом ZIP внутри `profiles/<ID>/payload/` соответствующего профиля нужны `extbin/apps/bin/AndroidAuto.aa0879.orig`, `extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original` и `extbin/apps/lib/libautoreceiver.so.1`. Историческое имя с `aa0879` используется и в payload MU0883: выбирайте каталог по полному ID профиля и проверяйте извлечённые байты по его OEM-манифесту. Для `libc.so.3` и Java используйте источники, указанные выше.
 
 <a id="arm-toolchain"></a>
 
@@ -141,7 +161,7 @@ PY
 
 Используйте пути без пробелов. Сборщик компилирует FFmpeg 6.1.5 под QNX ARMv7, применяет патчи QNX и ARM NEON из дерева проекта и включает GPL версии 3 при сборке этой зависимости. Закреплённый снимок x264 используется на этапе настройки FFmpeg. В видеотракте FFmpeg декодирует H.264, а выходное видео кодирует аппаратный энкодер ГУ. [Происхождение патчей NEON](../../src/video/ffmpeg/neon/README.md) · [Сведения о сторонних компонентах](../../THIRD_PARTY_NOTICES.md)
 
-Сборщик релиза берёт архивы из `video.ffmpeg_archive` и `video.x264_archive`. Он компилирует зависимость и сохраняет в выходном дереве её отчёт и `profile-build-config.json`. В этом конфиге есть путь к собранной зависимости в `video.ffmpeg` для отдельной сборки профиля. Для побайтной сверки используйте тот же тег исходников, инструменты и QNX SDK, затем сравните выходные хеши. [Команда сборки релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+Сборщик релиза берёт архивы из `video.ffmpeg_archive` и `video.x264_archive`. Он компилирует зависимость и сохраняет в выходном дереве её отчёт и `profile-build-config.json`. В конфиге записывается `video.ffmpeg_widgets` для `aid-10`, `video.ffmpeg` для `aid-12` или оба пути при выборе обоих backend. Сборка только `aid-10` не собирает обычную зависимость. Эти пути используются для отдельной сборки профиля. Для побайтной сверки используйте тот же тег исходников, инструменты и QNX SDK, затем сравните выходные хеши. [Команда сборки релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 
 Для отдельной сборки зависимости выполните команду из корня проекта. В `--toolchain-bin` укажите каталог с закреплёнными инструментами ARM. Сборщик сверяет исходные архивы и сам применяет базовый патч QNX, локальную правку диспетчеризации NEON и три донорских патча в нужном порядке. На выходе получаются `libavcodec.a`, `libavutil.a` и их SHA-256 в `BUILD.json`. [Порядок применения](../../tools/video_prepare_ffmpeg.py) · [Происхождение патчей](../../src/video/ffmpeg/neon/README.md)
 
@@ -167,6 +187,9 @@ python3 -B tools/video_build_ffmpeg.py \
 <a id="prepared-startup-files"></a>
 
 ### Готовые файлы запуска
+
+Текущий подготовленный procman также выбирает `CarPlayAIDLauncher` и лаунчер адаптера mm-ipod. `--check-startup` сверяет подготовленные файлы с условиями целостности профиля; он не заменяет проверку входов с флагом CarPlay и полную сборку.
+
 
 | Путь на ГУ | Назначение штатного файла | Изменение в проверенной копии MU0879 |
 |---|---|---|
@@ -273,7 +296,7 @@ python3 -B tools/build.py \
 После подготовки входов запустите [сборку релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) со стандартной структурой каталогов. Чтобы пересобрать один профиль с той же зависимостью, возьмите созданный конфиг и укажите новый выходной каталог. В примере используется MU0879. Для другого ГУ выберите ID его профиля.
 
 ```sh
-python3 -B tools/build.py --portable \
+python3 -B tools/build.py --portable --experimental-carplay111 \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
   --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build

@@ -1,9 +1,11 @@
 #ifndef AA_CLUSTER_MARSHAL_H
 #define AA_CLUSTER_MARSHAL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct io_buffer;
+struct aa_cluster_layout;
 
 typedef int (*aa_marshal_fn)(void *router, unsigned message_id, void *message,
                              struct io_buffer *output);
@@ -15,6 +17,7 @@ typedef int (*aa_marshal_fn)(void *router, unsigned message_id, void *message,
  * 3 = cluster annotation with UI insets appended. */
 int aa_cluster_marshal(aa_marshal_fn original, void *router, unsigned message_id,
                        void *message, struct io_buffer *output,
-                       const uint8_t ids[4], uint8_t *selected);
+                       const uint8_t ids[4], const struct aa_cluster_layout *layout,
+                       bool turn_card, uint8_t *selected);
 
 #endif

@@ -68,3 +68,7 @@ This describes a particular working sender. It does not establish the receiver's
 **Approximately 65.5 KB is not an established AID limit.** That boundary occurred in our PES-length handling and local buffers. Large video PES packets use a zero PES-length field. Complete picture size, RAM-ring capacity and the number of pictures outstanding before ACK are separate HU software settings, not measured cluster-decoder specifications.
 
 [Control exchange](AID-5NA920790D-03-protocol-and-map-startup.md) · [Troubleshooting](AID-5NA920790D-05-troubleshooting.md)
+
+This page describes the Android Auto layout. CarPlay uses the selected output raster and its own declared safe area. [CarPlay video and layout](PROJECT-carplay.md)
+
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.

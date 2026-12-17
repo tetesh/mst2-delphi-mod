@@ -18,7 +18,8 @@ struct io_buffer {
 
 int aa_cluster_marshal(aa_marshal_fn original, void *router, unsigned message_id,
                        void *message, struct io_buffer *output,
-                       const uint8_t ids[4], uint8_t *selected)
+                       const uint8_t ids[4], const struct aa_cluster_layout *layout,
+                       bool turn_card, uint8_t *selected)
 {
     if (selected)
         *selected = 0;
@@ -50,7 +51,7 @@ int aa_cluster_marshal(aa_marshal_fn original, void *router, unsigned message_id
     }
     bool applied = false;
     size_t size = try_ui ? aa_cluster_discovery_ui(output->base, output->limit,
-                                                   replacement, capacity, ids, &applied) : 0;
+                                                   replacement, capacity, ids, layout, turn_card, &applied) : 0;
     if (!size)
         size = aa_cluster_discovery(output->base, output->limit, replacement, capacity, ids);
     if (!size) {

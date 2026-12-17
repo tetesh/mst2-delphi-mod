@@ -4,7 +4,7 @@
 
 ## Поддерживаемые конфигурации ГУ
 
-Только **Delphi MST2 STD2 Plus с Android Auto**. STD2 Standard не поддерживается; поддержка не планируется из-за ограничений платформы и отсутствия штатной поддержки App-Connect. STD2 Nav и Apple CarPlay пока не поддерживаются; поддержка возможна позднее.
+Для перечисленных конфигураций **Delphi MST2 STD2 Plus** доступны Android Auto и сборки с Apple CarPlay. STD2 Standard и STD2 Nav не входят в список поддерживаемых конфигураций. [Доступность и проверки CarPlay](PROJECT-carplay.md)
 
 | Профиль ГУ | Заводской Variant | Заводской регион | Класс ПО | Регион ПО | Установленный Train / MU |
 |---|---|---|---|---|---|
@@ -16,13 +16,23 @@
 
 `NAR → EU` означает, что на плате с заводским регионом NAR установлено ПО региона EU. Видеопрофиль по умолчанию для всех трёх конфигураций — [`aid-10`, 1010 × 376](#video-1010x376).
 
-## Результаты по версиям мода
+## Доступность CarPlay
 
-| Профиль ГУ | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
+| Профиль ГУ | Видеопрофили сборки | Проверка CarPlay в автомобиле |
+|---|---|---|
+| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [Проверено в автомобиле на AID10](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) |
+| EU 17263 · MU0883 | `aid-10`, `aid-12` | Предстоит. |
+| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | Предстоит. |
+
+Проверьте флаг `experimental_carplay111` в `MANIFEST.json` выбранного пакета. [Результаты проверки CarPlay](PROJECT-validation-summary.md#carplay-validation)
+
+## Результаты Android Auto по версиям мода
+
+| Профиль ГУ | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
 
 - **✅** — испытано в автомобиле на этой версии. В ячейке указан объём проверки.
 - **🧪** — есть результаты проверок на хосте, сборки для ГУ или стендовых испытаний. Уровень проверки указан в карточке.
@@ -51,11 +61,15 @@
 
 Установщик выбирает профиль по данным ГУ. Список AID показывает, на каких приборках уже проверяли этот формат видео. За подтверждением конкретной связки ГУ, AID и версии мода обращайтесь к карточке результата.
 
+CarPlay на `aid-10` принимает H.264 с кодированным растром 1024×384 и видимой областью 1010×376. Мод передаёт исходный H.264 телефона без перекодирования. [Геометрия CarPlay](PROJECT-carplay.md)
+
 <a id="video-800x480"></a>
 
-### AID 12,3″ · 800 × 480 · Android Auto · экспериментальный профиль
+### AID 12,3″ · 800 × 480 · экспериментальный профиль
 
-Видеопрофиль [`aid-12`](../../video-profiles/aid-12.json) задаёт кодированный кадр и видимую область **800 × 480** для 12,3-дюймовой `3G0920791D`, SW `4191`. Телефон передаёт 800×480, ГУ перекодирует весь кадр. Профиль экспериментальный, проверка в автомобиле предстоит. [Выбор видео](PROJECT-user-guide.md#configuration)
+Видеопрофиль [`aid-12`](../../video-profiles/aid-12.json) задаёт кодированный кадр и видимую область **800 × 480** для 12,3-дюймовой `3G0920791D`, SW `4191`. Android Auto использует весь кадр телефона 800×480 и перекодирует его. CarPlay использует тот же растр для отдельного потока H.264, который передаётся по MOST без перекодирования. [Выбор видео](PROJECT-user-guide.md#configuration) · [Геометрия CarPlay](PROJECT-carplay.md)
+
+> AID12.3″ — экспериментальная поддержка. На физической приборке не проверена ни с Android Auto, ни с Apple CarPlay. Стендовые проверки перечислены отдельно.
 
 <a id="aid-geometry-candidates"></a>
 

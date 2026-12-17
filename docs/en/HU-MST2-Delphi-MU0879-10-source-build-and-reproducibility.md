@@ -12,11 +12,12 @@ This tree contains project C/C++, Java, ASM generators, shell scripts, templates
 |---|---|
 | `src/common/` | RAM ring, frame completion records, shared wire layouts and bounded file helper |
 | `src/android-auto/` | AA hooks, secondary video, focus/session, guidance and media messages |
+| `src/carplay/` | CarPlay display offer, accepted-session receiver, iAP2 route and NowPlaying integration |
 | `src/video/` | CPU decoder, YUV/NV12 composition, MCP encoder, TS, slate sources and FFmpeg patch |
 | `src/most/` | Sender and video-session control client |
 | `src/navigation/` | Java NavSD/media integration, OEM-class generators and JNI clock |
 | `src/media/` | Metadata publication and ClusterServices artwork consumer |
-| `src/launchers/` | AndroidAuto, Most and ClusterServices launchers |
+| `src/launchers/` | AndroidAuto, CarPlay, mm-ipod, Most and ClusterServices launchers |
 | `src/platform/delphi/` | Shared early helper and MU0879/MU0883 code, addresses, link scripts, pins and startup text |
 | `installer/` | Transaction engine, identity-reader, package-io, diagnostics and SD entry |
 | `profiles/<ID>/` | Installation admission and source-build binding |
@@ -43,7 +44,7 @@ The [release command](#package-a-release) prepares the pinned FFmpeg dependency 
 For `aid-10`, the same release command prepares the artwork dependency and records `video.ffmpeg_widgets` in the generated configuration. The profile builder selects it automatically using the video profile. [FFmpeg dependency variants](PROJECT-build-inputs.md#ffmpeg-build)
 
 ```sh
-python3 -B tools/build.py --portable \
+python3 -B tools/build.py --portable --experimental-carplay111 \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
   --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build
@@ -67,9 +68,9 @@ The build reads the reference after source compilation. The OEM runtime files co
 2. Equal ELF sections or Java classes is weaker than equal whole files. JAR order, timestamps, ZIP options and zlib also matter.
 3. Whole-file identity establishes reproduction of an accepted artifact, not a new vehicle test or compatibility with another unit.
 
-The Java recipe rebuilds all 78 classes and the complete JAR from source files and generators. The recipe lists the source files needed to compile the retained nested classes.
+The Java recipe rebuilds the complete JAR from source files and generators. Use the build receipt and JAR member inventory for the class count of a particular version. The recipe lists the source files needed to compile the retained nested classes.
 
-FFmpeg assertions embed allocator `__FILE__` in read-only data. The public default is a portable virtual label. To reproduce an older ELF exactly, `video.allocator_source_label` in the **external** local configuration supplies its original diagnostic label. The compiler substitutes it using prefix-map without reading that path. Personal absolute paths are not embedded in project source/examples. A label-only difference must not be reported as whole-file equality. FFmpeg likewise stores its configure string in the .a archives: exact dependency regeneration needs original configuration labels in an external recipe; a portable new configure string can change bytes while preserving function code.
+FFmpeg assertions embed allocator `__FILE__` in read-only data. The public default is a portable virtual label. In the historical, non-portable profile recipe only, `video.allocator_source_label` in the **external** local configuration supplies its original diagnostic label. The compiler substitutes it using prefix-map without reading that path. Personal absolute paths are not embedded in project source/examples. A label-only difference must not be reported as whole-file equality. `--portable` deliberately ignores that historical label. FFmpeg likewise stores its configure string in the .a archives: historical dependency regeneration uses `tools/video_build_ffmpeg.py --historical-config-header` with the original configuration header, alongside the exact toolchain and inputs; a portable new configure string can change bytes while preserving function code.
 
 ## Profiles and sources
 
@@ -109,11 +110,11 @@ The reference Homebrew `arm64_tahoe` bottle archives were GCC `eca2997512a4b0350
 
 Prepare the ignored `inputs/` tree with the [input checklist](PROJECT-build-inputs.md). Run these commands from the project root. Use your release version and a fixed ZIP date. To reproduce a published ZIP, use the commands and exact configuration from that release’s source tag. The packager reads the documentation from the checked-out tree, so changing a guide changes the ZIP.
 
-Set `RELEASE_VERSION` to the mod version in `X.Y.Z` format and `ZIP_DATE` to the archive date in `YYYY-MM-DD` format before running these commands.
+Set `RELEASE_VERSION` to the mod version in `X.Y.Z` format and `ZIP_DATE` to the archive date in `YYYY-MM-DD` format before running these commands. CarPlay packaging requires both `docs/en/PROJECT-release-${RELEASE_VERSION}.md` and `docs/ru/PROJECT-release-${RELEASE_VERSION}.md`; create them for a new version before the expensive build. `--check-inputs` verifies external build inputs, not the presence of these release articles. `build_release.py` takes documentation from the source checkout; only the separate packager supports `--docs-dir`. Its `--output` controls the ZIP basename directly.
 
 ```sh
-python3 -B tools/build_release.py --check-inputs
-python3 -B tools/build_release.py \
+python3 -B tools/build_release.py --check-inputs --experimental-carplay111
+python3 -B tools/build_release.py --experimental-carplay111 \
   --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
   --output ../mst2-delphi-mod-build
 ```
@@ -126,25 +127,26 @@ python3 -B tools/build_release.py \
 | `--inputs-dir PATH` or `--config FILE` | Use a different input directory or a JSON file with absolute paths. Choose one. |
 | `--profile HU_ID` | Limit the build to this HU. Repeat the flag to select more profiles. |
 | `--video-profile aid-10` or `--video-profile aid-12` | Build only the chosen video layout for one explicit `--profile`. |
-| `--with-video HU_ID VIDEO_ID` | Include the listed alternatives alongside each selected HU's default. Repeat to list more alternatives. Use this independently of `--video-profile`. |
+| `--experimental-carplay111` | Include the CarPlay input in portable builds of the selected HU and video profiles. Requires the matching [local CarPlay inputs](PROJECT-build-inputs.md#additional-factory-inputs-for-carplay) and the adapter’s CarPlay startup configuration. |
+| `--with-video HU_ID VIDEO_ID` | Include the listed alternatives alongside each selected HU's default. Repeat to list more alternatives. Use this independently of `--video-profile`. Any `--with-video` occurrence replaces implicit alternatives for all selected HUs: list each desired alternative explicitly. |
 | `--jobs N` | Set the number of parallel dependency build jobs. Defaults to six. |
 
 The packager lists the defaults and available choices in `MANIFEST.json`.
 
-By default the command builds all three profiles and their declared alternatives in one ZIP. Repeat `--profile ID` to build a subset. The build prepares FFmpeg, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains `mst2-delphi-mod-<version>.zip`, dependency and profile build logs, and per-profile comparison reports. [Profile schema](PROJECT-profile-schema.md)
+By default the command builds all three profiles and their declared alternatives in one ZIP. Repeat `--profile ID` to build a subset. The build prepares FFmpeg, generates the sender test clip from the project slate and assembles the checked SD ZIP. The output directory must be new and outside the source tree. It contains `mst2-delphi-mod-<version>-experimental-carplay111.zip`, dependency and profile build logs, and per-profile comparison reports. [Profile schema](PROJECT-profile-schema.md)
 
-The packager reads `PROJECT-user-guide.md` and `PROJECT-profile-schema.md` from `docs/en` and `docs/ru`. The archive contains them as `RUNBOOK_EN.md`, `RUNBOOK_RU.md`, `PROFILE_SCHEMA_EN.md` and `PROFILE_SCHEMA_RU.md`. Links between bundled documents work locally. Other project links point to the GitHub tag `v<version>`.
+The packager reads the user guide, profile schema and projection settings from `docs/en` and `docs/ru`. The six common bundled filenames are `RUNBOOK_EN.md`, `RUNBOOK_RU.md`, `PROFILE_SCHEMA_EN.md`, `PROFILE_SCHEMA_RU.md`, `PROJECTION_SETTINGS_EN.md` and `PROJECTION_SETTINGS_RU.md`. CarPlay packaging also adds `EXPERIMENTAL_CARPLAY_RU.md` and `RELEASE_NOTES_EN.md`: eight Markdown files in total. `EXPERIMENTAL_CARPLAY_RU.md` comes from the Russian version-specific release article; `RELEASE_NOTES_EN.md` comes from the English article. The widget font notice is included separately when applicable. Links between bundled documents work locally. Other project links point to the GitHub tag `v<version>`.
 
 To package the output of the individual profile build above, pass its verified output directory to the packager. This example creates a ZIP for one HU and its default video option.
 
 ```sh
-python3 -B tools/package_sd.py \
+python3 -B tools/package_sd.py --experimental-carplay111 \
   --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
   --build delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 ../mu0879-source-build \
   --output "../mst2-delphi-mod-${RELEASE_VERSION}-mu0879.zip"
 ```
 
-Repeat `--build PROFILE BUILD_DIR` for each profile and video build to include. For an exact comparison, use the reference archive’s build order and add `--reference /path/to/accepted.zip`. If using archived documentation, `--docs-dir` points to the directory containing the four bundled filenames listed above. The packager copies those files as supplied. For historical releases, use their source snapshots and original documentation and settings.
+Repeat `--build PROFILE BUILD_DIR` for each profile and video build to include. For an exact comparison, use the reference archive’s build order and add `--reference /path/to/accepted.zip`. If using archived documentation, `--docs-dir` points to the directory containing all bundled Markdown filenames listed above for the chosen mode (eight with CarPlay). The packager copies those files as supplied. For historical releases, use their source snapshots and original documentation and settings.
 
 For a controlled speed-sign comparison, add `--without-speed-limit` to an AID 10 portable profile build. This disables capture of the sign from the primary display and leaves the NV12 compositor, encoder target and MOST sender identical. Build and package the control in a separate directory.
 
@@ -165,3 +167,5 @@ sh tests/video/run_transport.sh /output/transport-test
 Source builds verify individual artifacts. The separate packager verifies the ZIP locally. Vehicle tests apply to the accepted artifact and supported device combination recorded in the matrix.
 
 Some startup sources contain byte padding that preserves their checksum. In particular, MU0883 runHMI is not entirely UTF-8 text. Relocate these files byte-for-byte; recoding or formatting the complete file would break the required size/CRC32.
+
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.

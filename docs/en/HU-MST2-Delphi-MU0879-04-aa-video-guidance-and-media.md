@@ -1,5 +1,7 @@
 # Delphi MU0879: AA video, guidance and media
 
+This page describes the Android Auto paths. CarPlay has its own video and metadata inputs for the selected AID profile. [CarPlay video and layout](PROJECT-carplay.md)
+
 ## Three separate paths
 
 The map is a video stream. A factory turn arrow/distance widget uses structured navigation data. Track names/artwork use media data. Sharing a phone and Java process does not make these one stream.

@@ -7,6 +7,10 @@
     "0879": "/path/to/pinned/oem0879",
     "0883": "/path/to/pinned/oem0883"
   },
+  "carplay_oem_dirs": {
+    "0879": "/path/to/pinned/carplay0879",
+    "0883": "/path/to/pinned/carplay0883"
+  },
   "video": {
     "ffmpeg_archive": "/path/to/ffmpeg-6.1.5.tar.gz",
     "x264_archive": "/path/to/x264-snapshot-20191217-2245-stable.tar.bz2"

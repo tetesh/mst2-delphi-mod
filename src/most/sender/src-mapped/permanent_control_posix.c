@@ -1,6 +1,9 @@
 #ifndef __QNXNTO__
 #define _XOPEN_SOURCE 700
 #endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include "permanent_control.h"
 
 #include <errno.h>
@@ -164,6 +167,8 @@ int aa_perm_retire_snapshot(const char *current, const char *backup, size_t ceil
 }
 
 #ifndef AA_PERM_CLIENT_ONLY
+#include "carplay_selection_posix.inc"
+
 int aa_perm_arm_ready(const char *path)
 {
     struct stat info;

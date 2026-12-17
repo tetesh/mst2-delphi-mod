@@ -15,6 +15,7 @@
 
 #include "sha256.h"
 #include "identity_match.h"
+#include "../src/common/projection_settings.h"
 
 #ifndef PATH_MAX
 #define PATH_MAX 1024
@@ -84,8 +85,10 @@ typedef struct {
 typedef struct {
     char root[PATH_MAX], package[PATH_MAX], state[PATH_MAX], retired[PATH_MAX], cleanup[PATH_MAX];
     const char *action, *identity, *result, *log, *requested, *release, *defer, *video;
-    const char *status, *error;
+    const char *status, *error, *settings_path;
     char error_path[PATH_FIELD], profile[LABEL], version[LABEL], state_sha256[65];
+    char settings_data[PROJECTION_SETTINGS_SERIALIZED_SIZE], settings_sha256[65];
+    size_t settings_length;
     int metadata_only;
 } Run;
 
@@ -637,13 +640,26 @@ static int apply_video_assets(const Json *json, int object, const char *id, Pack
         "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
         "/extbin/apps/bin/AndroidAuto",
         "/extbin/apps/bin/Most",
+        "/extbin/apps/lib/libcp111-hooks.so",
     };
-    const size_t path_count = sizeof(aid12_paths) / sizeof(*aid12_paths);
+    size_t path_count = sizeof(aid12_paths) / sizeof(*aid12_paths);
     const int aid12 = !strcmp(id, "aid-12");
     unsigned seen = 0;
     int index;
     if (json->tokens[object].type != J_OBJECT || json->tokens[object].next == object + 1)
         return 0;
+    if (aid12) {
+        size_t i;
+        int carplay_launcher = 0, carplay_hooks = 0;
+        for (i = 0; i < package->count; ++i) {
+            carplay_launcher |= !strcmp(package->files[i].file.path, "/extbin/apps/bin/CarPlayAIDLauncher");
+            carplay_hooks |= !strcmp(package->files[i].file.path, "/extbin/apps/lib/libcp111-hooks.so");
+        }
+        if (carplay_launcher != carplay_hooks)
+            return 0;
+        if (!carplay_hooks)
+            --path_count;
+    }
     for (index = object + 1; index < json->tokens[object].next; index = json->tokens[index + 1].next) {
         const char *target = json->tokens[index].text;
         const int pinned_launcher = aid12 && (!strcmp(target, "/extbin/apps/bin/AndroidAuto") ||
@@ -1083,10 +1099,15 @@ static int codec_journal(Codec *codec, Journal *journal)
     if (*journal->current.alternate_video || *journal->previous.alternate_video ||
         *journal->pending.alternate_video)
         magic[7] = '5';
+    /* Older engines replay pending as the desired state. They must refuse
+     * a restore that retains pending only as evidence for safe removal. */
+    if ((journal->operation == CANCEL || journal->operation == UNINSTALL) &&
+        (*journal->pending.version || journal->pending.count))
+        magic[7] = '6';
     codec_bytes(codec, magic, sizeof(magic) - 1);
-    if (memcmp(magic, "MSTN000", 7) || magic[7] < '3' || magic[7] > '5')
+    if (memcmp(magic, "MSTN000", 7) || magic[7] < '3' || magic[7] > '6')
         return 0;
-    has_video = magic[7] == '5';
+    has_video = magic[7] >= '5';
     codec_string(codec, journal->profile, sizeof(journal->profile));
     codec_string(codec, journal->transaction, sizeof(journal->transaction));
     journal->operation = (enum Operation)codec_uint(codec, (uint32_t)journal->operation);
@@ -1107,6 +1128,10 @@ static int codec_journal(Codec *codec, Journal *journal)
     codec_snapshot(codec, &journal->current, has_video);
     codec_snapshot(codec, &journal->previous, has_video);
     codec_snapshot(codec, &journal->pending, has_video);
+    if (magic[7] == '6' &&
+        ((journal->operation != CANCEL && journal->operation != UNINSTALL) ||
+         (!*journal->pending.version && !journal->pending.count)))
+        return 0;
     for (i = 0; i < journal->base.count && !codec->failed; ++i) {
         uint32_t touched = codec_uint(codec, (uint32_t)journal->touched[i]);
         uint32_t deactivate = codec_uint(codec, (uint32_t)journal->deactivate[i]);
@@ -1125,6 +1150,46 @@ static void hash_bytes(const void *buffer, size_t length, unsigned char output[3
     sha256_init(&sha);
     sha256_update(&sha, buffer, length);
     sha256_final(&sha, output);
+}
+
+/* Insert canonical settings into the ordinary journal as a regular file. */
+static int load_settings(Run *run, Package *package)
+{
+    struct projection_settings settings;
+    char reason[128];
+    Payload *entry;
+    size_t i;
+    int n;
+    if (!run->settings_path)
+        return 1;
+    if (projection_settings_read(run->settings_path, &settings, reason, sizeof(reason), 0)) {
+        fprintf(stderr, "projection settings: %s\n", reason);
+        return error(run, "INVALID_SETTINGS", PROJECTION_SETTINGS_PATH);
+    }
+    n = projection_settings_serialize(&settings, run->settings_data, sizeof(run->settings_data));
+    if (n < 0 || package->count == MAX_FILES)
+        return error(run, "SETTINGS_LIMIT", PROJECTION_SETTINGS_PATH);
+    for (i = 0; i < package->count; ++i)
+        if (paths_conflict(package->files[i].file.path, PROJECTION_SETTINGS_PATH))
+            return error(run, "SETTINGS_PATH_CONFLICT", PROJECTION_SETTINGS_PATH);
+    for (i = 0; i < package->n_dirs; ++i)
+        if (path_prefix(PROJECTION_SETTINGS_PATH, package->dirs[i].path, 1))
+            return error(run, "SETTINGS_PATH_CONFLICT", PROJECTION_SETTINGS_PATH);
+    if (*package->guard_path && paths_conflict(package->guard_path, PROJECTION_SETTINGS_PATH))
+        return error(run, "SETTINGS_PATH_CONFLICT", PROJECTION_SETTINGS_PATH);
+
+    run->settings_length = (size_t)n;
+    entry = &package->files[package->count++];
+    strcpy(entry->file.path, PROJECTION_SETTINGS_PATH);
+    entry->file.kind = REGULAR;
+    entry->file.mode = 0644;
+    hash_bytes(run->settings_data, run->settings_length, entry->file.hash);
+    return 1;
+}
+
+static int settings_entry(const Payload *payload)
+{
+    return !*payload->source && !strcmp(payload->file.path, PROJECTION_SETTINGS_PATH);
 }
 
 static int close_synced(int fd, int ok)
@@ -1714,6 +1779,18 @@ static int stage_blob(const Run *run, const char *source, Content *content, int 
     return ok;
 }
 
+static int stage_settings(const Run *run, const unsigned char hash[32])
+{
+    char path[PATH_MAX];
+    struct stat st;
+    if (!blob_path(path, run, hash))
+        return 0;
+    if (lstat(path, &st) == 0)
+        return verify_blob(run, hash);
+    return errno == ENOENT && atomic_write(path, run->settings_data, run->settings_length, 1) &&
+           verify_blob(run, hash);
+}
+
 static int snapshot_references(const Snapshot *snapshot, const unsigned char hash[32])
 {
     size_t i;
@@ -1838,6 +1915,11 @@ static int preflight(Run *run, const Package *package)
             return error(run, "UNSAFE_TARGET", target);
         if (input->file.kind == MANAGED)
             continue;
+        if (settings_entry(input)) {
+            if (current.kind == SYMLINK)
+                return error(run, "UNSAFE_TARGET", target);
+            continue;
+        }
         if (input->crc_count) {
             if (current.kind != REGULAR || !read_content(path, -1, 1, &content))
                 return error(run, "SOURCE_TYPE_OR_READ", target);
@@ -1868,14 +1950,20 @@ static int compatible_paths(Run *run, const Package *package, const Snapshot *cu
     return 1;
 }
 
-static int stage_install(Run *run, const Package *package, Journal *journal)
+static int match_file(const Run *run, const File *wanted);
+
+static int stage_install(Run *run, const Package *package, Journal *journal, int settings_only)
 {
     size_t i, j;
-    strcpy(journal->pending.version, package->version);
-    strcpy(journal->pending.alternate_video, package->alternate_video);
-    if (!plan_directories(run, package, journal))
-        return 0;
-    for (i = 0; i < package->count; ++i) {
+    if (settings_only) {
+        journal->pending = journal->current;
+    } else {
+        strcpy(journal->pending.version, package->version);
+        strcpy(journal->pending.alternate_video, package->alternate_video);
+        if (!plan_directories(run, package, journal))
+            return 0;
+    }
+    for (i = settings_only ? package->count - 1 : 0; i < package->count; ++i) {
         const Payload *input = &package->files[i];
         const char *target = input->file.path;
         char path[PATH_MAX], source[PATH_FIELD + 1];
@@ -1892,6 +1980,13 @@ static int stage_install(Run *run, const Package *package, Journal *journal)
             if (paths_conflict(target, journal->base.files[j].path))
                 return error(run, "CONFLICTING_VERSION_PATH", target);
         }
+        if (settings_entry(input)) {
+            const File *pin = find_file(&journal->current, target);
+            if (!pin && j < journal->base.count)
+                pin = &journal->base.files[j];
+            if (actual.kind == SYMLINK || (pin && !match_file(run, pin)))
+                return error(run, "FOREIGN_TARGET", target);
+        }
         if (input->crc_count && actual.kind != REGULAR)
             return error(run, "SOURCE_TYPE_OR_READ", target);
         strcpy(actual.path, target);
@@ -1907,6 +2002,10 @@ static int stage_install(Run *run, const Package *package, Journal *journal)
                 memcpy(actual.hash, content.hash, 32);
             }
             journal->base.files[journal->base.count++] = actual;
+        } else if (journal->base.files[j].kind == ABSENT && actual.kind != ABSENT &&
+                   !find_file(&journal->current, target)) {
+            /* A completed rollback removed our claim to this path. */
+            return error(run, "FOREIGN_TARGET", target);
         } else if (input->crc_count &&
                    (!read_content(path, -1, 1, &content) ||
                     !same_snapshot(&observed, &content.observed))) {
@@ -1914,10 +2013,30 @@ static int stage_install(Run *run, const Package *package, Journal *journal)
         }
         if (input->crc_count && !check_guard(run, input, &content))
             return 0;
-        pending = &journal->pending.files[journal->pending.count++];
+        {
+            const File *prior = settings_only ? find_file(&journal->pending, target) : NULL;
+            if (prior) {
+                pending = &journal->pending.files[prior - journal->pending.files];
+            } else {
+                if (journal->pending.count == MAX_FILES)
+                    return error(run, "STATE_LIMIT", target);
+                pending = &journal->pending.files[journal->pending.count++];
+            }
+        }
         *pending = input->file;
         if (pending->kind == MANAGED)
             continue;
+        if (settings_entry(input)) {
+            /* The actual device runs as root. Retain the caller's ownership
+             * for unprivileged host runs in a redirected fixture root. */
+            if (strcmp(run->root, "/") && geteuid() != 0) {
+                pending->uid = (uint32_t)geteuid();
+                pending->gid = (uint32_t)getegid();
+            }
+            if (!stage_settings(run, pending->hash))
+                return error(run, "SETTINGS_BACKUP_WRITE", target);
+            continue;
+        }
         pending->uid = actual.kind == ABSENT ? (uint32_t)geteuid() : actual.uid;
         pending->gid = actual.kind == ABSENT ? (uint32_t)getegid() : actual.gid;
         snprintf(source, sizeof(source), "/%s", input->source);
@@ -1933,8 +2052,9 @@ static int match_file(const Run *run, const File *wanted)
 {
     File actual = {0};
     char path[PATH_MAX];
+    struct stat observed;
     Content content;
-    if (!safe_leaf(run, wanted->path, path, &actual, NULL) || actual.kind != wanted->kind)
+    if (!safe_leaf(run, wanted->path, path, &actual, &observed) || actual.kind != wanted->kind)
         return 0;
     if (wanted->kind == ABSENT)
         return 1;
@@ -1942,7 +2062,41 @@ static int match_file(const Run *run, const File *wanted)
         return 0;
     if (wanted->kind == SYMLINK)
         return strcmp(actual.link, wanted->link) == 0;
-    return read_content(path, -1, 0, &content) && !memcmp(content.hash, wanted->hash, 32);
+    return read_content(path, -1, 0, &content) && same_snapshot(&observed, &content.observed) &&
+           !memcmp(content.hash, wanted->hash, 32);
+}
+
+static int owned_for_removal(const Run *run, const Journal *journal, const char *path)
+{
+    const Snapshot *candidates[] = {&journal->current, &journal->pending};
+    int runtime_owned = 0, immutable = 0;
+    size_t i;
+    /* A staged file can already have been renamed when the journal still
+     * describes the old current version. A rollback target is staged too. */
+    for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
+        const File *pin = find_file(candidates[i], path);
+        if (!pin || pin->kind == ABSENT)
+            continue;
+        if (pin->kind == MANAGED || pin->mutable)
+            runtime_owned = 1;
+        else
+            immutable = 1;
+        if (pin->kind != MANAGED && match_file(run, pin))
+            return 1;
+    }
+    return runtime_owned && !immutable;
+}
+
+/* A crash can leave the destination, the live version or the staged version
+ * on disk. A file that the current version never managed can still be in its
+ * original state. Require the complete pin before replacing any of them. */
+static int settings_target_allowed(const Run *run, const Journal *journal, const File *desired)
+{
+    const File *current = find_file(&journal->current, desired->path);
+    const File *pending = find_file(&journal->pending, desired->path);
+    const File *original = current ? NULL : find_file(&journal->base, desired->path);
+    return match_file(run, desired) || (current && match_file(run, current)) ||
+           (pending && match_file(run, pending)) || (original && match_file(run, original));
 }
 
 static int installed(Run *run, const Snapshot *snapshot)
@@ -1992,11 +2146,11 @@ static int new_transaction(Run *run, Journal *journal)
            error(run, "STATE_WRITE", STATE_PATH);
 }
 
-static int create_explicit_dirs(Run *run, Journal *journal)
+static int create_explicit_dirs(Run *run, Journal *journal, const Snapshot *desired)
 {
     size_t i;
-    for (i = 0; i < journal->pending.n_dirs; ++i) {
-        const Directory *dir = &journal->pending.dirs[i];
+    for (i = 0; i < desired->n_dirs; ++i) {
+        const Directory *dir = &desired->dirs[i];
         char path[PATH_MAX];
         int exists = explicit_directory(run, dir, path);
         if (exists < 0 || parents(run->root, dir->path, journal, 1) != 1)
@@ -2074,9 +2228,11 @@ static int apply(Run *run, Journal *journal, const File *file, size_t index)
 {
     char target[PATH_MAX], temporary[PATH_MAX];
     File old = {0};
+    struct stat observed;
     int ancestors, ok;
+    int settings = !strcmp(file->path, PROJECTION_SETTINGS_PATH);
     int creates = file->kind == REGULAR || file->kind == SYMLINK;
-    if (!safe_leaf(run, file->path, target, &old, NULL))
+    if (!safe_leaf(run, file->path, target, &old, &observed))
         return error(run, "UNSAFE_TARGET", file->path);
     ancestors = parents(run->root, file->path, journal, creates);
     if (ancestors < 0 || !temporary_path(temporary, target, journal, index))
@@ -2093,10 +2249,20 @@ static int apply(Run *run, Journal *journal, const File *file, size_t index)
         return sync_parent(target) || error(run, "FILE_COMMIT", file->path);
     }
     if (file->kind == ABSENT) {
+        struct stat checked;
+        if (old.kind == ABSENT ||
+            !(settings ? settings_target_allowed(run, journal, file) :
+                         owned_for_removal(run, journal, file->path)) ||
+            lstat(target, &checked) < 0 || !same_snapshot(&observed, &checked))
+            return error(run, "FOREIGN_TARGET", file->path);
         if (unlink(target) < 0 && errno != ENOENT)
             return error(run, "FILE_COMMIT", file->path);
     } else {
         ok = file->kind == SYMLINK ? restore_link(temporary, file) : restore_regular(run, temporary, file);
+        if (ok && settings && !settings_target_allowed(run, journal, file)) {
+            unlink(temporary);
+            return error(run, "FOREIGN_TARGET", file->path);
+        }
         if (ok)
             ok = parents(run->root, file->path, NULL, 0) == 1 && rename(temporary, target) == 0;
         if (!ok) {
@@ -2107,6 +2273,22 @@ static int apply(Run *run, Journal *journal, const File *file, size_t index)
     if (!sync_parent(target))
         return error(run, "FILE_COMMIT", file->path);
     return match_file(run, file) || error(run, "COMMIT_READBACK", file->path);
+}
+
+static int precheck_target(Run *run, const Journal *journal, const File *desired)
+{
+    char path[PATH_MAX];
+    File actual = {0};
+    if (!safe_leaf(run, desired->path, path, &actual, NULL))
+        return error(run, "UNSAFE_TARGET", desired->path);
+    if (!strcmp(desired->path, PROJECTION_SETTINGS_PATH)) {
+        if (!settings_target_allowed(run, journal, desired))
+            return error(run, "FOREIGN_TARGET", desired->path);
+    } else if (desired->kind == ABSENT && actual.kind != ABSENT &&
+               !owned_for_removal(run, journal, desired->path)) {
+        return error(run, "FOREIGN_TARGET", desired->path);
+    }
+    return 1;
 }
 
 static int cleanup_dirs(Run *run, const Journal *journal)
@@ -2130,7 +2312,7 @@ static int cleanup_dirs(Run *run, const Journal *journal)
     return 1;
 }
 
-static int prepare(Run *run, Journal *journal, enum Operation operation)
+static int prepare(Run *run, Journal *journal, enum Operation operation, const char *only_path)
 {
     size_t i;
     if (journal->operation == NONE && !new_transaction(run, journal))
@@ -2138,7 +2320,8 @@ static int prepare(Run *run, Journal *journal, enum Operation operation)
     journal->operation = operation;
     for (i = 0; i < journal->base.count; ++i) {
         const char *path = journal->base.files[i].path;
-        if (find_file(&journal->current, path) || find_file(&journal->pending, path))
+        if ((!only_path || !strcmp(only_path, path)) &&
+            (find_file(&journal->current, path) || find_file(&journal->pending, path)))
             journal->touched[i] = 1;
     }
     return persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH);
@@ -2147,37 +2330,45 @@ static int prepare(Run *run, Journal *journal, enum Operation operation)
 static int execute(Run *run, Journal *journal)
 {
     enum Operation operation = journal->operation;
+    const Snapshot *next = operation == CANCEL ? &journal->current : &journal->pending;
+    int restore_base = operation == UNINSTALL || !*next->version;
     size_t i;
-    if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->pending))
+    if (!check_blobs(run, &journal->base) || (!restore_base && !check_blobs(run, next)))
         return 0;
     for (i = 0; i < journal->base.count; ++i) {
-        char path[PATH_MAX];
-        File current = {0};
-        if (journal->touched[i] && !safe_leaf(run, journal->base.files[i].path, path, &current, NULL))
-            return error(run, "UNSAFE_TARGET", journal->base.files[i].path);
+        const File *base = &journal->base.files[i];
+        const File *desired = restore_base ? NULL : find_file(next, base->path);
+        if (journal->touched[i] && !precheck_target(run, journal, desired ? desired : base))
+            return 0;
     }
-    if (!create_explicit_dirs(run, journal))
+    if (!restore_base && !create_explicit_dirs(run, journal, next))
         return 0;
     for (i = 0; i < journal->base.count; ++i) {
         const File *desired, *base = &journal->base.files[i];
         if (!journal->touched[i])
             continue;
-        desired = find_file(&journal->pending, base->path);
+        desired = restore_base ? NULL : find_file(next, base->path);
         if (!apply(run, journal, desired ? desired : base, i))
             return 0;
     }
-    if (!*journal->pending.version &&
+    if (restore_base &&
         ((journal->defer == DEFER_CLEANUP && !remove_runtime_guard(run, journal)) ||
          !cleanup_dirs(run, journal)))
         return 0;
     if (operation == UPDATE)
         journal->previous = journal->current;
-    else if (operation == ROLLBACK || !*journal->pending.version) {
+    else if (operation == ROLLBACK || restore_base) {
         journal->previous.count = journal->previous.n_dirs = 0;
         *journal->previous.version = '\0';
         *journal->previous.alternate_video = '\0';
     }
-    journal->current = journal->pending;
+    if (restore_base) {
+        journal->current.count = journal->current.n_dirs = 0;
+        *journal->current.version = '\0';
+        *journal->current.alternate_video = '\0';
+    } else if (operation != CANCEL) {
+        journal->current = journal->pending;
+    }
     journal->pending.count = journal->pending.n_dirs = 0;
     *journal->pending.version = '\0';
     *journal->pending.alternate_video = '\0';
@@ -2250,11 +2441,8 @@ static int deactivate(Run *run, Journal *journal)
             return error(run, "STATE_WRITE", STATE_PATH);
     }
     for (i = 0; i < journal->base.count; ++i) {
-        char path[PATH_MAX];
-        File current = {0};
-        if (journal->deactivate[i] &&
-            !safe_leaf(run, journal->base.files[i].path, path, &current, NULL))
-            return error(run, "UNSAFE_TARGET", journal->base.files[i].path);
+        if (journal->deactivate[i] && !precheck_target(run, journal, &journal->base.files[i]))
+            return 0;
     }
     for (i = 0; i < journal->base.count; ++i) {
         if (journal->deactivate[i] && !apply(run, journal, &journal->base.files[i], i))
@@ -2297,14 +2485,56 @@ static int uninstall(Run *run, Journal *journal)
         if (!check_blobs(run, &journal->base) ||
             (start_defer && !select_deactivation(run, journal)))
             return 0;
-        /* Include files staged by an interrupted first install or update. */
-        journal->pending.count = journal->pending.n_dirs = 0;
-        *journal->pending.version = '\0';
-        *journal->pending.alternate_video = '\0';
-        if (!prepare(run, journal, UNINSTALL))
+        /* Keep the pins from any interrupted mutation until removal finishes. */
+        if (!prepare(run, journal, UNINSTALL, NULL))
             return 0;
     }
     return run->defer ? deactivate(run, journal) : execute(run, journal);
+}
+
+static int same_declared_snapshot(const Package *package, const Snapshot *current,
+                                  int ignore_settings)
+{
+    size_t i, k, count = 0;
+    if (strcmp(package->version, current->version) ||
+        strcmp(package->alternate_video, current->alternate_video) ||
+        package->n_dirs != current->n_dirs)
+        return 0;
+    for (i = 0; i < package->count; ++i) {
+        const File *want = &package->files[i].file;
+        const File *recorded = find_file(current, want->path);
+        if (ignore_settings && settings_entry(&package->files[i]))
+            continue;
+        ++count;
+        if (!recorded || recorded->kind != want->kind || recorded->mode != want->mode ||
+            recorded->deactivate != want->deactivate || recorded->mutable != want->mutable ||
+            memcmp(recorded->hash, want->hash, sizeof(want->hash)))
+            return 0;
+    }
+    if (ignore_settings && find_file(current, PROJECTION_SETTINGS_PATH))
+        ++count;
+    if (count != current->count)
+        return 0;
+    for (i = 0; i < package->n_dirs; ++i) {
+        const Directory *want = &package->dirs[i];
+        for (k = 0; k < current->n_dirs; ++k) {
+            if (!strcmp(current->dirs[k].path, want->path) && current->dirs[k].mode == want->mode)
+                break;
+        }
+        if (k == current->n_dirs)
+            return 0;
+    }
+    return 1;
+}
+
+static int same_settings(const Package *package, const Snapshot *snapshot)
+{
+    const File *recorded = find_file(snapshot, PROJECTION_SETTINGS_PATH);
+    const Payload *requested = &package->files[package->count - 1];
+    if (!settings_entry(requested))
+        return !recorded;
+    return recorded && recorded->kind == REGULAR &&
+           !memcmp(recorded->hash, requested->file.hash, sizeof(recorded->hash));
 }
 
 static int act_locked(Run *run, Package *package, Journal *journal)
@@ -2374,17 +2604,20 @@ static int act_locked(Run *run, Package *package, Journal *journal)
     }
     if (!strcmp(run->action, "install")) {
         enum Operation operation;
+        int settings_only = 0;
         if (inspect_runtime_guard(run, journal->guard_path, NULL, path) == GUARD_ERROR)
             return 0;
         if (journal->operation != NONE) {
             if ((journal->operation == INSTALL || journal->operation == UPDATE) &&
                 !strcmp(package->version, journal->pending.version)) {
-                if (run->video && strcmp(run->video, "auto")) {
-                    if (!select_video(run, package, &journal->pending, run->video))
-                        return 0;
-                    if (strcmp(package->alternate_video, journal->pending.alternate_video))
-                        return error(run, "VIDEO_PROFILE_TRANSACTION_PENDING", STATE_PATH);
-                }
+                if (!select_video(run, package, &journal->pending, run->video))
+                    return 0;
+                if (strcmp(package->alternate_video, journal->pending.alternate_video))
+                    return error(run, "VIDEO_PROFILE_TRANSACTION_PENDING", STATE_PATH);
+                if (!same_settings(package, &journal->pending))
+                    return error(run, "SETTINGS_TRANSACTION_PENDING", PROJECTION_SETTINGS_PATH);
+                if (run->settings_path && !same_declared_snapshot(package, &journal->pending, 0))
+                    return error(run, "SETTINGS_TRANSACTION_PACKAGE_MISMATCH", STATE_PATH);
                 strcpy(run->version, journal->pending.version);
                 return execute(run, journal);
             }
@@ -2395,23 +2628,34 @@ static int act_locked(Run *run, Package *package, Journal *journal)
         if (!strcmp(journal->current.version, package->version)) {
             if (strcmp(package->alternate_video, journal->current.alternate_video))
                 return error(run, "VIDEO_PROFILE_CHANGE_REQUIRES_UPDATE", "video_profile");
-            if (!check_blobs(run, &journal->base))
+            if (!run->settings_path || same_settings(package, &journal->current)) {
+                if (!check_blobs(run, &journal->base))
+                    return 0;
+                run->status = "ALREADY_INSTALLED";
+                return installed(run, &journal->current) &&
+                       (!bind_guard || persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH));
+            }
+            if (!same_declared_snapshot(package, &journal->current, 1))
+                return error(run, "SETTINGS_UPDATE_PACKAGE_MISMATCH", PROJECTION_SETTINGS_PATH);
+            if (!installed(run, &journal->current))
                 return 0;
-            run->status = "ALREADY_INSTALLED";
-            return installed(run, &journal->current) &&
-                   (!bind_guard || persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH));
-        }
-        if (*journal->current.version && !version_newer(journal->current.version, package->version))
+            settings_only = 1;
+        } else if (*journal->current.version && !version_newer(journal->current.version, package->version)) {
             return error(run, "DOWNGRADE_REQUIRES_ROLLBACK", "");
+        }
+        if (!run->settings_path && find_file(&journal->current, PROJECTION_SETTINGS_PATH))
+            return error(run, "SETTINGS_REQUIRED", PROJECTION_SETTINGS_PATH);
         operation = *journal->current.version ? UPDATE : INSTALL;
         strcpy(run->version, package->version);
-        if (!compatible_paths(run, package, &journal->current) || !preflight(run, package) ||
+        if (!compatible_paths(run, package, &journal->current) ||
+            (!settings_only && !preflight(run, package)) ||
             !check_blobs(run, &journal->base) || !check_blobs(run, &journal->current))
             return 0;
         if (!state && (!sync_parent(run->state) || !persist(run, journal)))
             return error(run, "STATE_WRITE", STATE_PATH);
         sweep(run, journal);
-        if (!stage_install(run, package, journal) || !prepare(run, journal, operation))
+        if (!stage_install(run, package, journal, settings_only) ||
+            !prepare(run, journal, operation, settings_only ? PROJECTION_SETTINGS_PATH : NULL))
             return 0;
         return execute(run, journal);
     }
@@ -2422,9 +2666,8 @@ static int act_locked(Run *run, Package *package, Journal *journal)
     if (journal->operation == ROLLBACK || journal->operation == CANCEL)
         return execute(run, journal);
     if (journal->operation != NONE) {
-        journal->pending = journal->current;
-        if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->pending) ||
-            !prepare(run, journal, CANCEL))
+        if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->current) ||
+            !prepare(run, journal, CANCEL, NULL))
             return 0;
         return execute(run, journal);
     }
@@ -2432,36 +2675,11 @@ static int act_locked(Run *run, Package *package, Journal *journal)
         return error(run, "NO_PREVIOUS_VERSION", STATE_PATH);
     journal->pending = journal->previous;
     if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->pending) ||
-        !prepare(run, journal, ROLLBACK))
+        !prepare(run, journal, ROLLBACK, NULL))
         return 0;
     return execute(run, journal);
 }
 
-static int same_declared_snapshot(const Package *package, const Snapshot *current)
-{
-    size_t i, k;
-    if (strcmp(package->version, current->version) || package->count != current->count ||
-        package->n_dirs != current->n_dirs)
-        return 0;
-    for (i = 0; i < package->count; ++i) {
-        const File *want = &package->files[i].file;
-        const File *recorded = find_file(current, want->path);
-        if (!recorded || recorded->kind != want->kind || recorded->mode != want->mode ||
-            recorded->deactivate != want->deactivate || recorded->mutable != want->mutable ||
-            memcmp(recorded->hash, want->hash, sizeof(want->hash)))
-            return 0;
-    }
-    for (i = 0; i < package->n_dirs; ++i) {
-        const Directory *want = &package->dirs[i];
-        for (k = 0; k < current->n_dirs; ++k) {
-            if (!strcmp(current->dirs[k].path, want->path) && current->dirs[k].mode == want->mode)
-                break;
-        }
-        if (k == current->n_dirs)
-            return 0;
-    }
-    return 1;
-}
 
 /* Match declarations in the validated journal. A match says nothing about
  * device identity, deployed file contents, or backup and payload integrity. */
@@ -2481,10 +2699,10 @@ static int diagnostic_state(Run *run, Package *package, Journal *journal)
         run->status = "NOT_INSTALLED";
         return 1;
     }
-    if (!select_video(run, package, &journal->current, NULL))
+    if (!select_video(run, package, &journal->current, run->video))
         return 0;
     if (strcmp(package->guard_path, journal->guard_path) ||
-        !same_declared_snapshot(package, &journal->current))
+        !same_declared_snapshot(package, &journal->current, !run->settings_path))
         return error(run, "METADATA_MISMATCH", STATE_PATH);
     if (inspect_runtime_guard(run, journal->guard_path, NULL, path) == GUARD_ERROR)
         return 0;
@@ -2534,6 +2752,11 @@ static int run_action(Run *run, Package *package, Journal *journal)
     ok = run->metadata_only ? diagnostic_state(run, package, journal) : act_locked(run, package, journal);
     if (ok && *package->guard_path && !run->defer && !strcmp(run->action, "uninstall"))
         ok = retire_state(run, package, journal, lock);
+    if (ok && journal->operation == NONE) {
+        const File *settings = find_file(&journal->current, PROJECTION_SETTINGS_PATH);
+        if (settings && settings->kind == REGULAR)
+            hex_digest(run->settings_sha256, settings->hash);
+    }
     close(lock);
     return ok;
 }
@@ -2572,16 +2795,19 @@ static int output_path(const Run *run, const char *argument, char path[PATH_MAX]
 static int report(const Run *run)
 {
     static const char *const keys[] = {
-        "status", "action", "version", "profile", "error", "path", "state_sha256"
+        "status", "action", "version", "profile", "error", "path",
+        "projection_settings_sha256", "state_sha256"
     };
     const char *values[] = {run->status, run->action, run->version, run->profile,
-                            run->error, run->error_path, run->state_sha256};
+                            run->error, run->error_path, run->settings_sha256, run->state_sha256};
     char record[6 * PATH_FIELD + 1024], result_path[PATH_MAX], log_path[PATH_MAX];
     char *end = record;
     size_t i;
     int result_valid = output_path(run, run->result, result_path);
     *end++ = '{';
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]) - (size_t)!run->metadata_only; ++i) {
+        if (values[i] == run->settings_sha256 && !*run->settings_sha256)
+            continue;
         if (i)
             *end++ = ',';
         quote(&end, keys[i]);
@@ -2608,7 +2834,8 @@ static int options(Run *run, int argc, char **argv, const char **root, const cha
         {"--root", root}, {"--package", package}, {"--identity", &run->identity},
         {"--action", &run->action}, {"--result", &run->result}, {"--log", &run->log},
         {"--profile", &run->requested}, {"--release", &run->release},
-        {"--defer-uninstall", &run->defer}, {"--video-profile", &run->video}
+        {"--defer-uninstall", &run->defer}, {"--video-profile", &run->video},
+        {"--settings", &run->settings_path}
     };
     for (i = 1; i < argc; i += 2) {
         size_t j;
@@ -2626,6 +2853,7 @@ static int options(Run *run, int argc, char **argv, const char **root, const cha
         return 0;
     run->metadata_only = !strcmp(run->action, "diagnostic-state");
     return (run->identity || run->metadata_only) &&
+           (!run->settings_path || !strcmp(run->action, "install") || run->metadata_only) &&
            (!run->defer || (!strcmp(run->action, "uninstall") && !strcmp(run->defer, "true"))) &&
            (!strcmp(run->action, "install") || !strcmp(run->action, "uninstall") ||
             !strcmp(run->action, "rollback") || !strcmp(run->action, "status") || run->metadata_only);
@@ -2641,7 +2869,7 @@ int main(int argc, char **argv)
     if (!options(&run, argc, argv, &root, &package_path)) {
         fputs("usage: installer-engine --package DIR --root ROOT "
               "--action install|uninstall|rollback|status|diagnostic-state --result FILE --log FILE "
-              "[--profile ID] [--video-profile auto|ID] [--release FILE] [--defer-uninstall true]\n"
+              "[--profile ID] [--video-profile auto|ID] [--release FILE] [--defer-uninstall true] [--settings FILE]\n"
               "       --identity FILE is required except for diagnostic-state\n", stderr);
         return 2;
     }
@@ -2657,7 +2885,7 @@ int main(int argc, char **argv)
         error(&run, "INVALID_ROOT", "");
     } else if (!realpath(package_path, run.package) || directory(run.package) != 1) {
         error(&run, "INVALID_PACKAGE", "");
-    } else if (load_package(&run, package)) {
+    } else if (load_package(&run, package) && load_settings(&run, package)) {
         ok = run_action(&run, package, journal);
     }
     free(journal);

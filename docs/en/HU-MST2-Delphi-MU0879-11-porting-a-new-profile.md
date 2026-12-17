@@ -1,5 +1,7 @@
 # Delphi MU0879: adding a profile
 
+For the concrete file-by-file workflow, builder registries and copyable checks, use the [developer workflow](PROJECT-developer-workflow.md). In the current CarPlay-enabled tree, a new profile ID must also be registered in `tools/build.py:CARPLAY_PROFILES` and `tools/carplay_inputs.py:CARPLAY_PROFILES`; update the profile-count expectation in `tests/test_build_release.py`. A new adapter directory alone does not extend the native recipe or helper builders.
+
 **Experimental development workflow.** An activator backup and a factory firmware image provide identification and comparison inputs; they do not automatically produce a working profile. For another software version or variant, expect to adapt and rebuild source code, including addresses, interface bindings and startup integration, as the MU0883 port required. Reusing an existing adapter must be justified by comparison and tests. Copying JSON, matching CRC32 or completing a source build does not establish device compatibility. Keep the new combination experimental and physically `UNTESTED` until its vehicle checks are recorded.
 
 ## Three different changes
@@ -26,12 +28,13 @@ Collect full train/MU, factory variant/region, component types, class, brand and
 4. Java: factory HMI/DSI interfaces and the places where the build generates Java classes from factory inputs. Check the relevant method signatures. The common JAR had a separate linkage check for MU0883.
 5. Early NavSD: original VIP function, called-function/data addresses, bounded owned range, expected bytes and backend. Never assume a uniform address shift. The [project C handler/linker script](../../src/platform/delphi/mu0879-std2plus/overlay/) are separate from the ARM/QNX loader.
 6. MCP: service availability, memory/buffers, message types/sizes and ownership/completion ordering. [Hardware path](HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md).
+7. CarPlay/iAP2: verify the display-offer API, accepted-session receiver callbacks, library pins, mm-ipod route registration, NowPlaying/artwork lifecycle and startup selection. Check both the HU and AID video geometries. [CarPlay components](PROJECT-carplay.md).
 
 Unknown data must not be replaced with guessed addresses. Unmapped optional diagnostics can be explicitly absent; required behavior remains unverified until demonstrated.
 
 ## MU0879 → MU0883 example
 
-Nine installed files differ: the three factory AndroidAuto/GAL/ClusterServices files, the probe, the artwork library, the early helper, `runHMI.sh`, and the AndroidAuto and ClusterServices launchers. The other 26 files match. `runHMI.sh` follows the MU0883 integrity checks.
+The port changes factory inputs, native bindings, early preparation, launchers and Java linkage. Compare the selected build receipts for the actual changed-file list; counts from an older package do not describe the current component set. `runHMI.sh` follows the MU0883 integrity checks.
 
 The decoder, MCP encoder and TS/MOST algorithms were reusable. Firmware-specific addresses and checks required adaptation. For vehicle results by profile and version, see the [compatibility matrix](PROJECT-compatibility-matrix.md).
 
@@ -45,7 +48,7 @@ When evaluating a new HU variant, compare the factory `rc`, `runHMI.sh`, and `pr
 
 Add software adaptations under `src/platform/delphi/` and extend affected builders according to verified interfaces. Change `src/components.json` only when artifact composition changes. A new profile should not require a complete AA/MOST/Java source copy or its own identity-reader.
 
-`adapter.json` declares the MU and class it supports, its OEM input set, the OEM SHA-256 manifest and the reviewed native build recipe. Put these local stock files in `inputs/oem/<set>/`. To compare them before a full build, use `python3 -B tools/build_release.py --check-inputs --profile ID`. When a new variant uses a verified adapter, update the HU identity and refer to that adapter from `build.json`. A new native interface requires a corresponding recipe and verification.
+`adapter.json` declares the MU and class it supports, its OEM input set, the OEM SHA-256 manifest and the reviewed native build recipe. Put these local stock files in `inputs/oem/<set>/`. To compare them before a full build, use `python3 -B tools/build_release.py --check-inputs --experimental-carplay111 --profile ID`. When a new variant uses a verified adapter, update the HU identity and refer to that adapter from `build.json`. A new native interface requires a corresponding recipe and verification.
 
 The HU ID and video ID are independent. In `build.json`, `video_profile` sets the default, and `video_profiles` lists all allowed IDs. For a new raster, verify the AA display request, DPI and visible area, coded frame size, buffer sizes and playback on the AID. Attach variants to the same HU profile. Before bundling several options, make sure they use the same video components and differ only in assets allowed by the schema. [Profile schema](PROJECT-profile-schema.md)
 

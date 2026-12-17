@@ -11,6 +11,8 @@
 enum { PACKET_BYTES = R16_TS_PACKET_BYTES, PAT_PID = 0, PMT_PID = 16, VIDEO_PID = 17, PCR_PID = 4096,
        NULL_PID = 8191, PCR_INTERVAL_MS = 40, TICKS_PER_MS = 90,
        MIN_ACCEPTED_START_GAP_MS = 6, MIN_BUSY_RETRY_GAP_MS = 2, PTS_BLOCK_BUDGET_MS = 13,
+       CP_FRAME_INTERVAL_MS = 40, /* 25 fps requested by the CarPlay display offer. */
+       CP_MAX_START_COMPENSATION_MS = 4, /* Bound recovery after a late controller turn. */
        PTS_DECODE_MS = 40, PTS_STALL_MS = 200,
        PTS_MAX_BUDGET_MS = R16_TS_MAX_BLOCKS * PTS_BLOCK_BUDGET_MS + PTS_DECODE_MS + PTS_STALL_MS,
        PTS_EPOCH_LEAD_TICKS = ((PTS_MAX_BUDGET_MS + 39u) / 40u) * 40u * TICKS_PER_MS };
@@ -59,7 +61,7 @@ static int large_packet_valid(const uint8_t *p, unsigned index, unsigned pid, un
            (expected == R16_TS_VIDEO_PAYLOAD_BYTES || !p[4] || !p[5]);
 }
 
-static int record_info(const struct aa_ring_record *record, unsigned large_au,
+static int record_info(const struct aa_ring_record *record, unsigned large_au, int carplay,
                        int *decodable, int *startup_tables, uint64_t *pts, uint32_t *au_bytes)
 {
     if (!record->data || record->kind != AA_RING_DATA || !record->size ||
@@ -104,7 +106,7 @@ static int record_info(const struct aa_ring_record *record, unsigned large_au,
             if (expect <= head) return 0;
             *au_bytes = expect - head;
             offset += head;
-        } else if (!video || (large_pes && (p[3] & 15u) != video_cc)) return 0;
+        } else if (!video || ((large_pes || carplay) && (p[3] & 15u) != video_cc)) return 0;
         video_cc = ((p[3] & 15u) + 1u) & 15u;
         video += payload;
         if (video > expect) return 0;
@@ -112,6 +114,8 @@ static int record_info(const struct aa_ring_record *record, unsigned large_au,
             for (unsigned b = offset; b < PACKET_BYTES; ++b) {
                 if ((nal & 0xffffffu) == 1u) {
                     unsigned type = p[b] & 31u;
+                    /* AID 10 can reject startup pictures preceded by AUD. */
+                    if (carplay && type == 9u) return 0;
                     if (type == 7u && startup == 0u) startup = 1u;
                     else if (type == 8u && startup == 1u) startup = 2u;
                     else if (type >= 1u && type <= 5u) {
@@ -130,7 +134,7 @@ static int record_info(const struct aa_ring_record *record, unsigned large_au,
            (!large_pes || (*startup_tables && (vcl == 1u || (vcl == 5u && *decodable))));
 }
 
-int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pes)
+static int pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pes, int carplay)
 {
     const uint8_t *header = record->data;
     if (record->kind != AA_RING_DATA || !header || record->size <= R16_PES_HEADER ||
@@ -148,12 +152,13 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
         .captured_ns = r16_u64(header + 16), .media_pts90 = r16_u64(header + 24),
         .flags = flags & R16_FLAGS_MASK
     };
+    if (carplay != (result.type == R16_SOURCE_CARPLAY)) return 0;
     result.ts.data += R16_PES_HEADER;
     result.ts.size -= R16_PES_HEADER;
     int decodable, tables;
     uint64_t pts = 0;
     if (r16_u32(header + 32) != result.ts.size ||
-        !record_info(&result.ts, large_au, &decodable, &tables, &pts, &result.au_bytes) ||
+        !record_info(&result.ts, large_au, carplay, &decodable, &tables, &pts, &result.au_bytes) ||
         pts != (result.media_pts90 & PTS_MASK) ||
         !!(result.flags & R16_FLAG_IDR) != decodable)
         return 0;
@@ -162,12 +167,67 @@ int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pe
     if (result.type == R16_SOURCE_SLATE) {
         if (result.phone_generation || result.captured_ns || !result.startup || !tables)
             return 0;
-    } else if (result.type != R16_SOURCE_AA || !result.phone_generation || !result.captured_ns) {
+    } else if ((!carplay && result.type != R16_SOURCE_AA) || !result.phone_generation || !result.captured_ns) {
         return 0;
     }
     if ((result.flags & R16_FLAG_RECOVERY) && (result.type != R16_SOURCE_AA || !result.startup || !tables))
         return 0;
     *pes = result;
+    return 1;
+}
+
+int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pes)
+{
+    return pes_info(record, pes, 0);
+}
+
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+int aa_perm_carplay_first(const struct aa_ring_record *record, uint32_t generation,
+                          uint64_t after_ns, uint64_t now_ns)
+{
+    if (record->generation != generation || record->kind == AA_RING_STOP) return 0;
+    struct aa_perm_pes pes;
+    if (!pes_info(record, &pes, 1) || pes.phone_generation != generation) return -1;
+    return pes.startup && pes.startup_tables && pes.captured_ns > after_ns &&
+           now_ns >= pes.captured_ns && now_ns - pes.captured_ns <=
+           (uint64_t)AA_PERM_TTL_MS * 1000000u;
+}
+#endif
+
+int aa_perm_stream_enable_carplay(struct aa_perm_stream *stream, uint32_t carplay_generation)
+{
+    if (!stream || !stream->owner || !stream->generation || !carplay_generation ||
+        stream->carplay_generation || stream->record.data || stream->prepared.active || stream->submitted ||
+        stream->resume_slate || stream->view.after_ns || stream->recovery_phone.generation)
+        return 0;
+    stream->carplay_generation = carplay_generation;
+    stream->discontinuity = 1;
+    return 1;
+}
+
+int aa_perm_stream_switch_source(struct aa_perm_stream *stream, uint32_t owner, uint32_t generation,
+                                 uint32_t carplay_generation, uint64_t after_ns)
+{
+    if (!stream || !owner || !generation || !after_ns || stream->prepared.active || stream->offset ||
+        stream->media_epoch == UINT32_MAX || (carplay_generation && carplay_generation != generation))
+        return 0;
+    ++stream->media_epoch;
+    stream->owner = owner;
+    stream->generation = generation;
+    stream->carplay_generation = carplay_generation;
+    stream->carplay_started = stream->finish_carplay = 0;
+    stream->carplay_next_start_ns = stream->carplay_last_entry_ns = 0;
+    stream->source_after_ns = after_ns;
+    stream->record = (struct aa_ring_record){0};
+    stream->pes = (struct aa_perm_pes){0};
+    stream->view = (struct aa_perm_view_resume){0};
+    stream->recovery_phone = (struct aa_perm_phone){0};
+    stream->recovery_request_ns = 0;
+    stream->offset = 0;
+    stream->waiting_busy = 0;
+    stream->fault = AA_PERM_FAULT_NONE;
+    stream->source_boundary = stream->discontinuity = 1;
+    stream->resume_slate = stream->skip_recovery_slate = !carplay_generation;
     return 1;
 }
 
@@ -190,6 +250,42 @@ enum aa_perm_gate aa_perm_media_current(const struct aa_ring *output, uint64_t b
     return aa_perm_fresh(out.heartbeat_ms, now, AA_PERM_TTL_MS) ? AA_PERM_RETRY : AA_PERM_DENY;
 }
 
+static int output_ticket_current(const struct aa_ring *ring, uint32_t generation, uint32_t ticket)
+{
+    struct aa_ring_record head;
+    return aa_ring_peek(ring, &head) == AA_RING_OK && head.kind == AA_RING_DATA &&
+           head.generation == generation && head.ticket == ticket;
+}
+
+/* The controller authorized this exact head after witnessing normal STOP.
+ * The old slot is borrowed until consume, even if its producer starts a
+ * new generation. This does not authorize any other slot of either stream. */
+static enum aa_perm_gate carplay_tail_current(const struct aa_ring *ring, uint64_t boot,
+                                             uint32_t owner, uint32_t generation, uint32_t ticket)
+{
+    struct aa_ring_snapshot out;
+    int rc = aa_ring_snapshot(ring, &out);
+    if (rc == AA_RING_RETRY) return AA_PERM_RETRY;
+    if (rc != AA_RING_OK || out.boot != boot || out.producer_pid != owner ||
+        out.generation < generation ||
+        (out.generation == generation &&
+         (out.state != AA_RING_REVOKED || out.reason != AA_RING_REASON_STOP)))
+        return AA_PERM_DENY;
+    return output_ticket_current(ring, generation, ticket) ? AA_PERM_ALLOW : AA_PERM_DENY;
+}
+
+static enum aa_perm_gate stream_media_current(const struct aa_perm_stream *stream,
+        const struct aa_ring *output, uint64_t boot, aa_perm_clock clock, int (*alive)(uint32_t))
+{
+    if (stream->finish_carplay) {
+        if (!stream->offset || !stream->carplay_generation || !stream->record.data)
+            return AA_PERM_DENY;
+        return carplay_tail_current(output, boot, stream->owner, stream->generation,
+                                    stream->record.ticket);
+    }
+    return aa_perm_media_current(output, boot, stream->owner, stream->generation, clock, alive);
+}
+
 static enum aa_perm_gate phone_current(const struct aa_ring *input, uint64_t boot,
                                        uint32_t producer, uint32_t generation, uint32_t state, uint32_t now)
 {
@@ -210,8 +306,14 @@ int aa_perm_tx_entry_allowed(const struct aa_perm_tx_fence *fence, uint32_t gene
                              uint32_t view_epoch, aa_perm_clock clock)
 {
     const uint32_t phone_state = fence->phone_state ? fence->phone_state : AA_RING_ACTIVE;
-    return aa_perm_media_current(fence->output, fence->boot, fence->output_pid,
-                                 fence->output_generation, clock, 0) == AA_PERM_ALLOW &&
+    enum aa_perm_gate media = fence->finish_carplay ?
+        carplay_tail_current(fence->output, fence->boot, fence->output_pid,
+                             fence->output_generation, fence->output_ticket) :
+        aa_perm_media_current(fence->output, fence->boot, fence->output_pid,
+                              fence->output_generation, clock, 0);
+    return media == AA_PERM_ALLOW &&
+           (!fence->check_output_ticket || output_ticket_current(fence->output,
+               fence->output_generation, fence->output_ticket)) &&
            (!fence->phone_generation ||
             (fence->phone_pid && phone_current(fence->input, fence->boot, fence->phone_pid,
                                               fence->phone_generation, phone_state, clock()) == AA_PERM_ALLOW &&
@@ -365,6 +467,18 @@ static uint32_t needed90(unsigned blocks)
 static uint64_t pcr27_at(uint64_t elapsed_ns)
 {
     return elapsed_ns / 1000u * 27u + elapsed_ns % 1000u * 27u / 1000u;
+}
+
+static enum aa_perm_stream_result clock_fault(struct aa_perm_stream *stream,
+        enum aa_perm_clock_phase phase, uint64_t ns, uint64_t pcr27)
+{
+    stream->clock_fault = (struct aa_perm_clock_fault){
+        .ns = ns, .base_ns = stream->clock_base_ns, .pcr27 = pcr27,
+        .last_pcr27 = stream->last_pcr27, .last_ns = stream->last_pcr_ns,
+        .last_observed_ns = stream->last_observed_ns,
+        .phase = phase
+    };
+    return failed(stream, AA_PERM_FAULT_CLOCK);
 }
 
 static enum aa_perm_stream_result pts_fault(struct aa_perm_stream *stream, enum aa_perm_pts_phase phase,
@@ -552,9 +666,9 @@ static void transport_discontinuity(struct aa_perm_stream *stream, uint64_t pcr)
     r16_ts_clock_block(stream->block, pcr);
     stream->block[5] |= 0x80u;
     uint8_t *packet = stream->block + PACKET_BYTES;
-    if (!stream->submitted) {
-        /* A new resource leg restarts PCR and all payload counters. A
-         * decoder that retained the prior program may reuse any of them. */
+    if (!stream->submitted || stream->source_boundary) {
+        /* Begin the selected program at an explicit table and video boundary.
+         * During a same-route change PCR and the outgoing counters stay live. */
         pid_discontinuity(packet, PAT_PID, stream->continuity[0]);
         packet += PACKET_BYTES;
         pid_discontinuity(packet, PMT_PID, stream->continuity[1]);
@@ -616,8 +730,9 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         if (gate != AA_PERM_ALLOW)
             return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
         view_checked_ns = io->current_ns(io->context);
-        if (view_checked_ns < view->after_ns)
-            return failed(stream, AA_PERM_FAULT_CLOCK);
+        if (view_checked_ns < view->after_ns || view_checked_ns < stream->last_observed_ns)
+            return clock_fault(stream, AA_PERM_CLOCK_VIEW, view_checked_ns, 0);
+        stream->last_observed_ns = view_checked_ns;
         if (!stream->offset && view_checked_ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
             return AA_PERM_STREAM_VIEW_FALLBACK;
     }
@@ -632,8 +747,17 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
                 stream->fault = AA_PERM_FAULT_OWNER;
                 return AA_PERM_STREAM_STOP;
             }
-            if (!aa_perm_pes_info(&stream->record, &stream->pes))
+            if (!pes_info(&stream->record, &stream->pes, stream->carplay_generation != 0))
                 return failed(stream, AA_PERM_FAULT_RECORD);
+            if (stream->carplay_generation) {
+                stream->carplay_pending_pts90 = 0;
+                if (stream->pes.phone_generation != stream->carplay_generation)
+                    return discard_phone(stream, output);
+                if (!stream->carplay_started &&
+                    (!stream->pes.startup || !stream->pes.startup_tables ||
+                     stream->pes.captured_ns <= stream->source_after_ns))
+                    return discard_phone(stream, output);
+            }
             if (stream->resume_slate) {
                 if (stream->pes.type != R16_SOURCE_SLATE)
                     return discard_phone(stream, output);
@@ -653,13 +777,35 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             stream->due_ms = now;
             uint64_t delta = stream->pes.media_pts90 - stream->media_pts90;
             uint64_t from_anchor_ms = (stream->pes.media_pts90 - stream->anchor_media_pts90) / TICKS_PER_MS;
-            stream->new_epoch = !stream->have_pts || stream->resume_slate || stream->recovery_request_ns ||
+            stream->new_epoch = !stream->have_pts || stream->source_boundary ||
+                stream->resume_slate || stream->recovery_request_ns ||
                 stream->last_source != stream->pes.type ||
                 stream->last_phone_generation != stream->pes.phone_generation ||
                 !delta || delta > 90000u || from_anchor_ms > INT32_MAX;
-            /* The wire PTS and the due turn follow the same admitted
-             * source phase; late dispatch does not shift the phase. */
-            if (!stream->new_epoch) {
+            if (stream->carplay_generation) {
+                /* Receiver arrival reflects queue backpressure. Convert
+                 * the absolute cadence deadline once for the controller's
+                 * millisecond turn. Preserve the phase across rounding. */
+                if (stream->carplay_started) {
+                    uint64_t next = stream->carplay_next_start_ns;
+                    uint64_t earliest = stream->carplay_last_entry_ns +
+                        (uint64_t)(CP_FRAME_INTERVAL_MS - CP_MAX_START_COMPENSATION_MS) * 1000000u;
+                    if (next < earliest) next = earliest;
+                    uint32_t due = (uint32_t)(next / 1000000u + (next % 1000000u != 0));
+                    if ((int32_t)(now - due) < 0) stream->due_ms = due;
+                }
+                if (!stream->new_epoch) {
+                    uint32_t legacy_due = stream->anchor_ms + (uint32_t)from_anchor_ms;
+                    if ((int32_t)(now - legacy_due) < 0) {
+                        if (stream->carplay_legacy_due_frames != UINT32_MAX)
+                            ++stream->carplay_legacy_due_frames;
+                        if (legacy_due - now > stream->carplay_legacy_due_max_ms)
+                            stream->carplay_legacy_due_max_ms = legacy_due - now;
+                    }
+                }
+            } else if (!stream->new_epoch) {
+                /* The wire PTS and the due turn follow the same admitted
+                 * source phase; late dispatch does not shift the phase. */
                 uint32_t due = stream->anchor_ms + (uint32_t)from_anchor_ms;
                 if ((int32_t)(now - due) < 0) stream->due_ms = due;
             }
@@ -699,21 +845,30 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     if (stream->resume_slate && !stream->record.data)
         return AA_PERM_STREAM_WAIT;
     int discontinuity = stream->discontinuity;
-    int clock_only = discontinuity || !stream->record.data || phone_retry ||
-        (!stream->offset && (int32_t)(now - stream->due_ms) < 0);
+    int wait_due = stream->record.data && !stream->offset && (int32_t)(now - stream->due_ms) < 0;
+    if (wait_due && stream->carplay_generation && stream->carplay_due_waits != UINT32_MAX)
+        ++stream->carplay_due_waits;
+    int clock_only = discontinuity || !stream->record.data || phone_retry || wait_due;
     /* A pending job already prevents a second submission. Count its
      * execution and collection time within the next block's interval.
      * A missed turn grants no credit for subsequent blocks. The lower
      * callback or nonblocking write remains authoritative for backpressure. */
-    if ((clock_only && (!discontinuity || stream->submitted) &&
+    /* CarPlay can use a ready lower driver as its admission gate. Keep the
+     * existing Android Auto interval and the shared minimum retry interval. */
+#ifndef AA_PERM_CP_START_GAP_MS
+#define AA_PERM_CP_START_GAP_MS 0u
+#endif
+    const unsigned start_gap = stream->carplay_generation ?
+        AA_PERM_CP_START_GAP_MS : MIN_ACCEPTED_START_GAP_MS;
+    if ((clock_only && (!discontinuity || (stream->submitted && !stream->source_boundary)) &&
          (!stream->have_pts || now - stream->last_submit < PCR_INTERVAL_MS)) ||
-        (stream->submitted && now - stream->accepted_start_ms < MIN_ACCEPTED_START_GAP_MS) ||
+        (stream->submitted && now - stream->accepted_start_ms < start_gap) ||
         (stream->waiting_busy && now - stream->busy_start_ms < MIN_BUSY_RETRY_GAP_MS))
         return AA_PERM_STREAM_WAIT;
     int first = !clock_only && !stream->offset;
 
-    enum aa_perm_gate gate = aa_perm_media_current(output, boot, stream->owner,
-                                     stream->generation, io->current_ms, io->producer_alive);
+    enum aa_perm_gate gate = stream_media_current(stream, output, boot,
+                                      io->current_ms, io->producer_alive);
     if (gate == AA_PERM_DENY) stream->fault = AA_PERM_FAULT_OWNER;
     if (gate == AA_PERM_ALLOW)
         gate = io->permit(io->context, stream->generation);
@@ -722,36 +877,51 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
 
     uint64_t ns = io->current_ns(io->context);
     if (!ns || ns < view_checked_ns || (stream->clock_base_ns && ns < stream->clock_base_ns))
-        return failed(stream, AA_PERM_FAULT_CLOCK);
+        return clock_fault(stream, AA_PERM_CLOCK_SAMPLE, ns, 0);
     uint64_t elapsed = stream->clock_base_ns ? ns - stream->clock_base_ns : 0;
     uint64_t pcr = pcr27_at(elapsed);
-    if (stream->submitted && pcr <= stream->last_pcr27)
-        return failed(stream, AA_PERM_FAULT_CLOCK);
+    if (ns < stream->last_observed_ns || (stream->submitted && pcr < stream->last_pcr27))
+        return clock_fault(stream, AA_PERM_CLOCK_ORDER, ns, pcr);
+    stream->last_observed_ns = ns;
+    uint64_t startup_deadline = 0;
+    if (stream->carplay_generation && !stream->carplay_started && stream->record.data &&
+        !stream->offset) {
+        const uint64_t ttl_ns = (uint64_t)AA_PERM_TTL_MS * 1000000u;
+        if (ns < stream->pes.captured_ns) return AA_PERM_STREAM_WAIT;
+        if (ns - stream->pes.captured_ns > ttl_ns) return discard_phone(stream, output);
+        startup_deadline = stream->pes.captured_ns + ttl_ns;
+    }
     now = (uint32_t)(ns / 1000000u);
     if (view_resume && stream->pes.captured_ns > ns) return AA_PERM_STREAM_WAIT;
     if (view_resume && !stream->offset && ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
         return AA_PERM_STREAM_VIEW_FALLBACK;
     uint64_t recovery_started_ns = stream->offset ? 0 : stream->recovery_request_ns;
     if (ns < stream->recovery_request_ns)
-        return failed(stream, AA_PERM_FAULT_CLOCK);
+        return clock_fault(stream, AA_PERM_CLOCK_RECOVERY, ns, pcr);
     if (recovery_started_ns && ns - recovery_started_ns >= AA_PERM_RECOVERY_WAIT_NS)
         return AA_PERM_STREAM_WAIT;
     if (stream->recovery_request_ns && stream->record.data && stream->pes.captured_ns > ns)
         return AA_PERM_STREAM_WAIT;
     uint64_t pts = stream->tx_pts90;
     uint64_t entry_deadline_ns = 0;
-    uint8_t cc[3] = {stream->continuity[0], stream->continuity[1], stream->continuity[2]};
-    if (discontinuity) {
-        transport_discontinuity(stream, pcr);
-    } else if (clock_only) {
-        r16_ts_clock_block(stream->block, pcr);
-    } else {
+    if (!clock_only) {
         uint64_t pcr90 = pcr / 300u;
         unsigned blocks_left = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
         unsigned needed = needed90(blocks_left);
         if (first) {
-            pts = stream->new_epoch ? pcr90 + PTS_EPOCH_LEAD_TICKS :
-                   stream->anchor_tx_pts90 + (stream->pes.media_pts90 - stream->anchor_media_pts90);
+            if (stream->carplay_generation) {
+                pts = stream->carplay_pending_pts90 ? stream->carplay_pending_pts90 :
+                    pcr90 + PTS_EPOCH_LEAD_TICKS;
+            } else {
+                pts = stream->new_epoch ? pcr90 + PTS_EPOCH_LEAD_TICKS :
+                    stream->anchor_tx_pts90 + (stream->pes.media_pts90 - stream->anchor_media_pts90);
+            }
+            /* A source boundary can land in the same 90 kHz tick as the
+             * previous picture. Wait without increasing CarPlay's lead. */
+            if (stream->carplay_generation && stream->have_pts && pts <= stream->tx_pts90)
+                return AA_PERM_STREAM_WAIT;
+            if (stream->source_boundary && stream->have_pts && pts <= stream->tx_pts90)
+                pts = stream->tx_pts90 + 1;
             if (stream->have_pts && pts <= stream->tx_pts90)
                 return pts_fault(stream, AA_PERM_PTS_ORDER, pts, pcr, blocks_left);
         }
@@ -762,14 +932,30 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         uint64_t last_entry90 = pts - needed;
         uint64_t base_ns = stream->clock_base_ns ? stream->clock_base_ns : ns;
         if (last_entry90 / 9u > (UINT64_MAX - base_ns) / 100000u)
-            return failed(stream, AA_PERM_FAULT_CLOCK);
+            return clock_fault(stream, AA_PERM_CLOCK_PTS_RANGE, ns, pcr);
         entry_deadline_ns = base_ns + last_entry90 / 9u * 100000u;
         uint64_t fraction_ns = last_entry90 % 9u * 100000u / 9u;
         if (fraction_ns > UINT64_MAX - entry_deadline_ns)
-            return failed(stream, AA_PERM_FAULT_CLOCK);
+            return clock_fault(stream, AA_PERM_CLOCK_PTS_RANGE, ns, pcr);
         entry_deadline_ns += fraction_ns;
+        if (startup_deadline && entry_deadline_ns > startup_deadline)
+            entry_deadline_ns = startup_deadline;
         if (ns > entry_deadline_ns)
             return pts_fault(stream, AA_PERM_PTS_PREPARE, pts, pcr, blocks_left);
+    }
+
+    /* A ready driver and zero start gap can expose the same valid PCR tick.
+     * Wait for a new tick without mutating the block or admitting a job. */
+    if (stream->submitted && pcr == stream->last_pcr27) {
+        if (stream->clock_waits != UINT32_MAX) ++stream->clock_waits;
+        return AA_PERM_STREAM_WAIT;
+    }
+    uint8_t cc[3] = {stream->continuity[0], stream->continuity[1], stream->continuity[2]};
+    if (discontinuity) {
+        transport_discontinuity(stream, pcr);
+    } else if (clock_only) {
+        r16_ts_clock_block(stream->block, pcr);
+    } else {
         memcpy(stream->block, stream->pes.ts.data + stream->offset, AA_PERM_BLOCK_BYTES);
         if (r16_ts_stamp_block(stream->block, pcr, first, pts & PTS_MASK))
             return failed(stream, AA_PERM_FAULT_STAMP);
@@ -779,8 +965,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     /* Liveness and admission can schedule. Repeat the ring fence before
      * driver submission. A started PES keeps its continuity; a borrowed but
      * wholly unsubmitted AA record has no such claim after phone STOP. */
-    gate = aa_perm_media_current(output, boot, stream->owner, stream->generation,
-                                 io->current_ms, 0);
+    gate = stream_media_current(stream, output, boot, io->current_ms, 0);
     if (gate == AA_PERM_DENY) stream->fault = AA_PERM_FAULT_OWNER;
     if (gate != AA_PERM_ALLOW)
         return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
@@ -823,6 +1008,9 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         .final_aa = !clock_only && stream->pes.type == R16_SOURCE_AA &&
                     stream->offset + AA_PERM_BLOCK_BYTES == stream->pes.ts.size
     };
+    /* A busy lower result cannot replenish the admitted PES time budget. */
+    if (first && stream->carplay_generation)
+        stream->carplay_pending_pts90 = pts;
     int rc = io->tx(io->context, stream->block, AA_PERM_BLOCK_BYTES);
     if (rc == AA_PERM_TX_COMPLETE_PENDING) return AA_PERM_STREAM_WAIT;
     uint64_t result_ns = rc == AA_PERM_TX_EXPIRED || (rc == 1 && stream->prepared.final_aa)
@@ -839,14 +1027,15 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
     if (rc == AA_PERM_TX_CANCELLED) return AA_PERM_STREAM_WAIT;
     if (rc == AA_PERM_TX_RECOVERY_EXPIRED)
         return sent.recovery_started_ns ? AA_PERM_STREAM_WAIT : failed(stream, AA_PERM_FAULT_TX);
-    if (rc == AA_PERM_TX_CLOCK_FAULT) return failed(stream, AA_PERM_FAULT_CLOCK);
+    if (rc == AA_PERM_TX_CLOCK_FAULT)
+        return clock_fault(stream, AA_PERM_CLOCK_TX, result_ns, sent.pcr);
     if (rc == AA_PERM_TX_VIEW_EXPIRED)
         return sent.view_started_ns ? AA_PERM_STREAM_VIEW_FALLBACK : failed(stream, AA_PERM_FAULT_TX);
     if (rc == AA_PERM_TX_EXPIRED) {
         if (sent.clock_only || !sent.entry_deadline_ns)
             return failed(stream, AA_PERM_FAULT_TX);
         if (result_ns <= sent.entry_deadline_ns)
-            return failed(stream, AA_PERM_FAULT_CLOCK);
+            return clock_fault(stream, AA_PERM_CLOCK_TX_EXPIRED, result_ns, sent.pcr);
         uint64_t base = stream->clock_base_ns ? stream->clock_base_ns : sent.ns;
         unsigned blocks = (stream->pes.ts.size - stream->offset) / AA_PERM_BLOCK_BYTES;
         return pts_fault(stream, AA_PERM_PTS_TX_ENTRY, sent.pts, pcr27_at(result_ns - base), blocks);
@@ -864,6 +1053,7 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
     if (rc != 1) return failed(stream, AA_PERM_FAULT_TX);
     if (!stream->clock_base_ns) stream->clock_base_ns = sent.ns;
     stream->last_pcr27 = sent.pcr;
+    stream->last_pcr_ns = sent.ns;
     stream->last_submit = completed_ms;
     stream->accepted_start_ms = sent.now;
     stream->submitted = 1;
@@ -886,6 +1076,17 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
         stream->have_pts = 1;
         stream->media_pts90 = stream->pes.media_pts90;
         stream->tx_pts90 = sent.pts;
+        if (stream->carplay_generation) {
+            const uint64_t period = (uint64_t)CP_FRAME_INTERVAL_MS * 1000000u;
+            uint64_t entry = result_ns >= sent.ns ? result_ns : sent.ns;
+            uint64_t slot = stream->carplay_next_start_ns;
+            /* Account only for an accepted first block. The independent
+             * entry floor bounds catch-up. A full missed period discards
+             * the old phase, including after input or lower-layer stalls. */
+            if (!slot || entry >= slot + period) slot = entry;
+            stream->carplay_next_start_ns = slot + period;
+            stream->carplay_last_entry_ns = entry;
+        }
     }
     stream->offset += AA_PERM_BLOCK_BYTES;
     if (stream->offset < stream->pes.ts.size) {
@@ -913,11 +1114,16 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
                 if (stream->aa_stable_frames != UINT32_MAX) ++stream->aa_stable_frames;
                 stream->aa_last_ns = result_ns;
             }
+        } else if (stream->pes.type == R16_SOURCE_CARPLAY) {
+            if (stream->carplay_frames != UINT32_MAX) ++stream->carplay_frames;
+            stream->carplay_started = 1;
+            stream->finish_carplay = 0;
         } else {
             if (stream->slate_frames != UINT32_MAX) ++stream->slate_frames;
             stream->aa_stable_frames = 0;
         }
         stream->resume_slate = 0;
+        stream->source_boundary = 0;
         stream->view = (struct aa_perm_view_resume){0};
         stream->recovery_request_ns = 0;
         stream->recovery_phone = (struct aa_perm_phone){0};

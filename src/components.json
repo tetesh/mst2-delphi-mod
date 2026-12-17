@@ -76,6 +76,30 @@
     "/extbin/apps/bin/AndroidAuto": [
       "aa-media",
       "AndroidAuto"
+    ],
+    "/extbin/apps/bin/CarPlayAIDLauncher": [
+      "carplay",
+      "CarPlayAIDLauncher"
+    ],
+    "/extbin/apps/lib/libcp111-hooks.so": [
+      "carplay",
+      "libcp111-hooks.so"
+    ],
+    "/extbin/apps/lib/libcp-route-ipod.so": [
+      "iap2-route",
+      "libcp-route-ipod.so"
+    ],
+    "/extbin/apps/cfg/cp-route-stock.cfg": [
+      "iap2-route",
+      "iap2-stock.cfg"
+    ],
+    "/extbin/apps/bin/mm-ipod": [
+      "iap2-route",
+      "mm-ipod"
+    ],
+    "/extbin/apps/cfg/iap2.cfg": [
+      "carplay",
+      "iap2.cfg"
     ]
   },
   "oem": {
@@ -85,9 +109,9 @@
   },
   "other_files": "verbatim source text under src/platform/<firmware_adapter>/runtime/",
   "installer": {
-    "installer-engine": "4810a2eef13d0b60e4f9e77b894c193ad8cf13c74449ec8aabf57088fca6ca2f",
+    "installer-engine": "460fde74fbceca4f1c9e4e90ede5bbb298e27b6befa152b2b0510eba63d5785c",
     "identity-reader": "19d5927852124cc5a98787038301bf99b4e4ef9c30b8300b5f6f432879e93616",
-    "package-io": "ead1417a4ec7b9b3e42e5abfe4f7d89148d7a227a1399e51bf79f8cac198389a",
-    "diag-collector": "2544b24eb5158741e902fc33e468af1e8a7d2b14012923851fa211512e9654e1"
+    "package-io": "41730e5a42eec7cf43149b34c0df3629035d6b6703596957278bb9b195b327bc",
+    "diag-collector": "4910ff02ad58228d12060cf6b7ea4a94bf6ec8f3ff3a6a0522187202deb83110"
   }
 }

@@ -27,7 +27,6 @@ extern "C" {
 #define ART_INLINE_CAP        15u       /* Dinkumware inline capacity */
 #define ART_MAX_DIM           2048u     /* width/height pixel bound */
 #define ART_MAX_PIXELS        8388608u  /* 8 MPixel total bound */
-#define ART_JPEG_SOF_SCAN     65536u    /* JPEG header scan window */
 
 typedef enum {
     ART_FMT_NONE = 0,   /* absent/empty input */
@@ -44,7 +43,13 @@ typedef enum {
     ART_ERR_ALLOC,        /* owned copy allocation failed */
     ART_ERR_SIGNATURE,    /* head magic / trailer mismatch */
     ART_ERR_DIMENSIONS,   /* parsed dims outside bounds or unparseable */
-    ART_ERR_TRUNCATED     /* structure cut off inside the payload */
+    ART_ERR_TRUNCATED,    /* structure cut off inside the payload */
+    ART_ERR_SEGMENT,
+    ART_ERR_JPEG_SOF,
+    ART_ERR_JPEG_SOS,
+    ART_ERR_JPEG_EOI,
+    ART_ERR_PNG_IEND,
+    ART_ERR_PNG_CRC
 } art_result_t;
 
 typedef enum {
@@ -104,7 +109,7 @@ art_result_t art_extract(const void *str_obj,
 /* --- stage 2: worker validation (full, runs off the callback) ---------- */
 
 /* Complete check on the owned copy: signature+trailer, container-specific
- * dimension bounds (JPEG SOF0/1/2 within ART_JPEG_SOF_SCAN; PNG IHDR),
+ * dimension bounds (JPEG SOF0/1/2 within the accepted input; PNG IHDR),
  * then computes it->crc32. Signature classification stays distinct from
  * dimension validation — ART_FMT_* is still just a magic classifier.   */
 art_result_t art_validate_full(art_item_t *it);
@@ -114,6 +119,9 @@ art_result_t art_validate_full(art_item_t *it);
  * format, or an error. The CRC32 helper is for file-integrity checks. */
 art_result_t art_check_image(const uint8_t *b, uint32_t len,
                              art_format_t *fmt_out);
+/* Publication also requires valid CRCs for every PNG chunk. */
+art_result_t art_check_publishable(const uint8_t *b, uint32_t len,
+                                   art_format_t *fmt_out);
 uint32_t     art_crc32(const uint8_t *p, uint32_t n);
 
 /* --- worker handoff (1 active + 1 pending) ------------------------------ */

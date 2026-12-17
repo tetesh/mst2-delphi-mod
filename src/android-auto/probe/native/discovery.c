@@ -5,6 +5,7 @@
 #if __STDC_HOSTED__
 #include <string.h>
 #else
+extern int memcmp(const void *left, const void *right, size_t length);
 extern void *memcpy(void *destination, const void *source, size_t length);
 extern void *memmove(void *destination, const void *source, size_t length);
 #endif
@@ -33,97 +34,12 @@ struct edit {
     size_t service_size;
 };
 
-/* UiConfig.1 is measured from the full coded frame; .2 and .3
- * measure content and stable UI from the viewport. Zero insets use the
- * protobuf default, including all four sides of UiConfig.1 on AID 12. */
-enum {
-    UI_VIEWPORT_SIDE_INSET = R22_LAYOUT_UI_SIDE_INSET,
-    UI_VIEWPORT_TOP_INSET = R22_LAYOUT_UI_TOP_INSET,
-    UI_VIEWPORT_BOTTOM_INSET = R22_LAYOUT_UI_BOTTOM_INSET,
-    UI_FRAME_VERTICAL_INSET = R22_LAYOUT_SOURCE_Y,
-    UI_FRAME_SIDE_INSET = R22_LAYOUT_SOURCE_X,
-#if AID10_WIDGETS
-    UI_FULL_RECT_BYTES = 8,
-    UI_CONTENT_RECT_BYTES = 6,
-#elif AID10_INPUT_480P
-    UI_FULL_RECT_BYTES = 4,
-    UI_CONTENT_RECT_BYTES = 6,
-#elif AID_VIDEO_800X480
-    UI_FULL_RECT_BYTES = 0,
-    UI_CONTENT_RECT_BYTES = 8,
-#else
-    UI_FULL_RECT_BYTES = 12,
-    UI_CONTENT_RECT_BYTES = 6,
-#endif
-    UI_CONFIG_BYTES = (2 + UI_FULL_RECT_BYTES) + 2 * (2 + UI_CONTENT_RECT_BYTES)
-};
-#define VARINT2(n) (((n) & 127u) | 128u), ((n) >> 7)
-#if AID10_WIDGETS
-_Static_assert(UI_FRAME_SIDE_INSET > 0 && UI_FRAME_SIDE_INSET < 128,
-               "widget frame horizontal insets use one byte");
-#elif AID10_INPUT_480P || AID_VIDEO_800X480
-_Static_assert(UI_FRAME_SIDE_INSET == 0,
-               "480p UI frame horizontal insets use the protobuf default");
-#else
-_Static_assert(UI_FRAME_SIDE_INSET >= 128 && UI_FRAME_SIDE_INSET < 16384,
-               "UI frame horizontal insets use two bytes");
-#endif
-#if AID_VIDEO_800X480
-_Static_assert(UI_VIEWPORT_SIDE_INSET > 0 && UI_VIEWPORT_SIDE_INSET < 128 &&
-               UI_VIEWPORT_TOP_INSET > 0 && UI_VIEWPORT_TOP_INSET < 128 &&
-               UI_VIEWPORT_BOTTOM_INSET > 0 && UI_VIEWPORT_BOTTOM_INSET < 128,
-               "800x480 content insets use one byte");
-#else
-_Static_assert(UI_VIEWPORT_SIDE_INSET >= 128 && UI_VIEWPORT_SIDE_INSET < 16384 &&
-               UI_VIEWPORT_TOP_INSET == 0 && UI_VIEWPORT_BOTTOM_INSET == 0,
-               "UI content has only two-byte horizontal insets");
-#endif
-#if AID_VIDEO_800X480
-_Static_assert(UI_FRAME_VERTICAL_INSET == 0,
-               "AID 12 uses the full height of the phone frame");
-#elif AID10_INPUT_480P
-_Static_assert(UI_FRAME_VERTICAL_INSET > 0 && UI_FRAME_VERTICAL_INSET < 128,
-               "UI frame vertical insets use one byte");
-#else
-_Static_assert(UI_FRAME_VERTICAL_INSET >= 128 && UI_FRAME_VERTICAL_INSET < 16384,
-               "default vertical insets use two bytes");
-#endif
-_Static_assert(R22_LAYOUT_CONTENT_WIDTH > 2 * UI_VIEWPORT_SIDE_INSET,
-               "UI window must be positive");
-_Static_assert(R22_LAYOUT_CONTENT_HEIGHT > UI_VIEWPORT_TOP_INSET + UI_VIEWPORT_BOTTOM_INSET,
-               "UI window height must be positive");
-static const uint8_t ui_wire[] = {
-    0x5a, UI_CONFIG_BYTES,
-    0x0a, UI_FULL_RECT_BYTES,
-#if !AID_VIDEO_800X480
-#if AID10_INPUT_480P
-    0x08, UI_FRAME_VERTICAL_INSET, 0x10, UI_FRAME_VERTICAL_INSET,
-#else
-    0x08, VARINT2(UI_FRAME_VERTICAL_INSET), 0x10, VARINT2(UI_FRAME_VERTICAL_INSET),
-#endif
-#if AID10_WIDGETS
-    0x18, UI_FRAME_SIDE_INSET, 0x20, UI_FRAME_SIDE_INSET,
-#elif !AID10_INPUT_480P
-    0x18, VARINT2(UI_FRAME_SIDE_INSET), 0x20, VARINT2(UI_FRAME_SIDE_INSET),
-#endif
-#endif
-#if AID_VIDEO_800X480
-    0x12, UI_CONTENT_RECT_BYTES,
-    0x08, UI_VIEWPORT_TOP_INSET, 0x10, UI_VIEWPORT_BOTTOM_INSET,
-    0x18, UI_VIEWPORT_SIDE_INSET, 0x20, UI_VIEWPORT_SIDE_INSET,
-    0x1a, UI_CONTENT_RECT_BYTES,
-    0x08, UI_VIEWPORT_TOP_INSET, 0x10, UI_VIEWPORT_BOTTOM_INSET,
-    0x18, UI_VIEWPORT_SIDE_INSET, 0x20, UI_VIEWPORT_SIDE_INSET
-#else
-    0x12, UI_CONTENT_RECT_BYTES,
-    0x18, VARINT2(UI_VIEWPORT_SIDE_INSET), 0x20, VARINT2(UI_VIEWPORT_SIDE_INSET),
-    0x1a, UI_CONTENT_RECT_BYTES,
-    0x18, VARINT2(UI_VIEWPORT_SIDE_INSET), 0x20, VARINT2(UI_VIEWPORT_SIDE_INSET)
-#endif
-};
-#undef VARINT2
-_Static_assert(sizeof(ui_wire) == 2 + UI_CONFIG_BYTES, "UI length prefix");
-_Static_assert(AA_CLUSTER_UI_GROWTH >= sizeof(ui_wire) + 12, "UI growth bound");
+enum { UI_MAX_BYTES = 2 + 3 * (2 + 4 * 3) + 2 };
+/* All four inset values fit two-byte varints. The UI extension plus
+ * decoder depth, service tags and length-prefix growth fit the allocation. */
+_Static_assert(R22_LAYOUT_CONTENT_WIDTH < 16384 && R22_LAYOUT_CONTENT_HEIGHT < 16384,
+               "UI insets use at most two-byte varints");
+_Static_assert(AA_CLUSTER_UI_GROWTH >= UI_MAX_BYTES + 12, "UI growth bound");
 
 static bool read_varint(const uint8_t **at, const uint8_t *end, uint64_t *value)
 {
@@ -212,11 +128,63 @@ enum ui_config_shape { UI_UNSUPPORTED, UI_NO_EXTENSION, UI_MATCH, UI_FOREIGN };
  * 3-frame pipelining. */
 static const uint8_t depth_wire[2] = {0x30, 0x03};
 
-static enum ui_config_shape ui_config_shape(const struct field *config)
+static void put_rect(uint8_t **out, uint8_t tag, unsigned top, unsigned bottom,
+                     unsigned left, unsigned right)
+{
+    const unsigned insets[] = {top, bottom, left, right};
+    uint8_t rect[4 * 3];
+    uint8_t *at = rect;
+    for (unsigned i = 0; i < sizeof(insets) / sizeof(insets[0]); ++i) {
+        if (insets[i]) {
+            *at++ = (uint8_t)((i + 1) << 3);
+            put_varint(&at, insets[i]);
+        }
+    }
+    *(*out)++ = tag;
+    *(*out)++ = (uint8_t)(at - rect);
+    copy(out, rect, at);
+}
+
+/* The full-frame viewport is fixed. The content and stable UI rectangles
+ * use identical configurable insets relative to that viewport. */
+static size_t build_ui_wire(uint8_t wire[UI_MAX_BYTES], const struct aa_cluster_layout *layout,
+                            bool turn_card)
+{
+    uint8_t *at = wire + 2;
+    put_rect(&at, 0x0a, R22_LAYOUT_SOURCE_Y, R22_LAYOUT_SOURCE_Y,
+             R22_LAYOUT_SOURCE_X, R22_LAYOUT_SOURCE_X);
+    put_rect(&at, 0x12, layout->top, layout->bottom, layout->left, layout->right);
+    put_rect(&at, 0x1a, layout->top, layout->bottom, layout->left, layout->right);
+    if (turn_card) {
+        *at++ = 0x28; /* UI_ELEMENT_NAVIGATION_TURN_DATA_AVAILABLE */
+        *at++ = 0x05;
+    }
+    wire[0] = 0x5a;
+    wire[1] = (uint8_t)(at - wire - 2);
+    return (size_t)(at - wire);
+}
+
+static bool matching_ui_wire(const uint8_t *start, size_t size,
+                             const struct aa_cluster_layout *layout, bool *has_card)
+{
+    uint8_t wire[UI_MAX_BYTES];
+    size_t expected = build_ui_wire(wire, layout, false);
+    if (size == expected && !memcmp(start, wire, size))
+        return true;
+    expected = build_ui_wire(wire, layout, true);
+    if (size != expected || memcmp(start, wire, size))
+        return false;
+    if (has_card)
+        *has_card = true;
+    return true;
+}
+
+static enum ui_config_shape ui_config_shape(const struct field *config,
+                                            const struct aa_cluster_layout *layout, bool *has_card)
 {
     const uint32_t expected[] = {
         AA_SECONDARY_VIDEO_RESOLUTION, AA_SECONDARY_VIDEO_FRAME_RATE,
-        R22_LAYOUT_MARGIN_WIDTH, R22_LAYOUT_MARGIN_HEIGHT, AA_SECONDARY_DISPLAY_DPI
+        R22_LAYOUT_MARGIN_WIDTH, R22_LAYOUT_MARGIN_HEIGHT, layout->dpi
     };
     unsigned seen = 0;
     enum ui_config_shape shape = UI_NO_EXTENSION;
@@ -232,17 +200,8 @@ static enum ui_config_shape ui_config_shape(const struct field *config)
                 return UI_UNSUPPORTED;
             seen |= bit;
         } else if (field.number == 11) {
-            if (shape != UI_NO_EXTENSION || (size_t)(at - start) != sizeof(ui_wire)) {
-                shape = UI_FOREIGN;
-                continue;
-            }
-            shape = UI_MATCH;
-            for (unsigned i = 0; i < sizeof(ui_wire); ++i) {
-                if (start[i] != ui_wire[i]) {
-                    shape = UI_FOREIGN;
-                    break;
-                }
-            }
+            shape = shape == UI_NO_EXTENSION && matching_ui_wire(start, (size_t)(at - start), layout, has_card) ?
+                UI_MATCH : UI_FOREIGN;
         }
     }
     /* A serializer may omit either zero margin. Values and duplicates
@@ -414,7 +373,8 @@ size_t aa_cluster_omit(uint8_t *response, size_t size, uint8_t video_id, uint8_t
 }
 
 static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
-                        size_t capacity, const uint8_t ids[4], bool *ui_applied)
+                        size_t capacity, const uint8_t ids[4], const struct aa_cluster_layout *layout,
+                        bool turn_card, bool *ui_applied)
 {
     if (ui_applied)
         *ui_applied = false;
@@ -429,6 +389,10 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
                 return 0;
     }
 
+    uint8_t ui_wire[UI_MAX_BYTES];
+    size_t ui_size = layout && aa_cluster_layout_valid(layout) ?
+        build_ui_wire(ui_wire, layout, turn_card) : 0;
+    size_t extension_size = ui_size + sizeof(depth_wire);
     struct edit edits[2];
     unsigned count = 0, roles = 0;
     uint32_t seen[8] = {0};
@@ -444,16 +408,16 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
         struct edit edit = {0};
         if (!scan_service(&service, ids, seen, &roles, &edit))
             return 0;
-        if (ui_applied && edit.config_count == 1 && edit.config.wire == DELIMITED &&
-            ui_config_shape(&edit.config) == UI_NO_EXTENSION)
-            edit.config_size = (size_t)(edit.config.end - edit.config.value) + sizeof(ui_wire) + sizeof(depth_wire);
+        if (ui_size && ui_applied && edit.config_count == 1 && edit.config.wire == DELIMITED &&
+            ui_config_shape(&edit.config, layout, NULL) == UI_NO_EXTENSION)
+            edit.config_size = (size_t)(edit.config.end - edit.config.value) + extension_size;
         if (!edit.addition_size && !edit.config_size)
             continue;
         size_t old_descriptor_width = (size_t)(edit.descriptor.value - edit.descriptor.length_prefix);
         size_t old_service_width = (size_t)(service.value - service.length_prefix);
         size_t growth = edit.addition_size;
         if (edit.config_size)
-            growth = growth + sizeof(ui_wire) + sizeof(depth_wire) + varint_width(edit.config_size)
+            growth = growth + extension_size + varint_width(edit.config_size)
                 - (size_t)(edit.config.value - edit.config.length_prefix);
         edit.descriptor_size = (size_t)(edit.descriptor.end - edit.descriptor.value) + growth;
         edit.service_size = (size_t)(service.end - service.value) - old_descriptor_width
@@ -482,7 +446,7 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
             copy(&writer, body, edit->config.length_prefix);
             put_varint(&writer, edit->config_size);
             copy(&writer, edit->config.value, edit->config.end);
-            copy(&writer, ui_wire, ui_wire + sizeof(ui_wire));
+            copy(&writer, ui_wire, ui_wire + ui_size);
             copy(&writer, depth_wire, depth_wire + sizeof(depth_wire));
             body = edit->config.end;
             *ui_applied = true;
@@ -499,20 +463,22 @@ static size_t transform(const uint8_t *input, size_t size, uint8_t *output,
 size_t aa_cluster_discovery(const uint8_t *input, size_t size, uint8_t *output,
                             size_t capacity, const uint8_t ids[4])
 {
-    return transform(input, size, output, capacity, ids, NULL);
+    return transform(input, size, output, capacity, ids, NULL, false, NULL);
 }
 
 size_t aa_cluster_discovery_ui(const uint8_t *input, size_t size, uint8_t *output,
-                              size_t capacity, const uint8_t ids[4], bool *applied)
+                              size_t capacity, const uint8_t ids[4], const struct aa_cluster_layout *layout,
+                              bool turn_card, bool *applied)
 {
-    return transform(input, size, output, capacity, ids, applied);
+    return transform(input, size, output, capacity, ids, layout, turn_card, applied);
 }
 
 struct aa_cluster_ui_receipt aa_cluster_ui_observe(const uint8_t *input, size_t size,
-                                                  uint8_t video_id)
+                                                  uint8_t video_id,
+                                                  const struct aa_cluster_layout *layout)
 {
-    const struct aa_cluster_ui_receipt invalid = {NULL, 0, "unsupported_discovery"};
-    struct aa_cluster_ui_receipt receipt = {NULL, 0, "secondary_absent"};
+    const struct aa_cluster_ui_receipt invalid = {.status = "unsupported_discovery"};
+    struct aa_cluster_ui_receipt receipt = {.status = "secondary_absent"};
     if (!input || size < 2 || size > UINT16_MAX || input[0] || input[1] != 6)
         return invalid;
     const uint8_t *at = input + 2, *end = input + size;
@@ -550,8 +516,15 @@ struct aa_cluster_ui_receipt aa_cluster_ui_observe(const uint8_t *input, size_t 
             continue;
         receipt.config = edit.config.value;
         receipt.config_length = (size_t)(edit.config.end - edit.config.value);
-        switch (ui_config_shape(&edit.config)) {
-        case UI_MATCH: receipt.status = "field11_present"; break;
+        if (!layout || !aa_cluster_layout_valid(layout))
+            continue;
+        bool card = false;
+        switch (ui_config_shape(&edit.config, layout, &card)) {
+        case UI_MATCH:
+            receipt.status = "field11_present";
+            receipt.layout_applied = true;
+            receipt.turn_card = card;
+            break;
         case UI_NO_EXTENSION: receipt.status = "legacy_no_field11"; break;
         case UI_FOREIGN: receipt.status = "preexisting_field11"; break;
         case UI_UNSUPPORTED: break;

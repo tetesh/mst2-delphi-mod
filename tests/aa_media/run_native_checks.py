@@ -14,11 +14,11 @@ AA = SRC / 'android-auto'
 MEDIA = SRC / 'media'
 
 
-def compile_host(out, cc, name, sources, includes):
+def compile_host(out, cc, name, sources, includes, flags=()):
     binary = out / name
     command = [cc, '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-pthread',
                '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
-    subprocess.run([*command, '-I' + str(PROJECT / 'src/common'),
+    subprocess.run([*command, *flags, '-I' + str(PROJECT / 'src/common'),
                     *('-I' + str(path) for path in includes), *sources, '-o', binary], check=True)
     return binary
 
@@ -128,9 +128,11 @@ def main():
                  'input-gap-timing'):
         subprocess.run([pending, case], check=True, timeout=10)
     focus = compile_host(out, args.cc, 'focus-rebind', [TESTS / 'focus_rebind.c', *core_sources], [core])
-    protocol = compile_host(out, args.cc, 'aa17-protocol',
-                            [TESTS / 'aa17_protocol.c', modern / 'version_request.c', modern / 'nav_route.c'], [modern])
-    for binary in (focus, protocol):
+    protocol_sources = [TESTS / 'aa17_protocol.c', modern / 'version_request.c', modern / 'nav_route.c']
+    protocol = compile_host(out, args.cc, 'aa17-protocol', protocol_sources, [modern])
+    turn_card = compile_host(out, args.cc, 'aa43-turn-card', protocol_sources, [modern],
+                             ['-DAID10_INPUT_480P=1', '-DAA_CLUSTER_TURN_CARD=1'])
+    for binary in (focus, protocol, turn_card):
         subprocess.run([binary], check=True, timeout=10)
     artwork = compile_host(out, args.cc, 'artwork-fixture',
                             [TESTS / 'artwork_fixture.c', MEDIA / 'companion_media.c', MEDIA / 'art_consumer.c'], [MEDIA])

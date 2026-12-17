@@ -21,11 +21,11 @@ Routine new variants/regions using the same input format do not require recompil
 
 ## Video binding
 
-In `build.json`, `video_profile` sets the default ID. The optional `video_profiles` list names allowed IDs and includes the default. In the packaged `MANIFEST.json`, `video_profiles` lists the defaults and `video_profile_choices` lists the options shipped for each HU. HU identification remains independent.
+In `build.json`, `video_profile` sets the default ID. The optional `video_profiles` list names allowed IDs and includes the default. In the packaged `MANIFEST.json`, `video_profiles` lists the base video actually packaged for each HU and `video_profile_choices` lists the options shipped. A default full build uses the source default; an alternative-only build can use a different archive base. The packaged profile then records the source default in `video_profile_default`. HU identification remains independent.
 
 `video-profiles/aid-10.json` defines the portable build’s encoder, input and composition parameters. The `aid-10` installer choice uses the same layout for all supported head units. Nonportable builds for comparison against historical artifacts use the legacy video backend.
 
-In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
+In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. A package built with CarPlay adds the geometry-specific session library `/extbin/apps/lib/libcp111-hooks.so` to the variant. The CarPlay launcher is shared between video profiles. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. Packages with CarPlay set `experimental_carplay111` in `MANIFEST.json`. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
 
 ## Optional compass binding
 
@@ -54,3 +54,5 @@ Updating preserves the first actual backup. Full removal restores its files and 
 | `/ffs/sbin/navsd-cold-state` | Early NavSD startup state |
 
 The `r1` suffixes are historical internal directory names, not the current package version. Renaming requires updating all references in the runtime components; changing only the JSON is unsafe.
+
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.

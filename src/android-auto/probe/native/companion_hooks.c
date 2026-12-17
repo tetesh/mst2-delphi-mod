@@ -12,6 +12,7 @@
 #include "guidance_transport.h"
 #if AA_PROTOCOL_EXPERIMENTAL
 #include "nav_route.h"
+#include "projection_settings.h"
 #include "version_request.h"
 #include "version_pins.h"
 #endif
@@ -192,7 +193,7 @@ static void register_navigation(void *router)
 #define CONTROLLER_VTABLE "_ZTV10Controller"
 
 static int (*original_queue_unencrypted)(void *, unsigned, void *, unsigned);
-static int (*original_version_response)(void *, void *, unsigned);
+static aa_version_response_handler original_version_response;
 static const void *const *controller_vptr;
 static uintptr_t request_caller, response_caller;
 static const uintptr_t *response_slot;
@@ -221,10 +222,99 @@ void aa_companion_protocol_observation(struct aa_protocol_observation *out)
 static struct version_session {
     const void *controller, *router;
     uint32_t sequence;
-    unsigned negotiated;
+    struct aa_version offered, selected;
     int awaiting;
 } version;
 static uint32_t version_sequence;
+
+/* Guarded by lifecycle. The stock transport start can reach either the
+ * VersionRequest or endpoint attachment first. Both use this same snapshot. */
+static struct {
+    const void *router;
+    struct aa_layout_snapshot value;
+} settings_session;
+
+static int prepare_layout_locked(const void *router)
+{
+    if (!router)
+        return 0;
+    if (settings_session.router)
+        return settings_session.router == router;
+
+    struct aa_layout_snapshot *snapshot = &settings_session.value;
+    *snapshot = (struct aa_layout_snapshot){.layout = aa_cluster_layout_defaults()};
+#if AID10_INPUT_480P || AID_VIDEO_800X480
+    struct projection_settings settings;
+    int saved_errno = errno;
+    int result = projection_settings_load(PROJECTION_SETTINGS_PATH, &settings,
+                                          snapshot->load_reason, sizeof(snapshot->load_reason));
+    errno = saved_errno;
+#if AID_VIDEO_800X480
+    const struct projection_aa_settings *aa = &settings.aa12;
+    snapshot->profile = "aid-12";
+#else
+    const struct projection_aa_settings *aa = &settings.aa10;
+    snapshot->profile = "aid-10";
+#endif
+    snapshot->layout = (struct aa_cluster_layout){
+        aa->dpi, aa->safe_area_left, aa->safe_area_right, aa->safe_area_top, aa->safe_area_bottom,
+    };
+    snapshot->hide_requested = aa->hide_app_turn_card;
+    snapshot->source = result < 0 ? "invalid_default" : result > 0 ? "missing_default" : "configured";
+#else
+    snapshot->profile = "legacy";
+    snapshot->source = "profile_default";
+#endif
+    settings_session.router = router;
+    return 1;
+}
+
+int aa_companion_prepare_layout(const void *router, struct aa_cluster_layout *layout)
+{
+    pthread_mutex_lock(&lifecycle);
+    int ready = prepare_layout_locked(router);
+    if (ready)
+        *layout = settings_session.value.layout;
+    pthread_mutex_unlock(&lifecycle);
+    return ready;
+}
+
+int aa_companion_layout_snapshot(const void *router, struct aa_layout_snapshot *out)
+{
+    pthread_mutex_lock(&lifecycle);
+    int ready = router && router == settings_session.router;
+    if (ready) {
+        *out = settings_session.value;
+        if (router == version.router)
+            out->sequence = version.sequence;
+        if (!out->hide_requested)
+            out->turn_card_reason = "disabled";
+        else if (router != version.router || !version.selected.major)
+            out->turn_card_reason = "version_unavailable";
+        else if (!aa_version_supports_turn_card(version.offered, version.selected))
+            out->turn_card_reason = "legacy_version";
+        else {
+            out->hide_allowed = 1;
+            out->turn_card_reason = "qualified";
+        }
+    }
+    pthread_mutex_unlock(&lifecycle);
+    return ready;
+}
+
+void aa_companion_layout_queued(const void *router, uint32_t sequence, int ui_sent, int card_sent)
+{
+    pthread_mutex_lock(&lifecycle);
+    if (sequence && sequence == version.sequence && router == version.router) {
+        protocol_observation.ui_sent = (unsigned)ui_sent;
+        protocol_observation.card_sent = (unsigned)card_sent;
+        if (card_sent)
+            protocol_observation.turn_card_reason = "queued";
+        else if (aa_version_supports_turn_card(version.offered, version.selected))
+            protocol_observation.turn_card_reason = "card_missing";
+    }
+    pthread_mutex_unlock(&lifecycle);
+}
 
 int queue_unencrypted(void *, unsigned, void *, unsigned) __asm__(QUEUE_UNENCRYPTED);
 int version_response(void *, void *, unsigned) __asm__(VERSION_RESPONSE);
@@ -253,26 +343,31 @@ int queue_unencrypted(void *router, unsigned channel, void *data, unsigned size)
     if (request_caller && caller == request_caller) {
         const void *controller = control_endpoint(router);
         pthread_mutex_lock(&lifecycle);
+        struct aa_version offered = {0};
         if (guidance && controller &&
 #if AA_OEM_PROFILE
             vptr(slots(router)[COMPANION_GUIDANCE_SERVICE]) == navigation_vptr &&
 #endif
             __atomic_load_n(response_slot, __ATOMIC_ACQUIRE) == (uintptr_t)version_response &&
-            ((!version.controller && version_sequence != UINT32_MAX) ||
-             (version.controller == controller && version.router == router && version.awaiting)) &&
-            aa17_version_request(channel, data, size, AA17_VERSION_MINOR)) {
-            if (!version.controller) {
-                version = (struct version_session){
-                    .controller = controller, .router = router,
-                    .sequence = ++version_sequence, .awaiting = 1
-                };
-                protocol_observation = (struct aa_protocol_observation){
-                    .choice = AA17_VERSION_MINOR, .requested = AA17_VERSION_MINOR,
-                    .sequence = version.sequence
-                };
-                next_valid = next_changed = 0;
-                previous_next = -1;
-            }
+            !version.controller && version_sequence != UINT32_MAX &&
+            prepare_layout_locked(router))
+            offered = aa_version_offer(settings_session.value.hide_requested);
+        if (offered.major && aa_version_request(channel, data, size, offered)) {
+            version = (struct version_session){
+                .controller = controller, .router = router, .offered = offered,
+                .sequence = ++version_sequence, .awaiting = 1
+            };
+            protocol_observation = (struct aa_protocol_observation){
+                .choice = AA17_VERSION_MINOR, .requested = AA17_VERSION_MINOR,
+                .sequence = version.sequence, .offered_version = offered,
+                .video_profile = settings_session.value.profile,
+                .settings_source = settings_session.value.source,
+                .settings_layout = settings_session.value.layout,
+                .hide_requested = (unsigned)settings_session.value.hide_requested,
+                .turn_card_reason = settings_session.value.hide_requested ? "pending" : "disabled"
+            };
+            next_valid = next_changed = 0;
+            previous_next = -1;
             sequence = version.sequence;
         }
         pthread_mutex_unlock(&lifecycle);
@@ -286,8 +381,11 @@ int queue_unencrypted(void *router, unsigned channel, void *data, unsigned size)
         if (version.sequence == sequence) {
             protocol_observation.request_result = result;
             protocol_observation.request_done = 1;
-            if (result)
+            if (result) {
+                if (protocol_observation.hide_requested)
+                    protocol_observation.turn_card_reason = "queue_error";
                 version = (struct version_session){0};
+            }
         }
         pthread_mutex_unlock(&lifecycle);
     }
@@ -303,28 +401,33 @@ int version_response(void *controller, void *data, unsigned size)
         return original_version_response(controller, data, size);
     pthread_mutex_lock(&lifecycle);
     uint32_t sequence = version.controller == controller && version.awaiting ? version.sequence : 0;
+    if (sequence)
+        version.awaiting = 0;
     pthread_mutex_unlock(&lifecycle);
     if (!sequence)
         return -253;
     unsigned char prefix[6] = {0};
     if (data)
         memcpy(prefix, data, size < sizeof(prefix) ? size : sizeof(prefix));
-    int matching = aa17_response_minor(AA17_VERSION_MINOR, prefix,
-                                        size < sizeof(prefix) ? size : sizeof(prefix), 1) != 0;
-    int result = matching ? original_version_response(controller, data, size) : -253;
+    struct aa_version selected;
+    int result = aa_version_response_to_receiver(original_version_response, controller, data, size,
+                                                 &selected);
     pthread_mutex_lock(&lifecycle);
-    if (version.sequence == sequence && version.awaiting) {
-        int accepted = matching && !result && ((const uint8_t *)controller)[17] != 0;
+    if (version.sequence == sequence) {
+        int accepted = !result && ((const uint8_t *)controller)[17] != 0;
         protocol_observation.response_seen = 1;
         protocol_observation.response_size = size;
         protocol_observation.native_accepted = (unsigned)accepted;
         memcpy(protocol_observation.response_prefix, prefix, sizeof(prefix));
-        version.negotiated = accepted ? AA17_VERSION_MINOR : 0u;
-        protocol_observation.negotiated = version.negotiated;
-        version.awaiting = 0;
-        if (!accepted && !result)
-            result = -253;
+        if (accepted)
+            version.selected = protocol_observation.selected_version = selected;
+        protocol_observation.negotiated = accepted ? AA17_VERSION_MINOR : 0u;
+        if (protocol_observation.hide_requested)
+            protocol_observation.turn_card_reason = !accepted ? "rejected" :
+                aa_version_supports_turn_card(version.offered, selected) ? "qualified" : "legacy";
     }
+    if (!result && (version.sequence != sequence || !version.selected.major))
+        result = -253;
     pthread_mutex_unlock(&lifecycle);
     return result;
 }
@@ -352,7 +455,7 @@ static void bind_version(void *library, companion_lookup lookup, uintptr_t bias,
         !pinned(bias + OEM_VERSION_RESPONSE_CALL, bias, OEM_VERSION_RESPONSE_CALL, version_response_call_words))
         return;
     controller_vptr = vtable + 2;
-    /* The request requires the pinned response hook before it can advertise 1.7. */
+    /* Require the pinned response hook before advertising a different version. */
     response_slot = (const uintptr_t *)(bias + OEM_VERSION_RESPONSE_SLOT);
     request_caller = bias + OEM_VERSION_REQUEST_CALLER;
     response_caller = bias + OEM_VERSION_RESPONSE_CALLER;
@@ -371,8 +474,11 @@ static void open_guidance(void *endpoint, unsigned channel)
     }
     int expected;
 #if AA_PROTOCOL_EXPERIMENTAL
-    int modern = version.router == router && version.negotiated == AA17_VERSION_MINOR;
-    expected = modern && companion_guidance_expect_modern(guidance, nav_floor + 1, endpoint);
+    int same_session = version.router == router && version.selected.major;
+    int modern = same_session && aa_version_supports_modern_guidance(version.selected);
+    expected = same_session && (modern ?
+        companion_guidance_expect_modern(guidance, nav_floor + 1, endpoint) :
+        companion_guidance_expect(guidance, nav_floor + 1, endpoint));
 #else
     expected = companion_guidance_expect(guidance, nav_floor + 1, endpoint);
 #endif
@@ -780,6 +886,8 @@ void aa_companion_receiver_stopping(void *receiver, int callbacks_joined)
 #if AA_PROTOCOL_EXPERIMENTAL
     if (version.router == receiver)
         version = (struct version_session){0};
+    if (settings_session.router == receiver)
+        settings_session.router = NULL;
 #endif
 #endif
 #if AA_COMPANION_FEATURES & 2

@@ -126,6 +126,65 @@ class PackageIOTest(unittest.TestCase):
                 self.assertEqual(process.returncode, 1, (process.stdout, process.stderr))
                 self.assertEqual(process.stdout, '')
 
+    def test_projection_settings_are_canonical_and_include_missing_profiles(self):
+        config = self.work / 'config.ini'
+        config.write_bytes(b'action=install\r\n[carplay.aid-10]\r\nscene=map-only-legacy\r\n'
+                           b'[android-auto.aid-12]\r\ndpi=320\r\nsafe_area_left=799\r\n'
+                           b'safe_area_right=0\r\nsafe_area_top=479\r\nsafe_area_bottom=0')
+        process = self.act('read-config', config, self.out)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout, 'install:auto:basic:180:180\n')
+        sections = self.out.read_text().strip().split('\n\n')
+        self.assertEqual(sections, [
+            '[android-auto.aid-10]\nhide_app_turn_card=true\ndpi=130\n'
+            'safe_area_left=222\nsafe_area_right=222\nsafe_area_top=0\nsafe_area_bottom=0',
+            '[android-auto.aid-12]\nhide_app_turn_card=false\ndpi=320\n'
+            'safe_area_left=799\nsafe_area_right=0\nsafe_area_top=479\nsafe_area_bottom=0',
+            '[carplay.aid-10]\nscene=map-only-legacy\nmaneuver_layout=auto\n'
+            'show_speed_limit=false\nsafe_area_left=0\nsafe_area_right=0\n'
+            'safe_area_top=38\nsafe_area_bottom=40',
+            '[carplay.aid-12]\nscene=map-only\nmaneuver_layout=topAligned\n'
+            'show_speed_limit=false\nsafe_area_left=127\nsafe_area_right=127\n'
+            'safe_area_top=52\nsafe_area_bottom=82',
+        ])
+        self.out.unlink()
+        config.write_text('action=status\n' + '\n\n'.join(sections))
+        process = self.act('read-config', config, self.out)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_invalid_projection_settings_do_not_publish_any_output(self):
+        config = self.work / 'config.ini'
+        for section_and_value in (
+            '[carplay.aid-15]\nscene=map-only',
+            '[carplay.aid-12]\nsafe_area_left=673',
+            '[carplay.aid-12]\nsafe_area_bottom=428',
+            '[carplay.aid-12]\nscene=map-only-legacy\nshow_speed_limit=true',
+            '[carplay.aid-12]\nscene=map-only\nscene=map-only',
+            '[carplay.aid-12]\ndpi=130',
+            '[android-auto.aid-10]\n[android-auto.aid-10]',
+            '[android-auto.aid-10]\ndpi=80\ndpi=81',
+            '[android-auto.aid-12]\ndpi=79',
+            '[android-auto.aid-10]\ndpi=321',
+            '[android-auto.aid-10]\nhide_app_turn_card=1',
+            '[android-auto.aid-10]\nsafe_area_left=-1',
+            '[android-auto.aid-10]\nsafe_area_left=482',
+            '[android-auto.aid-10]\nsafe_area_bottom=298',
+            '[carplay.aid-10]\nscene=map-only-legacy\nmaneuver_layout=topAligned',
+            '[carplay.aid-10]\nscene=map-only-legacy\nshow_speed_limit=true',
+            '[carplay.aid-10]\nsafe_area_top=336',
+            '[carplay.aid-10]\nmap_width=1000',
+            '[carplay.aid-10]\nprofile=no',
+            '[carplay.aid-10]\nshow_speed_limit=true\x00',
+            '#' * 8193,
+        ):
+            with self.subTest(setting=section_and_value[:100]):
+                config.write_text('action=install\n' + section_and_value)
+                process = self.act('read-config', config, self.out)
+                self.assertEqual(process.returncode, 1, (process.stdout, process.stderr))
+                self.assertEqual(process.stdout, '')
+                self.assertFalse(self.out.exists())
+
     def test_publish_line_is_idempotent_and_preserves_a_foreign_receipt(self):
         receipt = self.work / 'receipt'
         owner = 'MST2_DIAG_READY_V1 1.0.1'

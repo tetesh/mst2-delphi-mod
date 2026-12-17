@@ -77,6 +77,9 @@ def release_input_config(args, requirements):
         'qnx_sysroot': str(inputs / 'qnx6'),
         'target_libc': str(inputs / 'oem/0883/libc.so.3'),
         'oem_dirs': {key: str(inputs / 'oem' / key) for key in sorted(sets)},
+        'carplay_oem_dirs': {descriptor['native_recipe']:
+                            str(inputs / 'carplay' / descriptor['native_recipe'])
+                            for descriptor, _ in requirements},
         'video': {key + '_archive': str(inputs / 'video' / upstream[key]['filename'])
                   for key in ('ffmpeg', 'x264')},
         'java': {key: str(inputs / 'java' / name) for key, name in JAVA_FILES.items()},

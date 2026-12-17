@@ -1,5 +1,7 @@
 # Руководство участника
 
+Начните с [маршрута разработчика](PROJECT-developer-workflow.md): сборка текущих профилей, добавление идентичности ГУ, новый MU-адаптер и обновление инвентарей.
+
 ## Выберите объём изменения
 
 **Подготовка новых профилей экспериментальна.** Бэкап активатора и образ прошивки — материалы исследования, а не автоматический перенос. Для новой версии ПО или variant следует ожидать адаптации исходников; MU0883 потребовал версионных правок кода и привязок. Использовать прежний адаптер можно только после сравнения и проверки. См. [руководство по портированию](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md).
@@ -44,6 +46,8 @@
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/installer
 python3 -B -m unittest discover -s tests/video
+python3 -B -m unittest discover -s tests -p test_build_release.py
+python3 -B tests/carplay/run_host.py
 python3 -B tests/aa_media/run_native_checks.py --output /output/aa-media-checks
 sh tests/video/run_transport.sh /output/transport-test
 ```
@@ -54,6 +58,7 @@ sh tests/video/run_transport.sh /output/transport-test
 |---|---|
 | Идентификация/выбор профиля | `tests/installer/test_identity_policy.py`; синтетические данные EU и преобразованного региона, совпадающие/отклоняемые карты компонентов |
 | Установка/бэкап/удаление | `tests/installer/test_engine.py`, `test_package_io.py` и `test_diagnostics.py` |
+| CarPlay: объявление дисплея, приёмник, метаданные или подсказки | `tests/carplay/run_host.py`; тест объявления требует macOS CoreFoundation, на других хостах он пропускается |
 | AA-протокол, focus, подтверждения кадров или обложки | `tests/aa_media/run_native_checks.py` и его хостовые C-фикстуры |
 | Формат и время TS/MOST | `tests/video/run_transport.sh` и `test_transport.c` |
 | Java-интеграция/сборка артефакта | `tests/navigation/test_java_rebuild.py` с указанными внешними API-входами |

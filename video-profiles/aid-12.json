@@ -33,7 +33,7 @@
   },
   "fps_target": 25,
   "encoder_bit_rate": 5000000,
-  "role": "Experimental 800×480 video for the 12.3-inch AID. Physical display acceptance is pending.",
+  "role": "Experimental 800×480 video for the 12.3-inch AID. Not physically tested with either Android Auto or CarPlay.",
   "ui_insets": {
     "top": 52,
     "bottom": 82,

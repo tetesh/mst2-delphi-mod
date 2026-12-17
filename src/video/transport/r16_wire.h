@@ -5,6 +5,7 @@
 #define R16_PES_HEADER 40u
 #define R16_SOURCE_SLATE 1u
 #define R16_SOURCE_AA 2u
+#define R16_SOURCE_CARPLAY 3u
 #define R16_FLAG_IDR 1u
 #define R16_FLAG_RECOVERY 2u
 #define R16_FLAGS_MASK 0xffu
@@ -15,6 +16,8 @@
  * flags@36 bits 0..7: IDR and reserved bits. Bits 8..31 are zero for
  * a finite PES or the exact Annex-B payload size for a zero-length PES.
  * SLATE has phone_generation=0,captured_ns=0 and is self-contained IDR.
+ * CARPLAY carries the CarPlay session generation at offset 8 and does not use
+ * the Android Auto recovery flag.
  * Engine generation is independent of the phone; ring producer owns it. */
 static inline uint32_t r16_u32(const uint8_t *p) {return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static inline uint64_t r16_u64(const uint8_t *p) {return r16_u32(p)|(uint64_t)r16_u32(p+4)<<32;}

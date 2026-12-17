@@ -39,41 +39,102 @@ static void next_distance(void)
     assert(aa17_next_meters(no_step, sizeof no_step) < 0);
 }
 
+struct receiver_call {
+    const unsigned char *expected;
+    unsigned size;
+    unsigned calls;
+    int result;
+};
+
+static int accept_version(void *controller, void *data, unsigned size)
+{
+    struct receiver_call *call = controller;
+    assert(size == call->size && !memcmp(data, call->expected, size));
+    ++call->calls;
+    return call->result;
+}
+
+static void check_request(int turn_card_enabled)
+{
+    const struct aa_version offered = aa_version_offer(turn_card_enabled);
+    static const unsigned char stock[] = {0, 1, 0, 1, 0, 3};
+    const unsigned char request[] = {0, 1, 0, turn_card_enabled ? 4 : 1,
+                                    0, turn_card_enabled ? 3 : 7};
+    unsigned char exact[sizeof(stock)];
+    memcpy(exact, stock, sizeof(exact));
+    unsigned char other[] = {0, 3, 0, 1, 0, 3};
+    assert(!aa_version_request(0, other, sizeof other, offered) && other[5] == 3);
+    assert(!aa_version_request(4, exact, sizeof exact, offered) && !memcmp(exact, stock, sizeof stock));
+    assert(!aa_version_request(0, exact, sizeof exact - 1, offered) && !memcmp(exact, stock, sizeof stock));
+    assert(aa_version_request(0, exact, sizeof exact, offered) && !memcmp(exact, request, sizeof request));
+}
+
+static void check_responses(void)
+{
+    static const struct {
+        uint16_t major, minor, status;
+        int accepted, modern, card;
+    } cases[] = {
+        {0, 0, 0, 0, 0, 0}, {0, 7, 0, 0, 0, 0}, {1, 2, 0, 0, 0, 0},
+        {1, 3, 0, 1, 0, 0}, {1, 6, 0, 1, 0, 0}, {1, 7, 0, 1, 1, 0},
+        {1, 9, 0, 1, 1, 0}, {4, 2, 0, 1, 1, 0}, {4, 3, 0, 1, 1, 1},
+        {6, 1, 0, 1, 1, 1}, {6, 2, 0, 1, 1, 1}, {6, 3, 0, 1, 1, 1},
+        {7, 0, 0, 1, 1, 1}, {256, 513, 0, 1, 1, 1},
+        {6, 2, 1, 0, 0, 0}, {6, 2, 256, 0, 0, 0}, {6, 2, 65535, 0, 0, 0},
+    };
+    /* SD12 captured a 6.2 MATCH prefix with total length 21. Use a synthetic
+     * WireConfig tail to verify forwarding and restoration byte for byte. */
+    static const unsigned char native[] = {
+        0, 1, 0, 7, 0, 0, 0x0a, 13, 0x12, 11, 0, 0x7f, 0x80,
+        0xff, 0x55, 0xaa, 0x10, 0x20, 0x30, 0x40, 0x50
+    };
+    unsigned char response[sizeof(native)], expected[sizeof(native)];
+    struct aa_version selected;
+    struct receiver_call call = {native, sizeof(native), 0, 0};
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        memcpy(expected, native, sizeof(expected));
+        expected[0] = cases[i].major >> 8;
+        expected[1] = cases[i].major & 255;
+        expected[2] = cases[i].minor >> 8;
+        expected[3] = cases[i].minor & 255;
+        expected[4] = cases[i].status >> 8;
+        expected[5] = cases[i].status & 255;
+        memcpy(response, expected, sizeof(response));
+        selected = (struct aa_version){9, 9};
+        call.calls = 0;
+        int result = aa_version_response_to_receiver(accept_version, &call, response,
+                                                     sizeof(response), &selected);
+        assert(result == (cases[i].accepted ? 0 : -253));
+        assert(call.calls == (unsigned)cases[i].accepted);
+        assert(!memcmp(response, expected, sizeof(response)));
+        assert(selected.major == (cases[i].accepted ? cases[i].major : 0));
+        assert(selected.minor == (cases[i].accepted ? cases[i].minor : 0));
+        assert(aa_version_supports_modern_guidance(selected) == cases[i].modern);
+        assert(aa_version_supports_turn_card(aa_version_offer(1), selected) == cases[i].card);
+        assert(!aa_version_supports_turn_card(aa_version_offer(0), selected));
+    }
+
+    memcpy(response, native, sizeof(response));
+    for (unsigned length = 0; length < 6; ++length) {
+        selected = (struct aa_version){6, 2};
+        assert(aa_version_response_to_receiver(accept_version, &call, response, length, &selected) == -253);
+        assert(!call.calls && !selected.major && !selected.minor);
+    }
+    assert(aa_version_response_to_receiver(accept_version, &call, NULL, sizeof(response), &selected) == -253);
+    assert(aa_version_response_to_receiver(NULL, &call, response, sizeof(response), &selected) == -253);
+    call.size = 6;
+    call.result = -5;
+    assert(aa_version_response_to_receiver(accept_version, &call, response, 6, &selected) == -5);
+    assert(call.calls == 1 && !selected.major && !selected.minor);
+    assert(!memcmp(response, native, sizeof(response)));
+}
+
 int main(void)
 {
     next_distance();
-    unsigned char exact[] = {0, 1, 0, 1, 0, 3};
-    unsigned char other[] = {0, 3, 0, 1, 0, 3};
-    assert(aa17_version_request(0, exact, sizeof exact, 7) && exact[5] == 7);
-    assert(!aa17_version_request(0, other, sizeof other, 7) && other[5] == 3);
-    exact[5] = 3;
-    assert(!aa17_version_request(4, exact, sizeof exact, 7) && exact[5] == 3);
-    assert(!aa17_version_request(0, exact, sizeof exact, 3) && exact[5] == 3);
-    unsigned char response[] = {0, 1, 0, 7, 0, 0};
-    unsigned char wire_config[] = {0, 1, 0, 7, 0, 0, 0x0a, 4, 0x0a, 2, 8, 1};
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 1) == 7);
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 0) == 0);
-    assert(aa17_response_minor(3, wire_config, sizeof wire_config, 1) == 0);
-    wire_config[5] = 1;
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 1) == 0);
-    wire_config[5] = 0;
-    wire_config[4] = 1;
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 1) == 0);
-    wire_config[4] = 0;
-    wire_config[1] = 2;
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 1) == 0);
-    wire_config[1] = 1;
-    wire_config[3] = 8;
-    assert(aa17_response_minor(7, wire_config, sizeof wire_config, 1) == 0);
-    assert(aa17_response_minor(7, response, sizeof response, 1) == 7);
-    assert(aa17_response_minor(3, response, sizeof response, 1) == 0);
-    assert(aa17_response_minor(7, response, sizeof response, 0) == 0);
-    assert(aa17_response_minor(7, response, sizeof response - 1, 1) == 0);
-    response[3] = 3;
-    assert(aa17_response_minor(7, response, sizeof response, 1) == 0);
-    response[3] = 7;
-    response[5] = 1;
-    assert(aa17_response_minor(7, response, sizeof response, 1) == 0);
+    check_request(0);
+    check_request(1);
+    check_responses();
 
     const unsigned char extended[] = {0x18, 0x01, 0x08, 0x03};
     const unsigned char active[] = {0x08, 0x01};

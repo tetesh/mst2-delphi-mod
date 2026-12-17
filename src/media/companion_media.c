@@ -37,6 +37,7 @@ static volatile uint32_t admitted_generation, closing_generation;
 static int producer_live, thread_started, retry, follow_consumer;
 static struct companion_media_owner producer_owner;
 static uint32_t epoch, serial, post_count, fail_count;
+static uint32_t heartbeat_serial;
 static char directory[COMPANION_MEDIA_PATH_MAX];
 static media_tid worker;
 
@@ -567,6 +568,7 @@ int companion_media_configure(const char *root, int art_enabled)
     __sync_lock_test_and_set(&admitted_generation, 0);
     __sync_lock_test_and_set(&closing_generation, 0);
     serial = 1;
+    heartbeat_serial = 0;
     retry = 0;
     post_count = fail_count = 0;
     if (write_state(0)) {
@@ -706,19 +708,37 @@ int companion_media_playback(uint32_t generation, uint32_t revision, int state)
     return allowed;
 }
 
-static int crc_png_chunks(const unsigned char *p, uint32_t n)
+int companion_media_heartbeat(uint32_t generation)
 {
-    unsigned offset = 8;
-    while (n - offset >= 12) {
-        uint32_t len = u32(p + offset);
-        if (len > n - offset - 12 ||
-            art_crc32(p + offset + 4, len + 4) != u32(p + offset + 8 + len))
-            return 0;
-        int end = !memcmp(p + offset + 4, "IEND", 4);
-        offset += len + 12;
-        if (end) return offset == n;
-    }
-    return 0;
+    if (!producer_live || !generation || generation != atomic_load(&admitted_generation) ||
+        atomic_load(&closing_generation) >= generation || heartbeat_serial == UINT32_MAX)
+        return 0;
+    char name[COMPANION_MEDIA_PATH_MAX];
+    unsigned char record[24] = {'A', 'M', 'H', '1'};
+    put32(record + 4, epoch);
+    put32(record + 8, generation);
+    put32(record + 12, ++heartbeat_serial);
+    put32(record + 16, ~heartbeat_serial);
+    put32(record + 20, art_crc32(record, 20));
+    if (!path(name, directory, (heartbeat_serial & 1u) ? "/heartbeat-1" : "/heartbeat-0") ||
+        !checked_remove(name)) return 0;
+    int fd = fresh_file(name);
+    if (fd < 0) return 0;
+    /* The other bank remains readable while this one is replaced. Publish
+     * magic last; readers also verify length, complement and CRC. No flash
+     * writes, metadata revisions, or image validation occur on this path. */
+    unsigned char empty[4] = {0};
+    int ok = transfer(fd, empty, sizeof(empty), 1) &&
+             transfer(fd, record + 4, sizeof(record) - 4, 1) &&
+             lseek(fd, 0, SEEK_SET) == 0 && transfer(fd, record, 4, 1);
+    if (close(fd) != 0) ok = 0;
+    if (!ok) checked_remove(name);
+    return ok;
+}
+
+int companion_media_validate_art(const void *data, uint32_t size)
+{
+    return art_check_publishable(data, size, NULL) == ART_OK;
 }
 
 int companion_media_step(void)
@@ -746,8 +766,7 @@ int companion_media_step(void)
     ++serial;
     if (new_art) {
         art_format_t fmt;
-        if (art_check_image(active->art, active->size, &fmt) != ART_OK ||
-            (fmt == ART_FMT_PNG && !crc_png_chunks(active->art, active->size))) {
+        if (art_check_publishable(active->art, active->size, &fmt) != ART_OK) {
             active->size = 0;
         } else {
             active->format = (unsigned)fmt;
@@ -872,16 +891,36 @@ int companion_media_claim_begin(const char *root, const char *locator,
                                 struct companion_media_lease *lease)
 {
     unsigned char header[COMPANION_MEDIA_HEADER];
-    if (!lease || !locator || !root || !*root) return 0;
-    memset(lease, 0, sizeof(*lease));
-    unsigned current = __sync_fetch_and_add(&claim_count, 0);
-    if (current >= ART_LEASES ||
-        !__sync_bool_compare_and_swap(&claim_count, current, current + 1))
+    if (!lease || !locator || !root || !*root) {
+        errno = EINVAL;
         return 0;
+    }
+    memset(lease, 0, sizeof(*lease));
+    if (!strcmp(root, COMPANION_MEDIA_CARPLAY_ROOT)) {
+        char name[COMPANION_MEDIA_PATH_MAX];
+        struct companion_media_owner identity;
+        if (!path(name, root, PRODUCER_OWNER) || read_owner(name, &identity) != 1 ||
+            owner_state(&identity) != 1) {
+            errno = ENOENT;
+            return 0;
+        }
+    }
+    unsigned current = __sync_fetch_and_add(&claim_count, 0);
+    if (current >= ART_LEASES) {
+        errno = EBUSY;
+        return 0;
+    }
+    if (!__sync_bool_compare_and_swap(&claim_count, current, current + 1)) {
+        errno = EAGAIN;
+        return 0;
+    }
     int fd = open_state(root, header);
+    int error = ENOENT;
     if (fd >= 0 && !memcmp(header, "AAM4", 4) && header[28] == (LIVE | TRACK | ART) &&
-        header[29] == COMPANION_MEDIA_PICTURE_READY &&
-        claim_matches(root, locator, header)) {
+        header[29] == COMPANION_MEDIA_PICTURE_READY) {
+        error = claim_matches(root, locator, header) ? EINVAL : ESTALE;
+    }
+    if (error == EINVAL) {
         unsigned size = u32(header + 44), offset = COMPANION_MEDIA_HEADER;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned n = (unsigned)header[36 + 2*i] << 8 | header[37 + 2*i];
@@ -902,6 +941,7 @@ int companion_media_claim_begin(const char *root, const char *locator,
     }
     if (fd >= 0) close(fd);
     __sync_sub_and_fetch(&claim_count, 1);
+    errno = error;
     return 0;
 }
 

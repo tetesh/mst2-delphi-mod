@@ -1,6 +1,7 @@
 /* Generated pinned early boot inputs. Test roots are compile-time only. */
 #define EARLY_PROCMAN_PATH "/etc/procman_core.cfg"
 #define EARLY_PROCMAN_1024_SHA "d254d62ce23913420b3521cedc36c9812c04974429e1056365d59ba0b31a124c"
+#define EARLY_PROCMAN_CARPLAY_SHA "effc5eb55e654be4a228848483915b8a33e2a9f08d2556fcd8d5246252c8bb44"
 
 struct early_dep {const char *path;unsigned bytes;const char *sha;};
 static const struct early_dep early_dependencies[]={

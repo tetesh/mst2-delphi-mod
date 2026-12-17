@@ -187,6 +187,7 @@ class Build:
         self.speed_limit_overlay = args.speed_limit_overlay
         self.ve_worker_flags = ("-DHWVE_WORKER_DIAGNOSTICS=1",) if self.portable else ()
         self.cm_owner_recovery = args.cm_owner_recovery
+        self.experimental_carplay111 = getattr(args, "experimental_carplay111", False)
         self.clip = None if self.portable else args.test_ts.resolve()
         self.allocator_source_label = args.allocator_source_label
         self.limits = self.sdk / "usr/include/limits.h"
@@ -405,6 +406,8 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
                 defines += ["-DNAVSD_PROFILE=1"]
             if self.cm_owner_recovery and source.stem == "aavideo":
                 defines.append(CM_OWNER_DEFINE)
+            if self.experimental_carplay111 and source.stem == "aavideo":
+                defines.append("-DAIDNAV_CARPLAY_111=1")
             objects[source.stem] = self.compile((self.cc,), (*raw_flags, *defines, "-fshort-enums"), source,
                                                  directory / f"{source.stem}.o", "small")
         older = [SENDER / f"{name}.c" for name in ("live_posix", "live_map_posix", "permanent_control_posix", "permanent_media")]
@@ -419,6 +422,8 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
             flags = (*extra, *POSIX_PIC, "-O2", *includes, "-fshort-enums")
             if self.portable and source.stem == "tx_executor":
                 flags += ("-DAA_MOST_TARGET_PRIORITY=12",)
+            if self.experimental_carplay111 and source.stem == "permanent_media":
+                flags += ("-DAIDNAV_CARPLAY_111=1",)
             objects[source.stem] = self.compile(self.qnx, flags, source, directory / f"{source.stem}.o", "small")
         ordered = [source.stem for source in raw_sources[:3] + older + raw_sources[3:] + list(newer)]
         binary = self.out / "aavideo.so"
@@ -538,6 +543,8 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
             report["cm_owner_recovery"] = self.cm_owner_recovery
         if self.speed_limit_overlay:
             report["speed_limit_overlay"] = True
+        if self.experimental_carplay111:
+            report["experimental_carplay111"] = True
         if self.portable:
             report["video_thread_priorities"] = {"most": 12, "gfxclient": 12, "decoder": 11,
                                                  "ve_worker": 11, "ve_caller": 11}
@@ -570,10 +577,14 @@ def main():
                         help=argparse.SUPPRESS)
     parser.add_argument("--cm-owner-recovery", choices=(CM_OWNER_BACKEND,),
                         help="include the pinned MOST recovery backend in a portable build")
+    parser.add_argument("--experimental-carplay111", action="store_true",
+                        help="include the experimental CarPlay 111 source in the portable sender")
     parser.add_argument("--reference-profile", type=Path, help="unmodified extracted MU0879 profile for exact comparison")
     args = parser.parse_args()
     if args.cm_owner_recovery and not args.portable:
         parser.error("--cm-owner-recovery requires --portable")
+    if args.experimental_carplay111 and not args.portable:
+        parser.error("--experimental-carplay111 requires --portable")
     if args.video_backend != DEFAULT_VIDEO_BACKEND and not args.portable:
         parser.error("--video-backend requires --portable for alternative geometry")
     if args.speed_limit_overlay and (not args.portable or args.video_backend == AID12_VIDEO_BACKEND):

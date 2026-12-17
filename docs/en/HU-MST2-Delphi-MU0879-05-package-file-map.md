@@ -135,7 +135,7 @@ Paths in this table are relative to the `mst2-delphi-mod-<version>/` root inside
 
 ### Additional AID 12 files
 
-For each HU profile, the full package includes six alternative files under `profiles/<ID>/payload/video/aid-12/`. Paths in this table are relative to that directory. These are outputs of a separate build using `video-profiles/aid-12.json`. Other files are shared with the main video profile. `profile.json` contains the override hashes used by the installer to select the required bytes.
+For each HU profile, the full package includes six alternative files under `profiles/<ID>/payload/video/aid-12/`. A CarPlay-enabled package includes a seventh file, `extbin/apps/lib/libcp111-hooks.so`, compiled for 800×480. Both video profiles share the CarPlay launcher. Paths in this table are relative to that directory. These are outputs of a separate build using `video-profiles/aid-12.json`. Other files are shared with the main video profile. `profile.json` contains the override hashes used by the installer to select the required bytes.
 
 | Package files | Source and build inputs |
 |---|---|

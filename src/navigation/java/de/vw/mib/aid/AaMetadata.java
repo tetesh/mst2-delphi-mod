@@ -5,7 +5,7 @@ import org.dsi.ifc.androidauto2.PlaybackInfo;
 import org.dsi.ifc.global.ResourceLocator;
 import de.vw.mib.bap.mqbab2.generated.audiosd.serializer.CurrentStationInfo_Status;
 
-/** Session-scoped AA metadata; contains no UI geometry or transport assumptions. */
+/** Session-scoped media metadata and station text. */
 public final class AaMetadata {
     public static final class Session {
         private final long generation;
@@ -48,8 +48,8 @@ public final class AaMetadata {
     public synchronized ResourceLocator cover(){
         return active!=null&&validTrack&&artwork!=null?new ResourceLocator(artwork.id,artwork.url):null;
     }
-    public synchronized boolean fill(CurrentStationInfo_Status value,int connection){
-        if(connection!=3||active==null||!validTrack)return false;
+    public synchronized boolean fill(CurrentStationInfo_Status value){
+        if(active==null||!validTrack)return false;
         value.primaryInformation.setContent(title);value.pi_Type=72;value.pi_Id=0;
         value.secondaryInformation.setContent(artist);value.si_Type=artist.length()==0?0:73;
         value.tertiaryInformation.setContent(album);value.ti_Type=album.length()==0?0:74;

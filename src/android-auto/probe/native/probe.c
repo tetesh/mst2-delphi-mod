@@ -936,6 +936,11 @@ static int attach_pair(void *receiver)
     if (registry[services[0]] != primary_video || registry[services[2]] != primary_input ||
         registry[VIDEO_ID] || registry[INPUT_ID])
         return 0;
+    struct aa_cluster_layout layout = aa_cluster_layout_defaults();
+#if (AA_COMPANION_FEATURES & 1) && AA_PROTOCOL_EXPERIMENTAL
+    if (!aa_companion_prepare_layout(receiver, &layout))
+        return 0;
+#endif
     if (permanent) {
         if (permanent_sequence == UINT32_MAX)
             return 0;
@@ -949,7 +954,7 @@ static int attach_pair(void *receiver)
     ((void (*)(void *, unsigned))(uintptr_t)VIDEO_WINDOW_ADDRESS)(video, direct ? 2u : 4u);
     ((input_ctor)(uintptr_t)INPUT_CTOR_ADDRESS)(input, INPUT_ID, receiver);
     ((void (*)(void *, int))(uintptr_t)VIDEO_CODEC_ADDRESS)(video, 3);
-    aa_r22_offer_secondary_layout(video, add_configuration);
+    aa_r22_offer_secondary_layout(video, add_configuration, &layout);
     copy_keys(input, (const uint8_t *)primary_input + 0x38);
     static const unsigned keys[] = {0x10001u, 0x10004u, 0x10000u};
     _Alignas(8) uint32_t ins_out[4];
@@ -1270,8 +1275,19 @@ int marshal(void *router, unsigned id, void *message, struct io_buffer *output)
         return original_marshal(router, id, message, output);
     uint8_t selected = 0;
     int complete = __atomic_load_n(&registered, __ATOMIC_ACQUIRE);
+#if (AA_COMPANION_FEATURES & 1) && AA_PROTOCOL_EXPERIMENTAL
+    struct aa_layout_snapshot settings = {0};
+    bool have_settings = complete && aa_companion_layout_snapshot(router, &settings);
+    const struct aa_cluster_layout *layout = have_settings ? &settings.layout : NULL;
+    bool turn_card = settings.hide_allowed != 0;
+#else
+    const struct aa_cluster_layout defaults = aa_cluster_layout_defaults();
+    const struct aa_cluster_layout *layout = &defaults;
+    bool turn_card = false;
+#endif
     int result = complete ?
-        aa_cluster_marshal(original_marshal, router, id, message, output, services, &selected) :
+        aa_cluster_marshal(original_marshal, router, id, message, output, services, layout,
+                           turn_card, &selected) :
         original_marshal(router, id, message, output);
     if (selected == 1 || selected == 3) {
         mark("SECONDARY_DISCOVERY_SERIALIZED");
@@ -1315,8 +1331,16 @@ static int matching_credit(const uint8_t *bytes, unsigned size, int session)
 
 static unsigned queue_ui_discovery(void *router, unsigned channel, void *data, unsigned size)
 {
-    const struct aa_cluster_ui_receipt receipt = aa_cluster_ui_observe(data, size, VIDEO_ID);
-    char text[512];
+#if (AA_COMPANION_FEATURES & 1) && AA_PROTOCOL_EXPERIMENTAL
+    struct aa_layout_snapshot settings = {0};
+    bool have_settings = aa_companion_layout_snapshot(router, &settings);
+    const struct aa_cluster_layout *layout = have_settings ? &settings.layout : NULL;
+#else
+    const struct aa_cluster_layout defaults = aa_cluster_layout_defaults();
+    const struct aa_cluster_layout *layout = &defaults;
+#endif
+    const struct aa_cluster_ui_receipt receipt = aa_cluster_ui_observe(data, size, VIDEO_ID, layout);
+    char text[1024];
     unsigned n = append_str(text, 0, "boot=");
     n = append_str(text, n, boot_suffix);
     text[n++] = '\n';
@@ -1329,6 +1353,32 @@ static unsigned queue_ui_discovery(void *router, unsigned channel, void *data, u
     n = append_str(text, n, receipt.status);
     text[n++] = '\n';
     n = fact_line(text, n, "config_bytes", (unsigned)receipt.config_length);
+#if (AA_COMPANION_FEATURES & 1) && AA_PROTOCOL_EXPERIMENTAL
+    if (have_settings) {
+        n = append_str(text, n, "video_profile=");
+        n = append_str(text, n, settings.profile);
+        text[n++] = '\n';
+        n = append_str(text, n, "settings_source=");
+        n = append_str(text, n, settings.source);
+        text[n++] = '\n';
+        if (*settings.load_reason) {
+            n = append_str(text, n, "settings_reason=");
+            n = append_str(text, n, settings.load_reason);
+            text[n++] = '\n';
+        }
+        n = fact_line(text, n, "dpi", settings.layout.dpi);
+        n = fact_line(text, n, "safe_area_left", settings.layout.left);
+        n = fact_line(text, n, "safe_area_right", settings.layout.right);
+        n = fact_line(text, n, "safe_area_top", settings.layout.top);
+        n = fact_line(text, n, "safe_area_bottom", settings.layout.bottom);
+        n = fact_line(text, n, "hide_app_turn_card_requested", (unsigned)settings.hide_requested);
+        n = fact_line(text, n, "hide_app_turn_card_advertised", (unsigned)receipt.turn_card);
+        n = append_str(text, n, "turn_card_reason=");
+        n = append_str(text, n, receipt.turn_card ? "advertised" :
+                       settings.hide_allowed ? "ui_not_serialized" : settings.turn_card_reason);
+        text[n++] = '\n';
+    }
+#endif
     if (receipt.config) {
         struct sha sha;
         char digest[65];
@@ -1352,6 +1402,10 @@ static unsigned queue_ui_discovery(void *router, unsigned channel, void *data, u
 
     n = append_str(text, n, "complete=1\n");
     unsigned result = original_queue(router, channel, data, size);
+#if (AA_COMPANION_FEATURES & 1) && AA_PROTOCOL_EXPERIMENTAL
+    if (!result && have_settings)
+        aa_companion_layout_queued(router, settings.sequence, receipt.layout_applied, receipt.turn_card);
+#endif
     /* The stock router now owns data. Write only the bounded local copy, and
      * never recreate a file after an exclusive create was refused. */
     if (result == 0 && !__atomic_exchange_n(&ui_receipt_busy, 1u, __ATOMIC_ACQUIRE)) {

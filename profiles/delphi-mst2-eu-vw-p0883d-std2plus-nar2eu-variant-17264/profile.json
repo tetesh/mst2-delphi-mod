@@ -188,7 +188,7 @@
       "path": "/ffs/sbin/navsd-cold-early",
       "payload": "payload/ffs/sbin/navsd-cold-early",
       "mode": "0755",
-      "sha256": "db3f91bd61198e7edb278b0e1b5ce626b95cf309d8969c27c4c781041b8ff4ad",
+      "sha256": "6ee542ef02941f401b2a6a1ea92366b09ee4a355a4c4f88de55823eb7e20fb04",
       "description": "Proven pre-service runtime helper"
     },
     {
@@ -217,7 +217,7 @@
       "path": "/ffs/etc/procman_core.cfg",
       "payload": "payload/ffs/etc/procman_core.cfg",
       "mode": "0444",
-      "sha256": "d254d62ce23913420b3521cedc36c9812c04974429e1056365d59ba0b31a124c",
+      "sha256": "effc5eb55e654be4a228848483915b8a33e2a9f08d2556fcd8d5246252c8bb44",
       "description": "Pinned hardware video configuration",
       "systemmanager": {
         "size": 5315,

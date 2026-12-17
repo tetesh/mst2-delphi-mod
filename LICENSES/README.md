@@ -14,3 +14,4 @@ These texts do not apply indiscriminately to every file. [LICENSE.md](../LICENSE
 The PolyForm text was obtained from the official tagged license source. The GNU texts were copied byte-for-byte from the verified upstream FFmpeg archive. Upstream files retain their applicable notices and licenses. Including a license text does not claim that its requirements for a particular assembled binary have already been fulfilled.
 
 FFmpeg's dependency build configuration and output composition are documented in the [video internals](../docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md). The current custom codec registry excludes libx264; a configure flag is not an inventory of linked objects.
+

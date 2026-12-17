@@ -16,7 +16,10 @@ public final class CompanionMediaPatcher {
     private static final String SOUND = "de/vw/mib/bap/mqbab2/common/api/sound/SoundService";
     private static final String MEDIA =
         "Lde/vw/mib/asl/internal/kombipictureserver/common/api/media/asl/MediaCoverArtService;";
+    private static final String DSI_COVER = "org/dsi/ifc/kombipictureserver/DSIKombiPictureServer";
     private static final String COVER = "Lorg/dsi/ifc/global/ResourceLocator;";
+    private static final String TRANSMIT_COVER = "(JIII" + COVER + ")V";
+    private static final String TRANSMIT_COVER_ORIGIN = "(JIII" + COVER + "I)V";
     private static final String SMART =
         "de/vw/mib/bap/mqbab2/common/api/smartphoneintegration/SmartphoneIntegrationService";
     private static final String TEXT =
@@ -44,8 +47,9 @@ public final class CompanionMediaPatcher {
             }
             public MethodVisitor visitMethod(int access, final String name, final String desc,
                                              String sig, String[] exceptions) {
-                return new MethodVisitor(Opcodes.ASM9,
-                        super.visitMethod(access, name, desc, sig, exceptions)) {
+                boolean transmitCover = "cover".equals(kind) && "_transmitCoverArt".equals(name) && TRANSMIT_COVER.equals(desc);
+                return new MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name,
+                        transmitCover ? TRANSMIT_COVER_ORIGIN : desc, sig, exceptions)) {
                     private void call(String method, String signature) {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, BRIDGE, method, signature, false);
                         ++edits[0];
@@ -61,12 +65,25 @@ public final class CompanionMediaPatcher {
                                                 boolean itf) {
                         boolean src = "source".equals(kind) && "sendActiveSourceStatus".equals(name);
                         boolean hnd = "handle".equals(kind) && "sendCurrentStationHandleStatus".equals(name);
-                        if ((src || hnd) && op == Opcodes.INVOKEINTERFACE &&
+                        boolean txt = "text".equals(kind) && "sendCurrentStationInfo".equals(name);
+                        if ("cover".equals(kind) && "_transmitCoverArt".equals(name) &&
+                            TRANSMIT_COVER.equals(desc) && op == Opcodes.INVOKEINTERFACE && DSI_COVER.equals(type) &&
+                            "responseCoverArt".equals(target) && TRANSMIT_COVER.equals(signature)) {
+                            super.visitVarInsn(Opcodes.ALOAD, 0);
+                            super.visitVarInsn(Opcodes.ILOAD, 7);
+                            call("respondCover", "(L" + DSI_COVER + ";JIII" + COVER + "L" + owner + ";I)V");
+                        } else if ("cover".equals(kind) && owner.equals(type) && "_transmitCoverArt".equals(target) &&
+                                   TRANSMIT_COVER.equals(signature) && op == Opcodes.INVOKESPECIAL) {
+                            super.visitInsn("dsiKombiPictureServerIndicationCoverArt".equals(name) ?
+                                            Opcodes.ICONST_1 : Opcodes.ICONST_0);
+                            super.visitMethodInsn(op, type, target, TRANSMIT_COVER_ORIGIN, itf);
+                            ++edits[0];
+                        } else if ((src || hnd || txt) && op == Opcodes.INVOKEINTERFACE &&
                             "de/vw/mib/bap/functions/PropertyListener".equals(type) &&
                             "statusProperty".equals(target) &&
                             "(Lde/vw/mib/bap/datatypes/BAPEntity;Lde/vw/mib/bap/functions/Property;)Z".equals(signature)) {
-                            String status = src ? "ActiveSource_Status" : "CurrentStation_Handle_Status";
-                            call(src ? "sendSource" : "sendHandle", "(" + LISTENER + "L" + BAP +
+                            String status = src ? "ActiveSource_Status" : txt ? "CurrentStationInfo_Status" : "CurrentStation_Handle_Status";
+                            call(src ? "sendSource" : txt ? "sendText" : "sendHandle", "(" + LISTENER + "L" + BAP +
                                  status + ";L" + owner + ";)Z");
                         } else {
                             super.visitMethodInsn(op, type, target, signature, itf);
@@ -137,16 +154,47 @@ public final class CompanionMediaPatcher {
                     method.visitInsn(Opcodes.RETURN);
                     method.visitMaxs(0, 0);
                     method.visitEnd();
+                    MethodVisitor clear = super.visitMethod(Opcodes.ACC_PUBLIC,
+                        "mst2CompanionCoverClear", "(JII)V", null, null);
+                    clear.visitCode();
+                    clear.visitVarInsn(Opcodes.ALOAD, 0);
+                    clear.visitVarInsn(Opcodes.LLOAD, 1);
+                    clear.visitVarInsn(Opcodes.ILOAD, 3);
+                    clear.visitVarInsn(Opcodes.ILOAD, 4);
+                    clear.visitInsn(Opcodes.ICONST_2);
+                    clear.visitInsn(Opcodes.ACONST_NULL);
+                    clear.visitInsn(Opcodes.ICONST_2);
+                    clear.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, "_transmitCoverArt", TRANSMIT_COVER_ORIGIN, false);
+                    clear.visitInsn(Opcodes.RETURN);
+                    clear.visitMaxs(0, 0);
+                    clear.visitEnd();
                 } else if ("handle".equals(kind)) {
+                    MethodVisitor component = super.visitMethod(Opcodes.ACC_PUBLIC,
+                        "mst2CompanionAudioComponent", "()I", null, null);
+                    component.visitCode();
+                    component.visitVarInsn(Opcodes.ALOAD, 0);
+                    component.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, "getSoundService",
+                                              "()L" + SOUND + ";", false);
+                    component.visitMethodInsn(Opcodes.INVOKEINTERFACE, SOUND, "getCurrentAudioComponent", "()I", true);
+                    component.visitInsn(Opcodes.IRETURN);
+                    component.visitMaxs(0, 0);
+                    component.visitEnd();
+                    MethodVisitor phone = super.visitMethod(Opcodes.ACC_PUBLIC,
+                        "mst2CompanionPhoneConnection", "()I", null, null);
+                    phone.visitCode();
+                    phone.visitVarInsn(Opcodes.ALOAD, 0);
+                    phone.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, "getSmartphoneIntegrationService",
+                                          "()L" + SMART + ";", false);
+                    phone.visitMethodInsn(Opcodes.INVOKEINTERFACE, SMART, "getSmarphoneIntegrationActiveConnectionType", "()I", true);
+                    phone.visitInsn(Opcodes.IRETURN);
+                    phone.visitMaxs(0, 0);
+                    phone.visitEnd();
                     MethodVisitor method = super.visitMethod(Opcodes.ACC_PUBLIC,
-                        "mst2CompanionIsAaActive", "()Z", null, null);
+                        "mst2CompanionActivePhone", "()I", null, null);
                     method.visitCode();
                     org.objectweb.asm.Label no = new org.objectweb.asm.Label();
                     method.visitVarInsn(Opcodes.ALOAD, 0);
-                    method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, "getSoundService",
-                                           "()L" + SOUND + ";", false);
-                    method.visitMethodInsn(Opcodes.INVOKEINTERFACE, SOUND, "getCurrentAudioComponent",
-                                           "()I", true);
+                    method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, "mst2CompanionAudioComponent", "()I", false);
                     method.visitIntInsn(Opcodes.BIPUSH, 6);
                     method.visitJumpInsn(Opcodes.IF_ICMPNE, no);
                     method.visitVarInsn(Opcodes.ALOAD, 0);
@@ -154,9 +202,6 @@ public final class CompanionMediaPatcher {
                                            "()L" + SMART + ";", false);
                     method.visitMethodInsn(Opcodes.INVOKEINTERFACE, SMART,
                                            "getSmarphoneIntegrationActiveConnectionType", "()I", true);
-                    method.visitInsn(Opcodes.ICONST_3);
-                    method.visitJumpInsn(Opcodes.IF_ICMPNE, no);
-                    method.visitInsn(Opcodes.ICONST_1);
                     method.visitInsn(Opcodes.IRETURN);
                     method.visitLabel(no);
                     method.visitInsn(Opcodes.ICONST_0);
@@ -168,7 +213,7 @@ public final class CompanionMediaPatcher {
             }
         }, ClassReader.SKIP_FRAMES);
         int expected = ("getters".equals(kind) || "map".equals(kind)) ? 2 :
-                       "cover".equals(kind) ? 2 : 3;
+                       "cover".equals(kind) ? 6 : "text".equals(kind) ? 4 : 3;
         if (edits[0] != expected) throw new IllegalArgumentException("edit count " + edits[0]);
         Files.write(Paths.get(args[2]), writer.toByteArray());
     }

@@ -4,7 +4,7 @@ Find your profile by factory Variant and region, installed software class and ve
 
 ## Supported head-unit configurations
 
-Only **Delphi MST2 STD2 Plus with Android Auto**. STD2 Standard is unsupported, with no support planned because of platform limitations and the lack of factory App-Connect support. STD2 Nav and Apple CarPlay are currently unsupported; support may be added later.
+The listed **Delphi MST2 STD2 Plus** configurations support Android Auto and can be built with Apple CarPlay. STD2 Standard and STD2 Nav remain outside the supported configurations. [CarPlay availability and tests](PROJECT-carplay.md)
 
 | HU profile | Factory Variant | Factory region | Software class | Software region | Installed train / MU |
 |---|---|---|---|---|---|
@@ -16,13 +16,23 @@ All listed fields must match when selecting a profile. The installer also checks
 
 `NAR → EU` denotes EU software installed on a board whose factory region is NAR. The default video profile for all three configurations is [`aid-10`, 1010 × 376](#video-1010x376).
 
-## Results by mod version
+## CarPlay availability
 
-| HU profile | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [Vehicle-tested with `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0012) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0013) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0014) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
+| HU profile | Build video choices | CarPlay vehicle evidence |
+|---|---|---|
+| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [Vehicle-tested on AID10](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) |
+| EU 17263 · MU0883 | `aid-10`, `aid-12` | Pending. |
+| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | Pending. |
+
+Check the specific package for `experimental_carplay111` in `MANIFEST.json`. [CarPlay validation](PROJECT-validation-summary.md#carplay-validation)
+
+## Android Auto results by mod version
+
+| HU profile | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA and CarPlay on `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Vehicle-tested with `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0012) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Builds/host checks; vehicle test pending](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0013) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Builds/host checks; vehicle test pending](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0014) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
 
 - **✅** — tested in a vehicle on this version. The cell states what was tested.
 - **🧪** — host checks, a target build or bench tests are available. The linked report identifies the level of verification.
@@ -51,11 +61,15 @@ Video profile [`aid-10`](../../video-profiles/aid-10.json) specifies a **1024 ×
 
 The installer selects a profile using the HU identity. The AID list shows the clusters on which this video format has been tested. Open the linked report to verify a particular HU, AID and mod version.
 
+CarPlay on `aid-10` accepts the same 1024×384 coded and 1010×376 visible dimensions. The project sends the phone’s H.264 without re-encoding. [CarPlay geometry](PROJECT-carplay.md)
+
 <a id="video-800x480"></a>
 
-### 12.3-inch AID · 800 × 480 · Android Auto · experimental
+### 12.3-inch AID · 800 × 480 · experimental
 
-Video profile [`aid-12`](../../video-profiles/aid-12.json) specifies an **800 × 480** coded and visible area for the 12.3-inch `3G0920791D`, SW `4191`. The phone supplies 800×480 and the head unit re-encodes the full frame. This profile is experimental and vehicle validation is pending. [Video selection](PROJECT-user-guide.md#configuration)
+Video profile [`aid-12`](../../video-profiles/aid-12.json) specifies an **800 × 480** coded and visible area for the 12.3-inch `3G0920791D`, SW `4191`. Android Auto uses the whole 800×480 phone frame and re-encodes it. CarPlay uses the same raster for a separate H.264 stream passed to MOST without re-encoding. [Video selection](PROJECT-user-guide.md#configuration) · [CarPlay geometry](PROJECT-carplay.md)
+
+> EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 
 <a id="aid-geometry-candidates"></a>
 

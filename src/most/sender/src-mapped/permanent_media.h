@@ -28,6 +28,17 @@ struct aa_perm_pts_fault {
     enum aa_perm_pts_phase phase;
 };
 
+enum aa_perm_clock_phase {
+    AA_PERM_CLOCK_VIEW = 1, AA_PERM_CLOCK_SAMPLE, AA_PERM_CLOCK_ORDER,
+    AA_PERM_CLOCK_TX, AA_PERM_CLOCK_TX_EXPIRED, AA_PERM_CLOCK_RECOVERY,
+    AA_PERM_CLOCK_PTS_RANGE
+};
+
+struct aa_perm_clock_fault {
+    uint64_t ns, base_ns, pcr27, last_pcr27, last_ns, last_observed_ns;
+    enum aa_perm_clock_phase phase;
+};
+
 struct aa_perm_prepared {
     uint64_t ns, pcr, pts, entry_deadline_ns, view_started_ns, recovery_started_ns;
     uint32_t now;
@@ -43,6 +54,8 @@ struct aa_perm_tx_fence {
     uint64_t boot, entry_deadline_ns, view_started_ns, recovery_started_ns;
     uint32_t parent, child, coid, output_pid, output_generation, phone_pid, phone_generation;
     uint32_t phone_binding, phone_state;
+    uint32_t output_ticket, media_epoch;
+    int check_output_ticket, carplay, finish_carplay;
     int record_accepted_aa;
 };
 
@@ -66,21 +79,30 @@ struct aa_perm_stream {
     struct aa_ring_record record;
     struct aa_perm_pes pes;
     uint64_t media_pts90, tx_pts90, anchor_media_pts90, anchor_tx_pts90;
-    uint64_t clock_base_ns, last_pcr27, recovery_request_ns;
+    uint64_t clock_base_ns, last_pcr27, last_pcr_ns, recovery_request_ns;
+    /* Preparation samples advance even when no block is admitted. */
+    uint64_t last_observed_ns;
     uint32_t generation, owner, offset, anchor_ms, due_ms, last_submit;
     uint32_t accepted_start_ms, busy_at, busy_start_ms;
     uint32_t blocks, busy, discarded, last_source, last_phone_generation;
-    uint32_t aa_runs, aa_frames, slate_frames, clock_blocks, fault;
+    uint32_t aa_runs, aa_frames, slate_frames, clock_blocks, clock_waits, fault;
+    uint32_t carplay_generation, carplay_frames;
+    uint32_t carplay_due_waits, carplay_legacy_due_frames, carplay_legacy_due_max_ms;
+    uint32_t carplay_selected_at_ms, carplay_start_age_ms, carplay_first_tx_ms;
+    uint32_t media_epoch;
+    uint64_t source_after_ns, carplay_pending_pts90, carplay_next_start_ns, carplay_last_entry_ns;
     uint64_t aa_stable_at_ns, aa_last_ns;
     uint32_t aa_stable_frames;
     int have_pts, new_epoch, submitted, waiting_busy, resume_slate, discontinuity;
     int skip_recovery_slate;
+    int source_boundary, carplay_started, finish_carplay;
     uint8_t continuity[3];
     struct aa_perm_prepared prepared;
     struct aa_perm_view_resume view;
     struct aa_perm_phone recovery_phone;
     uint32_t recovery_phone_state;
     struct aa_perm_pts_fault pts_fault;
+    struct aa_perm_clock_fault clock_fault;
     uint8_t block[AA_PERM_BLOCK_BYTES];
 };
 
@@ -170,6 +192,21 @@ enum aa_perm_gate aa_perm_media_current(const struct aa_ring *output, uint64_t b
 /* Read a complete whole-PES R16 record, retaining its original ring identity
  * separately from the borrowed TS payload. */
 int aa_perm_pes_info(const struct aa_ring_record *record, struct aa_perm_pes *pes);
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+/* Return -1 for a malformed current record, 0 to wait/discard, 1 for an IDR. */
+int aa_perm_carplay_first(const struct aa_ring_record *, uint32_t generation,
+                          uint64_t after_ns, uint64_t now_ns);
+#endif
+
+/* Arm a fresh stream using a dedicated output ring for one CarPlay session.
+ * The controller fills owner and generation first. Revoke that ring before
+ * draining any queued TX on detach, then use a new stream and ring generation
+ * for the next source. Legacy streams never admit CarPlay records. */
+int aa_perm_stream_enable_carplay(struct aa_perm_stream *, uint32_t carplay_generation);
+/* Caller holds the admitted route and has collected TX and observed lower idle.
+ * The old ring remains mapped until the caller establishes that fence. */
+int aa_perm_stream_switch_source(struct aa_perm_stream *, uint32_t owner, uint32_t generation,
+                                 uint32_t carplay_generation, uint64_t after_ns);
 
 /* Discard the bounded snapshot already queued at the view boundary.
  * Keep the accepted transport clock/continuity for this same connection. */
@@ -193,6 +230,8 @@ int aa_perm_stream_recover_idr(struct aa_perm_stream *stream, struct aa_ring *ou
 
 uint32_t aa_perm_pes_timing_epoch(const char *boot, uint64_t now_ns);
 
+/* result_ns is the worker's pre-call sample for an accepted first CarPlay
+ * block, the return sample for completed AA, or the failed deadline sample. */
 enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream,
                         struct aa_ring *output, int rc, uint32_t completed_ms, uint64_t result_ns);
 

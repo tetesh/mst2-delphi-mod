@@ -240,6 +240,35 @@ class DiagnosticsTest(unittest.TestCase):
                           "fifo": "read_error", "media": "ok"})
         self.assertEqual(data, b"frames=1\n")
 
+    def test_carplay_media_snapshot_requires_complete_crc_in_both_modes(self):
+        body = (b"CP111_MEDIA_DIAG_1\nboot=0011223344556677 generation=1\n"
+                b"opcode=1 stage=sps reason=none profile=100 level=42\n")
+        sealed = body + f"crc32={zlib.crc32(body):08x}\n".encode()
+        corrupt = sealed.replace(b"level=42", b"level=41")
+        for mode in ("basic", "debug"):
+            for label, payload, expected in (("valid", sealed, 0),
+                                              ("torn", sealed[:-1], 2),
+                                              ("corrupt", corrupt, 2)):
+                with self.subTest(mode=mode, label=label):
+                    self.output = self.root / f"capture-{mode}-{label}"
+                    self.result = self.root / f"result-{mode}-{label}.json"
+                    (self.shm / "media").write_text("frames=1\n")
+                    (self.shm / "cp111-media-diagnostic.txt").write_bytes(payload)
+                    self.profile([source("media"), source("carplay-media-diagnostic",
+                        "cp111-media-diagnostic.txt", max_bytes=16384, required=False)])
+                    # This source is optional: reject its bytes without failing
+                    # capture of independent, complete required sources.
+                    result = self.run_collector(0, mode=mode)
+                    _, index, bundle = self.bundle(result)
+                    rows = [r for r in index["records"] if r["id"] == "carplay-media-diagnostic"]
+                    self.assertTrue(rows)
+                    self.assertTrue(all(r["status"] == ("ok" if expected == 0 else "unstable")
+                                        for r in rows))
+                    if expected == 0:
+                        self.assertIn(sealed, bundle)
+                    else:
+                        self.assertTrue(all(r["bytes"] == 0 and r["sha256"] is None for r in rows))
+
     def test_read_error_and_event_tail(self):
         (self.shm / "media").write_text("frames=1\n")
         (self.shm / "bad").write_bytes(b"bad")

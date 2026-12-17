@@ -30,27 +30,19 @@ public final class AaGuidance {
         public String toString() { return name; }
     }
 
-    public static final class Snapshot {
-        public final long generation;
-        public final long revision;
-        public final long routeEpoch;
-        public final boolean active;
+    public static final class Snapshot extends GuidanceSnapshot {
         public final int turnEvent;
         public final int turnSide;
         public final int turnNumber;
         public final int turnAngle;
-        public final int distanceMeters;
         public final String road;
         public final Maneuver maneuver;
-        final Destination destination;
         private final AaPayload.Turn turn;
 
         private Snapshot(long generation, long revision, long routeEpoch, boolean active, AaPayload.Turn turn,
                          Maneuver maneuver, int meters, Destination destination) {
-            this.generation = generation;
-            this.revision = revision;
-            this.routeEpoch = routeEpoch;
-            this.active = active;
+            super(generation, revision, routeEpoch, active, meters, "",
+                    maneuver.mainElement, maneuver.direction, destination);
             this.turn = turn;
             turnEvent = turn == null ? -1 : turn.event;
             turnSide = turn == null ? -1 : turn.side;
@@ -58,8 +50,6 @@ public final class AaGuidance {
             turnAngle = turn == null ? -1 : turn.angle;
             road = turn == null ? "" : turn.road;
             this.maneuver = maneuver;
-            distanceMeters = meters;
-            this.destination = destination;
         }
     }
 
@@ -74,6 +64,7 @@ public final class AaGuidance {
     private final Thread owner = Thread.currentThread();
     private final StartTransport transport;
     private final long staleMs;
+    private final long routeIdleMs;
     private long generation;
     private long revision;
     private long nowMs;
@@ -84,6 +75,9 @@ public final class AaGuidance {
     private String address;
     private long destinationAt = -1, pendingStateAt = -1;
     private Destination destination = Destination.UNKNOWN;
+    private long idleExpirations, lastClearAt = -1;
+    private String lastClearReason = "initial";
+    private volatile String diagnostic = "aaGuide[reason=initial]";
     private int channel = ENDED;
     private int wireChannel;
     private AaPayload.Turn turn;
@@ -92,10 +86,20 @@ public final class AaGuidance {
     private Snapshot snapshot = new Snapshot(0, 0, 0, false, null, Maneuver.EMPTY, -1, Destination.UNKNOWN);
 
     public AaGuidance(StartTransport transport, long staleMs) {
-        if (transport == null || staleMs <= 0) throw new IllegalArgumentException("transport or staleMs");
+        this(transport, staleMs, staleMs);
+    }
+
+    /** Field estimates can expire without ending a still-open, unchanged route. */
+    public AaGuidance(StartTransport transport, long staleMs, long routeIdleMs) {
+        if (transport == null || staleMs <= 0 || routeIdleMs <= 0)
+            throw new IllegalArgumentException("transport or guidance lifetime");
         this.transport = transport;
         this.staleMs = staleMs;
+        this.routeIdleMs = routeIdleMs;
     }
+
+    /** Immutable owner-thread publication; contains no road names or other phone text. */
+    public String diagnostic() { return diagnostic; }
 
     public Snapshot snapshot() {
         checkOwner();
@@ -120,6 +124,7 @@ public final class AaGuidance {
         wireChannel = assignedChannel;
         modern = modernMode;
         channel = EXPECTING_OPEN;
+        cleared("channel-open", now);
         resetRoute(true);
         publish();
         return Result.ACCEPTED;
@@ -156,6 +161,7 @@ public final class AaGuidance {
         if (observedGeneration != generation || channel == ENDED) return Result.IGNORED;
         if (!advance(now)) return Result.BAD_CLOCK;
         channel = ENDED;
+        cleared("channel-close", now);
         resetRoute(false);
         publish();
         return Result.ACCEPTED;
@@ -221,6 +227,7 @@ public final class AaGuidance {
         // Pinned Delphi NavigationStatusEnum_IsValid rejects 3. Modern status also defines rerouting.
         if (status < 0 || status > (modern ? 3 : 2)) return Result.UNSUPPORTED;
         if (status != 1) {
+            cleared(status == 0 ? "unavailable" : status == 2 ? "inactive" : "rerouting", now);
             resetRoute(true);
             return Result.ACCEPTED;
         }
@@ -310,12 +317,17 @@ public final class AaGuidance {
     }
 
     private void expireFields(long now) {
-        if (expired(now, pendingTurnAt, PENDING_MS) || expired(now, turnAt, staleMs))
+        // A stopped car can keep the same instruction without another TURN/STATE.
+        // A current maneuver belongs to the route; lack of a changed estimate is
+        // not an implicit STOP. Unapproved instructions keep their short deadline.
+        if (expired(now, pendingTurnAt, PENDING_MS))
             clearTurn();
         if (expired(now, distanceAt, staleMs)) clearDistance();
         if (expired(now, pendingStateAt, PENDING_MS)) clearTarget();
         if (expired(now, destinationAt, staleMs)) clearDestination();
-        if (expired(now, routeAt, staleMs)) {
+        if (expired(now, routeAt, routeIdleMs)) {
+            ++idleExpirations;
+            cleared("route-idle", now);
             visible = false;
             routeAt = -1;
             clearTurn();
@@ -330,6 +342,7 @@ public final class AaGuidance {
     /** Missing input requires a fresh ACTIVE. Pre-approval instructions are discarded after a gap. */
     public void gap() {
         checkOwner();
+        cleared("input-gap", nowMs);
         resetRoute(false);
         publish();
     }
@@ -383,6 +396,16 @@ public final class AaGuidance {
             return;
         snapshot = new Snapshot(generation, ++revision, routeEpoch, visible, shown,
                 visible ? maneuver : Maneuver.EMPTY, meters, target);
+    }
+
+    private void cleared(String reason, long now) {
+        lastClearReason = reason;
+        lastClearAt = now;
+        diagnostic = new StringBuffer("aaGuide[reason=").append(lastClearReason)
+                .append(" at=").append(lastClearAt).append(" generation=").append(generation)
+                .append(" routeIdleMs=").append(routeIdleMs)
+                .append(" fieldStaleMs=").append(staleMs)
+                .append(" idleExpirations=").append(idleExpirations).append("]").toString();
     }
 
     private void checkOwner() {

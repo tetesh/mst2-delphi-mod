@@ -19,6 +19,14 @@ import package_sd
 
 
 class ReleaseInputTests(unittest.TestCase):
+    def test_carplay_release_guides_use_project_sources(self):
+        docs = package_sd.release_docs('1.0.1', None, carplay=True)
+        self.assertEqual(set(docs), set(package_sd.RELEASE_DOCS) | {
+            'EXPERIMENTAL_CARPLAY_RU.md', 'RELEASE_NOTES_EN.md'})
+        self.assertIn('INSTALL_OK_REBOOT_SAME_SD_FOR_DIAGNOSTICS',
+                      docs['EXPERIMENTAL_CARPLAY_RU.md'].decode())
+        self.assertIn('AID12', docs['RELEASE_NOTES_EN.md'].decode())
+
     def test_speed_limit_control_requires_portable_aid10(self):
         profile = 'delphi-mst2-eu-vw-p0879d-std2plus-variant-17263'
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,11 +102,101 @@ class ReleaseInputTests(unittest.TestCase):
 
                 with (patch.object(build_release, 'release_input_config', return_value=(config, {})),
                       patch.object(build_release, 'verify_release_inputs'),
+                      patch.object(build_release, 'check_carplay_startup'),
                       patch.object(build_release.subprocess, 'run', side_effect=mock_run)):
                     build_release.build_release(args)
                 self.assertEqual(recipes, expected)
                 paths = json.loads((output / 'profile-build-config.json').read_text())['video']
                 self.assertEqual(set(paths), {name.replace('-', '_') for name in expected})
+
+    def test_carplay_release_passes_all_profile_and_video_builds_to_one_archive(self):
+        profiles = sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary).resolve() / 'build'
+            args = Namespace(profile=None, video_profile=None, pipeline_aid10=False,
+                             with_video=None, check_inputs=False, output=output,
+                             version='1.0.1', zip_date='2026-12-16', jobs=1,
+                             experimental_carplay111=True)
+            config = {'qnx_sysroot': '/sdk', 'toolchain_bin': '/toolchain',
+                      'video': {'ffmpeg_archive': '/ffmpeg.tar.gz', 'x264_archive': '/x264.tar.bz2'}}
+            builds = {}
+            packages = []
+
+            def mock_run(command, **_):
+                command = list(map(str, command))
+                script = Path(command[2]).name
+                if script == 'video_build_ffmpeg.py':
+                    dependency = Path(command[command.index('--out') + 1])
+                    dependency.mkdir()
+                    (dependency / 'BUILD.json').write_text('{"ffmpeg_tree": "ffmpeg-source"}')
+                elif script == 'build.py':
+                    self.assertIn('--experimental-carplay111', command)
+                    self.assertIn('--portable', command)
+                    profile = command[command.index('--profile') + 1]
+                    video = command[command.index('--video-profile') + 1] if '--video-profile' in command else 'aid-10'
+                    self.assertNotIn((profile, video), builds)
+                    builds[profile, video] = command[command.index('--output') + 1]
+                elif script == 'package_sd.py':
+                    packages.append(command)
+
+            with (patch.object(build_release, 'release_input_config', return_value=(config, {})),
+                  patch.object(build_release, 'verify_release_inputs'),
+                  patch.object(build_release, 'carplay_build_inputs') as verify_carplay,
+                  patch.object(build_release.subprocess, 'run', side_effect=mock_run)):
+                build_release.build_release(args)
+            self.assertEqual({call.args[1] for call in verify_carplay.call_args_list}, set(profiles))
+            self.assertEqual(set(builds), {(profile, video) for profile in profiles for video in ('aid-10', 'aid-12')})
+            self.assertEqual(len(packages), 1)
+            package = packages[0]
+            self.assertIn('--experimental-carplay111', package)
+            self.assertCountEqual([tuple(package[i + 1:i + 3]) for i, arg in enumerate(package) if arg == '--build'],
+                                  [(profile, path) for (profile, _), path in builds.items()])
+
+    def test_carplay_build_and_release_reject_wrong_original_before_output(self):
+        profile = 'delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            oem = root / 'oem'
+            oem.mkdir()
+            (oem / 'libAirPlay.so').write_bytes(b'wrong input')
+            config = {'schema': 1, 'carplay_oem_dirs': {'0883': str(oem)}}
+            config_file = root / 'config.json'
+            config_file.write_text(json.dumps(config))
+            output = root / 'build'
+            with patch.object(build.subprocess, 'run') as executor:
+                options = Namespace(profile=profile, video_profile='aid-12', portable=True,
+                                    startup_dir=None, stock_startup_dir=None, without_speed_limit=False,
+                                    pipeline_aid10=False, config=config_file, output=output,
+                                    experimental_carplay111=True)
+                with self.assertRaisesRegex(ValueError, 'Input SHA-256 differs: .*libAirPlay.so'):
+                    build.build(options)
+                self.assertFalse(output.exists())
+                for check_only in (False, True):
+                    with self.subTest(check_only=check_only):
+                        options = Namespace(profile=[profile], video_profile='aid-12', pipeline_aid10=False,
+                                            with_video=None, check_inputs=check_only, output=output,
+                                            experimental_carplay111=True)
+                        with (patch.object(build_release, 'release_input_config', return_value=(config, {})),
+                              patch.object(build_release, 'verify_release_inputs')):
+                            with self.assertRaisesRegex(ValueError, 'Input SHA-256 differs: .*libAirPlay.so'):
+                                build_release.build_release(options)
+                        self.assertFalse(output.exists())
+                executor.assert_not_called()
+
+    def test_carplay_aid_12_requires_a_distinct_adapter_and_shared_launcher(self):
+        assets = package_sd.AID12_ASSETS | {build.CARPLAY_LIBRARY}
+        base = {'id': 'test-hu', 'files': [
+            {'path': path, 'sha256': '0' * 64, 'mode': '0644'} for path in sorted(assets | {build.CARPLAY_LAUNCHER})]}
+
+        def candidate(changes):
+            return {**base, 'files': [{**entry, 'sha256': '1' * 64} if entry['path'] in changes
+                                      else entry for entry in base['files']]}
+
+        self.assertEqual(package_sd.video_asset_overrides(base, candidate(assets), 'aid-12').keys(), assets)
+        with self.assertRaisesRegex(ValueError, 'complete video asset set'):
+            package_sd.video_asset_overrides(base, candidate(assets - {build.CARPLAY_LIBRARY}), 'aid-12')
+        with self.assertRaisesRegex(ValueError, 'changes a shared file'):
+            package_sd.video_asset_overrides(base, candidate(assets | {build.CARPLAY_LAUNCHER}), 'aid-12')
 
     def test_package_groups_video_builds_under_one_hu_identity(self):
         hu = 'test-hu'

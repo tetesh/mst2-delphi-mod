@@ -61,7 +61,12 @@ class BuildInputsTest(unittest.TestCase):
     def test_serializes_secondary_offers_for_all_input_layouts(self):
         source = Path(__file__).with_name('test_discovery.c')
         probe = BUILD.PROJECT / 'src/android-auto/probe/native'
-        for backend, defines in BUILD.VIDEO_BACKEND_FLAGS.items():
+        cases = list(BUILD.VIDEO_BACKEND_FLAGS.items())
+        aid10 = BUILD.VIDEO_BACKEND_FLAGS[BUILD.AID10_480P_VIDEO_BACKEND]
+        cases.append(('aid-10 turn card', (*aid10, '-DAA_CLUSTER_TURN_CARD=1')))
+        cases.append(('aid-10 turn card explicit zero margin',
+                      ('-DAID10_INPUT_480P=1', '-DAA_CLUSTER_TURN_CARD=1', '-DTEST_EXPLICIT_ZERO_MARGIN=1')))
+        for backend, defines in cases:
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
                 executable = Path(tmp) / 'discovery'
                 subprocess.run([

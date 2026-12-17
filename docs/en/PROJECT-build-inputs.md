@@ -16,6 +16,9 @@ In a clean checkout of the source tag or commit you want to build, create the la
 inputs/
   oem/0879/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
   oem/0883/{AndroidAuto,ClusterServices,libautoreceiver.so.1,libc.so.3}
+  carplay/0879/  (factory CarPlay files for MU0879, listed below)
+  carplay/0883/  (factory CarPlay files for MU0883, listed below)
+  compass/navsd-cold-early  (NAR → EU 17264 only)
   java/{mibhmi-0879.jar,jdsi.jar,dsiifc.jar,classes.zip,asm-9.7.jar,jdk8/}
   qnx6/
   toolchain/bin/  (when arm-none-eabi-* is unavailable on PATH)
@@ -25,8 +28,25 @@ inputs/
 Before compiling, check the input sets, Java, QNX SDK, toolchain executables and upstream archives. The default checks all three profiles and reports missing files and digest mismatches in one run.
 
 ```sh
-python3 -B tools/build_release.py --check-inputs
+python3 -B tools/build_release.py --check-inputs --experimental-carplay111
 ```
+
+### Additional factory inputs for CarPlay
+
+Extract these members from `MMC01/EXTBIN_APPS/1/default/EXTBIN_APPS.bin` for each matching MU. Use `tar -tzf` first to confirm the archive member names; these factory images use the prefix `extbin/apps.tmp/`. Copy each file into the matching `inputs/carplay/<MU>/` directory using only its basename. Do not copy the installed modified `iap2.cfg` as a factory input.
+
+| Factory path below `extbin/apps.tmp/` | Local basenames |
+| --- | --- |
+| `bin/` | `CarPlay`, `CarPlayServices`, `MediaHandler` |
+| `cfg/` | `MHConfig.cfg`, `iap2.cfg` |
+| `lib/` | `ipod-drvr-iap2.so`, `libAirPlay.so`, `libAirPlaySupport.so`, `libiap2client.so.1` |
+| `usr/bin/` | `mm-ipod` |
+
+Add `--experimental-carplay111` to a portable release build to include CarPlay for the selected HU and video choices. Put the firmware-matched factory files in `inputs/carplay/0879/` or `inputs/carplay/0883/`. Both MU0883 profiles use the same MU0883 input set. A custom build config supplies the absolute directories as `carplay_oem_dirs.0879` and `carplay_oem_dirs.0883`. The two builders check each required file against the shared and MU-specific SHA-256 pins. Use the same OEM directory for both AID geometries. [Exact files and pins](../../tools/carplay_inputs.py) · [CarPlay status](PROJECT-carplay.md)
+
+The prepared startup files in this tree select the CarPlay launcher, so a complete current profile build requires `--experimental-carplay111`, even when the vehicle test uses Android Auto only. The flag selects the compiled source set; it does not force the phone source. Verify the added inputs with `python3 -B tools/build_release.py --check-inputs --experimental-carplay111`.
+
+The NowPlaying configuration is derived from the verified factory `iap2.cfg` by enabling only its `[nowplaying]` section. The expected output hash is pinned. The OEM file is a local input, not a file copied into the project source.
 
 ## 2. Prepare inputs accepted by the current builders
 
@@ -51,7 +71,7 @@ Extract the OEM `libc.so.3` from the target firmware's STDB image and match it a
 
 For `jdsi.jar` and `dsiifc.jar`, start with `extbin/apps/jar/`. Some factory archives store that tree under `extbin/apps.tmp/`. For `classes.zip`, use the J9 Foundation archive. Extract the [Azul Zulu JDK archive for macOS arm64](https://cdn.azul.com/zulu/bin/zulu8.78.0.19-ca-jdk8.0.412-macosx_aarch64.tar.gz) and use its `Contents/Home` as `inputs/java/jdk8/`. Obtain ASM 9.7 from the [upstream Maven artifact](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.7). The Java builder checks the required files by SHA-256.
 
-The three exact OEM runtime files can also be extracted from the corresponding profile payload in the [accepted SD release](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.3). Copy `AndroidAuto.aa0879.orig` as `AndroidAuto` and `ClusterServices.original` as `ClusterServices`. Keep the name `libautoreceiver.so.1`. The OEM `libc.so.3` and the Java build inputs come from the sources above.
+The three exact OEM runtime files can also be extracted from the corresponding profile payload in the [accepted SD release](https://github.com/tetesh/mst2-delphi-mod/releases/tag/v0.0.7). Copy `AndroidAuto.aa0879.orig` as `AndroidAuto` and `ClusterServices.original` as `ClusterServices`. Keep the name `libautoreceiver.so.1`. In that ZIP, the three members below each matching `profiles/<ID>/payload/` are `extbin/apps/bin/AndroidAuto.aa0879.orig`, `extbin/apps/bin/.aa-companion-media-r1/ClusterServices.original` and `extbin/apps/lib/libautoreceiver.so.1`. The retained `aa0879` basename is also used in the MU0883 payload; select the profile directory by its full ID and validate the extracted bytes against its OEM manifest. The OEM `libc.so.3` and the Java build inputs come from the sources above.
 
 <a id="arm-toolchain"></a>
 
@@ -141,7 +161,7 @@ Download the FFmpeg and x264 archives from the URLs in [`upstream.json`](../../s
 
 Use paths without whitespace. The release builder compiles FFmpeg 6.1.5 for QNX ARMv7, applies the QNX and ARM NEON decoder patches in the source tree, and enables GPL version 3 for this dependency. The pinned x264 snapshot supplies a dependency at FFmpeg configuration time. The runtime video path uses FFmpeg for H.264 decoding and the HU's hardware encoder for output. [NEON patch provenance](../../src/video/ffmpeg/neon/README.md) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 
-The release command reads the source archives from `video.ffmpeg_archive` and `video.x264_archive`. It compiles the dependency and writes its build receipt and `profile-build-config.json` in the output tree. The latter records the resulting path as `video.ffmpeg` for direct profile builds. Use the same source tag, toolchain and QNX SDK for a byte-for-byte comparison, then check the output hashes. [Release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
+The release command reads the source archives from `video.ffmpeg_archive` and `video.x264_archive`. It compiles the dependency and writes its build receipt and `profile-build-config.json` in the output tree. The latter records `video.ffmpeg_widgets` for `aid-10`, `video.ffmpeg` for `aid-12`, or both when both backends are selected. An `aid-10`-only release does not build the plain dependency. These paths support direct profile builds. Use the same source tag, toolchain and QNX SDK for a byte-for-byte comparison, then check the output hashes. [Release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 
 To build the dependency on its own, run this from the project root. Pass the directory holding your pinned toolchain to `--toolchain-bin`. The builder verifies the source archives and automatically applies the base QNX patch, the local NEON dispatch patch and the three donor patches in order. It builds `libavcodec.a` and `libavutil.a` and records their SHA-256 values in `BUILD.json`. [Patch order](../../tools/video_prepare_ffmpeg.py) · [Patch credits](../../src/video/ffmpeg/neon/README.md)
 
@@ -167,6 +187,9 @@ The release builder also produces an FFmpeg build for widget artwork from the sa
 <a id="prepared-startup-files"></a>
 
 ### Prepared startup files
+
+The current prepared procman file also selects `CarPlayAIDLauncher` and the mm-ipod adapter launcher. `--check-startup` checks the prepared files against profile integrity conditions; it does not replace the CarPlay-enabled input preflight or a complete build.
+
 
 | HU destination | Factory role | Change in the verified MU0879 copy |
 |---|---|---|
@@ -273,7 +296,7 @@ Both directory options also work with the full build. The build verifies the inp
 After supplying the pinned inputs, use the [release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) for the full build with the default layout. To rebuild just one profile against the dependency from that run, use the generated configuration and a fresh output directory. The example uses MU0879. For another target, select its profile ID.
 
 ```sh
-python3 -B tools/build.py --portable \
+python3 -B tools/build.py --portable --experimental-carplay111 \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
   --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build

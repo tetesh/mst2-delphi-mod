@@ -1,8 +1,13 @@
 # Delphi MST2 STD2Plus and AID documentation
 
+[CarPlay integration internals](PROJECT-carplay-internals.md).
+
+[Developer workflow: build and add a profile or adapter](PROJECT-developer-workflow.md).
+
 ## Installation and compatibility
 
 - [Compatibility matrix by head unit, AID and mod version](PROJECT-compatibility-matrix.md)
+- [CarPlay on Delphi MST2](PROJECT-carplay.md)
 - [Installation, updates, removal and diagnostics](PROJECT-user-guide.md)
 - [Release notes for 0.0.7](PROJECT-release-0.0.7.md)
 - [0.0.6 release notes](PROJECT-release-0.0.6.md)

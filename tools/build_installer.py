@@ -51,8 +51,9 @@ def main():
                 'Requesting program interpreter: /usr/lib/ldqnx.so.2' not in elf or 'libc.so.3' not in elf):
             raise RuntimeError('invalid QNX ABI: ' + name)
         (output / (name + '.readelf.txt')).write_text(elf)
+        dependencies = paths + ([ROOT / 'src/common/projection_settings.h'] if component in ('engine', 'io') else [])
         report['outputs'][name] = {'sha256': sha(output / name), 'bytes': (output / name).stat().st_size,
-                                   'sources': {str(p.relative_to(ROOT)): sha(p) for p in paths}, 'command': command}
+                                   'sources': {str(p.relative_to(ROOT)): sha(p) for p in dependencies}, 'command': command}
     (output / 'BUILD.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({name: row['sha256'] for name, row in report['outputs'].items()}, indent=2))
 

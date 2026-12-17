@@ -29,6 +29,7 @@ PROFILE = "sample-eu"
 COLLISION_ORIGINAL = bytes.fromhex("425ab9e9e0aa2213b4c3e192")
 COLLISION_ALTERNATE = bytes.fromhex("be55214eb39dda0761897cc1")
 STATE = "extbin/mst2-delphi-nav-state"
+SETTINGS = "extbin/apps/mst2-projection.conf"
 
 FAULT_SOURCE = r"""
 #define _DARWIN_C_SOURCE
@@ -301,6 +302,12 @@ class TransactionTests(unittest.TestCase):
                     str(PROJECT / "installer/sha256.c"), "-o", str(cls.binary)
                 ], check=True
             )
+        cls.package_io = Path(cls.build.name) / "package-io"
+        subprocess.run(
+            cc + ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                  str(PROJECT / "installer/package_io.c"), str(PROJECT / "installer/sha256.c"),
+                  "-o", str(cls.package_io)], check=True
+        )
         cls.shim = Path(cls.build.name) / "interpose.so"
         source = cls.shim.with_suffix(".c")
         source.write_text(FAULT_SOURCE)
@@ -361,7 +368,7 @@ class TransactionTests(unittest.TestCase):
         return package
 
     def invoke(self, action, package=None, expected=None, error=None, fault=None, extra=(),
-               with_identity=True):
+               with_identity=True, settings=None):
         env = dict(os.environ, PATH="/no-external-programs")
         if fault:
             name = "DYLD_INSERT_LIBRARIES" if platform.system() == "Darwin" else "LD_PRELOAD"
@@ -392,6 +399,9 @@ class TransactionTests(unittest.TestCase):
             keys.add("state_sha256")
             if expected != "DIAGNOSTIC_STATE_ONLY":
                 self.assertEqual(result["state_sha256"], "")
+        if settings is not None:
+            keys.add("projection_settings_sha256")
+            self.assertEqual(result["projection_settings_sha256"], digest(settings.read_bytes()))
         self.assertEqual(set(result), keys)
         self.assertEqual(result["action"], action)
         self.assertEqual(result["status"], expected, result)
@@ -513,6 +523,49 @@ class TransactionTests(unittest.TestCase):
             self.assertFalse((self.root / path.lstrip('/')).exists())
         self.assertFalse((self.root / STATE).exists())
 
+    def test_aid_12_requires_carplay_hooks_and_keeps_shared_carplay_assets(self):
+        runtime = "/extbin/apps/bin/.aa-live-permanent-r1/"
+        launchers = ("/extbin/apps/bin/AndroidAuto", "/extbin/apps/bin/Most")
+        hooks = "/extbin/apps/lib/libcp111-hooks.so"
+        shared = ("/extbin/apps/bin/CarPlayAIDLauncher", "/extbin/apps/bin/mm-ipod",
+                  "/extbin/apps/lib/libcp-route-ipod.so")
+        paths = ("/extbin/aavideo/test.ts", *launchers,
+                 "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+                 runtime + "runtime.pins.sh", runtime + "aa-live-codec", hooks)
+        candidate = self.make_package("1.0.4", [
+            (path, b"aid10", "0750", None) for path in (*paths, *shared)
+        ])
+        declaration = candidate / "profile.json"
+        profile = json.loads(declaration.read_text())
+        profile["video_profile"] = "aid-10"
+        profile["deactivate_paths"] = [*launchers, shared[0]]
+        overrides = {}
+        for path in (*paths, *shared):
+            payload = candidate / ("payload/video/aid-12" + path)
+            payload.parent.mkdir(parents=True, exist_ok=True)
+            data = f"aid12 {path}".encode()
+            payload.write_bytes(data)
+            overrides[path] = digest(data)
+        before = self.snapshot_device()
+        valid = {path: overrides[path] for path in paths}
+        invalid_variants = [{path: value for path, value in valid.items() if path != hooks}]
+        invalid_variants.extend({**valid, path: overrides[path]} for path in shared)
+        for variant in invalid_variants:
+            profile["video_variants"] = {"aid-12": variant}
+            declaration.write_text(json.dumps(profile))
+            self.invoke("install", candidate, "ERROR", "INVALID_VIDEO_PROFILE",
+                        extra=("--video-profile", "aid-12"))
+            self.assertEqual(self.snapshot_device(), before)
+
+        profile["video_variants"] = {"aid-12": valid}
+        declaration.write_text(json.dumps(profile))
+        self.invoke("install", candidate, "INSTALL_OK", extra=("--video-profile", "aid-12"))
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_bytes(), f"aid12 {path}".encode())
+        for path in shared:
+            self.assertEqual((self.root / path.lstrip("/")).read_bytes(), b"aid10")
+        self.diagnostic("DIAGNOSTIC_STATE_ONLY", package=candidate)
+
     def test_auto_does_not_replace_an_installed_video_profile_missing_from_update(self):
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
         first = self.make_package("1.0.4", entries)
@@ -569,27 +622,260 @@ class TransactionTests(unittest.TestCase):
         candidate.rename(card / "profiles" / PROFILE)
         (helpers / "installer-engine").write_bytes(self.binary.read_bytes())
         (helpers / "installer-engine").chmod(0o755)
-        subprocess.run(
-            shlex.split(os.environ.get("CC", "cc")) + [
-                "-std=c99", "-D_XOPEN_SOURCE=700", str(PROJECT / "installer/package_io.c"),
-                str(PROJECT / "installer/sha256.c"), "-o", str(helpers / "package-io"),
-            ], check=True
-        )
+        shutil.copy2(self.package_io, helpers / "package-io")
         reader = helpers / "identity-reader"
         reader.write_text('#!/bin/sh\ncp "$MST2_TEST_BOARD" "$6"\n')
         reader.chmod(0o755)
-        (card / "config.ini").write_text(
-            "action=install\nprofile=auto\ndiagnostics=off\nvideo_profile=test-aid\n"
-        )
-        result = subprocess.run(
-            ["/bin/sh", str(PROJECT / "installer/entry.sh"), str(card)],
-            capture_output=True, timeout=10,
-            env={**os.environ, "MST2_ENTRY_TEST": "1", "MST2_TEST_ROOT": str(self.root),
-                 "MST2_TEST_BOARD": str(self.identity)},
-        )
-        log, = (card / "result").glob("run-*/entry.log")
-        self.assertEqual(result.returncode, 0, log.read_text())
+        collector = helpers / "diag-collector"
+        collector.write_text("#!/bin/sh\nexit 0\n")
+        collector.chmod(0o755)
+        config = card / "config.ini"
+        config.write_text("action=install\nprofile=auto\ndiagnostics=basic\nvideo_profile=test-aid\n")
+        entry = PROJECT / "installer/entry.sh"
+        env = {**os.environ, "MST2_ENTRY_TEST": "1", "MST2_TEST_ROOT": str(self.root),
+               "MST2_TEST_BOARD": str(self.identity)}
+
+        def run_entry(command, overrides, expected, code=0):
+            previous = set((card / "result").glob("run-*"))
+            process = subprocess.run(command, env={**env, **overrides},
+                                     capture_output=True, timeout=10)
+            run, = set((card / "result").glob("run-*")) - previous
+            self.assertEqual(process.returncode, code, (run / "entry.log").read_text())
+            self.assertEqual((run / "entry.status").read_text().strip(), expected)
+            return run
+
+        normal = ["/bin/sh", entry, card]
+        run = run_entry(normal, {}, "INSTALL_OK_REBOOT_SAME_SD_FOR_DIAGNOSTICS")
+        target = self.root / SETTINGS
         self.assertEqual(destination.read_bytes(), b"alternate video")
+        self.assertIn(b"dpi=130\n", target.read_bytes())
+        self.assertEqual(target.read_bytes(), (run / "projection-settings.conf").read_bytes())
+
+        available = self.work / "limited-path"
+        available.mkdir()
+        for command in ("cp", "mkdir"):
+            (available / command).symlink_to(shutil.which(command))
+        restricted = ["/bin/sh", "-c", 'printf() { exit 91; }; script=$1; shift; . "$script"',
+                      "entry-test", entry, card]
+        restricted_path = {"PATH": str(available)}
+        with config.open("a") as stream:
+            stream.write("[android-auto.aid-10]\ndpi=248\n")
+        # A receipt for the first install must never short-circuit this update.
+        run = run_entry(restricted, restricted_path, "INSTALL_OK_REBOOT_SAME_SD_FOR_DIAGNOSTICS")
+        self.assertEqual(json.loads((run / "engine.result.json").read_text())["status"], "UPDATE_OK")
+        self.assertIn(b"dpi=248\n", target.read_bytes())
+        self.assertEqual(target.read_bytes(), (run / "projection-settings.conf").read_bytes())
+        run_entry(restricted, restricted_path, "DIAGNOSTICS_OK_READY_REMOVE_SD")
+        before = (self.root / STATE / "journal").read_bytes()
+        with config.open("a") as stream:
+            stream.write("dpi=250\n")
+        run = run_entry(restricted, restricted_path, "CONFIG_INVALID", 2)
+        self.assertFalse((run / "projection-settings.conf").exists())
+        self.assertEqual((self.root / STATE / "journal").read_bytes(), before)
+        self.assertIn(b"dpi=248\n", target.read_bytes())
+
+    def normalize(self, name, ini=""):
+        source, output = self.work / (name + ".ini"), self.work / (name + ".conf")
+        source.write_text("action=install\n" + ini)
+        subprocess.run([self.package_io, "read-config", source, output],
+                       capture_output=True, check=True, timeout=5)
+        return output
+
+    def test_settings_update_same_version_and_restore_original(self):
+        target = self.root / SETTINGS
+        target.parent.mkdir()
+        original = b"preexisting bytes\x00\xff"
+        target.write_bytes(original)
+        target.chmod(0o660)
+        if os.geteuid() == 0:
+            os.chown(target, 41001, 41002)
+        before = target.stat()
+        manifest = self.v1 / "profile.json"
+        profile = json.loads(manifest.read_text())
+        profile["deactivate_paths"] = ["/ffs/data/baseline"]
+        manifest.write_text(json.dumps(profile))
+        old = self.normalize("defaults")
+        new = self.normalize("new", "[android-auto.aid-10]\ndpi=222\n"
+                             "[carplay.aid-10]\nscene=map-only-legacy\n")
+        old_args, new_args = ("--settings", str(old)), ("--settings", str(new))
+        self.invoke("install", expected="INSTALL_OK", extra=old_args, settings=old)
+        self.assertEqual(target.read_bytes(), old.read_bytes())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+        if os.geteuid() == 0:
+            self.assertEqual((target.stat().st_uid, target.stat().st_gid), (0, 0))
+        self.invoke("diagnostic-state", expected="DIAGNOSTIC_STATE_ONLY", extra=old_args,
+                    with_identity=False, settings=old)
+        self.invoke("diagnostic-state", expected="ERROR", error="METADATA_MISMATCH",
+                    extra=new_args, with_identity=False)
+        self.invoke("install", expected="UPDATE_OK", extra=new_args, settings=new)
+        self.invoke("install", expected="ALREADY_INSTALLED", extra=new_args, settings=new)
+        self.invoke("status", expected="INSTALLED", settings=new)
+        self.assertEqual(target.read_bytes(), new.read_bytes())
+        target.chmod(0o640)
+        self.invoke("rollback", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+        self.assertEqual(target.read_bytes(), new.read_bytes())
+        target.chmod(0o644)
+        self.invoke("rollback", expected="SIGKILL",
+                    fault={"DEPLOY_TEST_KILL_AFTER_RENAME": target.name})
+        self.assertEqual(target.read_bytes(), old.read_bytes())
+        self.invoke("rollback", expected="ROLLBACK_OK", settings=old)
+        self.invoke("uninstall", expected="UNINSTALL_PENDING_REBOOT",
+                    extra=("--defer-uninstall", "true"))
+        self.assertEqual(target.read_bytes(), old.read_bytes())
+
+        target.write_bytes(b"foreign contents")
+        self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(target.read_bytes(), b"foreign contents")
+        target.write_bytes(old.read_bytes())
+        target.chmod(0o600)
+        self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        target.chmod(0o644)
+        if os.geteuid() == 0:
+            os.chown(target, 41003, 0)
+            self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+            self.assertEqual(target.stat().st_uid, 41003)
+            os.chown(target, 0, 0)
+        target.unlink()
+        target.symlink_to(old)
+        self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(target.readlink(), old)
+        target.unlink()
+        target.write_bytes(old.read_bytes())
+        target.chmod(0o644)
+        self.invoke("uninstall", expected="SIGKILL",
+                    fault={"DEPLOY_TEST_KILL_AFTER_RENAME": target.name})
+        self.assertEqual(target.read_bytes(), original)
+        self.invoke("uninstall", expected="UNINSTALL_OK")
+        self.assertEqual(target.read_bytes(), original)
+        after = target.stat()
+        self.assertEqual((after.st_mode, after.st_uid, after.st_gid),
+                         (before.st_mode, before.st_uid, before.st_gid))
+
+    def test_settings_uninstall_refuses_foreign_file_with_regular_original(self):
+        target = self.root / SETTINGS
+        target.parent.mkdir()
+        original = b"original settings\x00"
+        target.write_bytes(original)
+        target.chmod(0o660)
+        self.declare_deactivation("/extbin/apps/disabled")
+        settings = self.normalize("defaults")
+        self.invoke("install", expected="INSTALL_OK",
+                    extra=("--settings", str(settings)), settings=settings)
+        self.invoke("uninstall", expected="UNINSTALL_PENDING_REBOOT",
+                    extra=("--defer-uninstall", "true"))
+        if os.geteuid() == 0:
+            os.chown(target, 41001, 0)
+        else:
+            target.chmod(0o600)
+        foreign = target.stat()
+        failure = self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(failure["path"], "/" + SETTINGS)
+        self.assertEqual(target.read_bytes(), settings.read_bytes())
+        after = target.stat()
+        self.assertEqual((after.st_mode, after.st_uid, after.st_gid),
+                         (foreign.st_mode, foreign.st_uid, foreign.st_gid))
+        if os.geteuid() == 0:
+            os.chown(target, 0, 0)
+        target.chmod(0o644)
+        self.invoke("uninstall", expected="UNINSTALL_OK")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o660)
+
+    def test_settings_upgrade_rollback_restores_preexisting_file(self):
+        target = self.root / SETTINGS
+        target.parent.mkdir()
+        original = b"existing settings outside the old journal\x00"
+        target.write_bytes(original)
+        target.chmod(0o604)
+        self.invoke("install", expected="INSTALL_OK")
+        self.assertEqual(target.read_bytes(), original)
+        entries = [(path, content, mode,
+                    {**guard, "accepted_crc32": [f"{zlib.crc32(content):08x}"]} if guard else None)
+                   for path, content, mode, guard in self.entries]
+        v2 = self.make_package("1.0.2", entries)
+        settings = self.normalize("v2-settings", "[carplay.aid-10]\nmaneuver_layout=rightAligned\n")
+        self.invoke("install", v2, "UPDATE_OK", extra=("--settings", str(settings)), settings=settings)
+        self.assertEqual(target.read_bytes(), settings.read_bytes())
+        self.invoke("rollback", v2, "ROLLBACK_OK")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o604)
+        self.invoke("uninstall", v2, "UNINSTALL_OK")
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_interrupted_settings_commit_refuses_changed_config_and_resumes(self):
+        target = self.root / SETTINGS
+        old = self.normalize("defaults")
+        new = self.normalize("new", "[android-auto.aid-12]\ndpi=280\n")
+        old_args, new_args = ("--settings", str(old)), ("--settings", str(new))
+        self.invoke("install", expected="INSTALL_OK", extra=old_args, settings=old)
+        for hook, status, error, active in (
+            ("DEPLOY_TEST_FAIL_RENAME", "ERROR", "FILE_COMMIT", old),
+            ("DEPLOY_TEST_KILL_AFTER_RENAME", "SIGKILL", None, new),
+        ):
+            with self.subTest(hook=hook):
+                self.invoke("install", expected=status, error=error, extra=new_args,
+                            fault={hook: target.name})
+                self.assertEqual(target.read_bytes(), active.read_bytes())
+                self.invoke("status", expected="ERROR", error="TRANSACTION_PENDING")
+                self.invoke("install", expected="ERROR", error="SETTINGS_TRANSACTION_PENDING",
+                            extra=old_args)
+                self.assertEqual(target.read_bytes(), active.read_bytes())
+                self.invoke("install", expected="UPDATE_OK", extra=new_args, settings=new)
+                self.assertEqual(target.read_bytes(), new.read_bytes())
+                self.invoke("rollback", expected="ROLLBACK_OK", settings=old)
+        self.invoke("install", expected="SIGKILL", extra=new_args,
+                    fault={"DEPLOY_TEST_KILL_AFTER_RENAME": target.name})
+        target.chmod(0o664)
+        self.invoke("rollback", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o664)
+        self.assertEqual(target.read_bytes(), new.read_bytes())
+        target.chmod(0o644)
+        self.invoke("rollback", expected="ROLLBACK_OK", settings=old)
+        target.write_bytes(b"foreign contents")
+        self.invoke("uninstall", expected="ERROR", error="FOREIGN_TARGET")
+        self.assertEqual(target.read_bytes(), b"foreign contents")
+        target.write_bytes(old.read_bytes())
+        self.invoke("uninstall", expected="UNINSTALL_OK")
+        self.assertFalse(target.exists())
+
+    def test_complete_legacy_runtime_settings_load_with_aid12_carplay_defaults(self):
+        current = self.normalize("four-sections", "[carplay.aid-10]\nshow_speed_limit=true\n")
+        source = self.work / "legacy-runtime.conf"
+        older, new_section = current.read_text().split("\n[carplay.aid-12]\n", 1)
+        self.assertEqual(new_section,
+                         "scene=map-only\nmaneuver_layout=topAligned\nshow_speed_limit=false\n"
+                         "safe_area_left=127\nsafe_area_right=127\nsafe_area_top=52\nsafe_area_bottom=82\n")
+        source.write_text(older + "\n[carplay.aid-12]\n")
+        args = ("--settings", str(source))
+        self.invoke("install", expected="ERROR", error="INVALID_SETTINGS", extra=args)
+        self.assertFalse((self.root / STATE).exists())
+
+        source.write_text(older)
+        self.invoke("install", expected="INSTALL_OK", extra=args, settings=current)
+        self.assertEqual((self.root / SETTINGS).read_bytes(), current.read_bytes())
+
+    def test_aid12_carplay_settings_use_full_800_by_480_bounds(self):
+        settings = self.normalize("wide", "[carplay.aid-12]\n"
+                                  "scene=app-ui\nmaneuver_layout=rightAligned\nshow_speed_limit=true\n"
+                                  "safe_area_left=799\nsafe_area_right=0\n"
+                                  "safe_area_top=479\nsafe_area_bottom=0\n")
+        target = self.root / SETTINGS
+        self.invoke("install", expected="INSTALL_OK",
+                    extra=("--settings", str(settings)), settings=settings)
+        self.assertTrue(target.read_text().endswith(
+            "[carplay.aid-12]\nscene=app-ui\nmaneuver_layout=rightAligned\nshow_speed_limit=true\n"
+            "safe_area_left=799\nsafe_area_right=0\nsafe_area_top=479\nsafe_area_bottom=0\n"
+        ))
+
+    def test_invalid_engine_settings_fail_before_device_write(self):
+        settings = self.work / "partial.conf"
+        settings.write_text("[android-auto.aid-10]\ndpi=140\n")
+        self.invoke("install", expected="ERROR", error="INVALID_SETTINGS",
+                    extra=("--settings", str(settings)))
+        self.assertFalse((self.root / STATE).exists())
+        self.check_baseline()
 
     def test_existing_idle_v3_journal_is_bound_to_guard_on_install_retry(self):
         self.declare_deactivation()

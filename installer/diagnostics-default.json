@@ -17,6 +17,11 @@
       "source": "media",
       "field": "aa_frames",
       "at_least": 1
+    },
+    {
+      "source": "media",
+      "field": "cp_frames",
+      "at_least": 1
     }
   ],
   "sources": [
@@ -137,6 +142,166 @@
       "level": "basic",
       "batch": "event",
       "max_bytes": 1024,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-status",
+      "group": "video",
+      "path": "/dev/shmem/cp111-runtime.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 8192,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-nowplaying",
+      "group": "media",
+      "path": "/dev/shmem/cp111-nowplaying.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 2048,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-media-output",
+      "group": "media",
+      "path": "/dev/shmem/cp-companion-media-status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 512,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-snapshot",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.snapshot",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 636,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-selection",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.selection",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 104,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-offer",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.offer",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 80,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-binding",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.binding",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 88,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-driver-status",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.driver.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-binding-status",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.binding.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-start-result",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.start-result",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 96,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-binding-events",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.binding.events",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 7200,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-driver-events",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.driver.events",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 49152,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-flow",
+      "group": "video",
+      "path": "/dev/shmem/cp111-flow.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 2048,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-media-diagnostic",
+      "group": "video",
+      "path": "/dev/shmem/cp111-media-diagnostic.txt",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 16384,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-first-fault",
+      "group": "video",
+      "path": "/persistence/mst2-delphi-mod/carplay-fault.latest",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 1024,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-fault-write",
+      "group": "video",
+      "path": "/dev/shmem/cp111-fault-write.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 256,
       "required": false,
       "fault_trigger": false
     },
@@ -331,6 +496,26 @@
       "fault_trigger": false
     },
     {
+      "id": "cp-media-java",
+      "group": "media",
+      "path": "/dev/shmem/cp-media-java.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "cp-media-consumer",
+      "group": "media",
+      "path": "/dev/shmem/cp-media-consumer.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 2048,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
       "id": "guidance-anchor",
       "group": "guidance",
       "path": "/dev/shmem/aa-companion-guidance-{boot}.anchor",
@@ -367,6 +552,26 @@
       "level": "debug",
       "batch": "status",
       "max_bytes": 4096,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-launcher-status",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route-launcher.status",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 256,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "carplay-route-start-intent",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.start-intent",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 104,
       "required": false,
       "fault_trigger": false
     }

@@ -25,11 +25,29 @@ struct companion_close_ticket aa_companion_close_before(void *endpoint, unsigned
 void aa_companion_close_after(struct companion_close_ticket ticket);
 void aa_companion_receiver_stopping(void *receiver, int callbacks_joined);
 #if AA_PROTOCOL_EXPERIMENTAL
+#include "layout_profile.h"
+#include "version_request.h"
+
+struct aa_layout_snapshot {
+    struct aa_cluster_layout layout;
+    uint32_t sequence;
+    int hide_requested, hide_allowed;
+    const char *profile, *source, *turn_card_reason;
+    char load_reason[64];
+};
+int aa_companion_prepare_layout(const void *router, struct aa_cluster_layout *layout);
+int aa_companion_layout_snapshot(const void *router, struct aa_layout_snapshot *out);
+void aa_companion_layout_queued(const void *router, uint32_t sequence, int ui_sent, int card_sent);
+
 struct aa_protocol_observation {
     uint32_t choice, requested, negotiated, oversize, truncated;
     uint32_t sequence, request_done, response_seen, response_size, native_accepted;
     int request_result;
     uint8_t response_prefix[6];
+    struct aa_version offered_version, selected_version;
+    const char *video_profile, *settings_source, *turn_card_reason;
+    struct aa_cluster_layout settings_layout;
+    unsigned hide_requested, ui_sent, card_sent;
     uint32_t open_kind, open_channel;
     uint32_t nav_count[5]; /* 0x8003 through 0x8007, before either routing branch. */
     uint32_t nav_rejected, last_rejected_kind;

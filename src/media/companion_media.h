@@ -8,6 +8,7 @@
 #define COMPANION_MEDIA_PATH_MAX 192u
 #define COMPANION_MEDIA_HEADER 56u
 #define COMPANION_MEDIA_DEFAULT_ROOT "/dev/shmem/aa-companion-media"
+#define COMPANION_MEDIA_CARPLAY_ROOT "/dev/shmem/cp-companion-media"
 
 struct companion_media_span {
     const unsigned char *data;
@@ -60,6 +61,18 @@ int companion_media_metadata(uint32_t generation, uint32_t occurrence,
 int companion_media_offer(uint32_t generation, uint32_t occurrence,
                           uint32_t revision, const struct companion_media_fields *fields);
 int companion_media_playback(uint32_t generation, uint32_t revision, int original_state);
+/* Optional slow-producer liveness, independent of the immutable image pages.
+ * Writes only a 24-byte AMH1 record to alternating root/heartbeat-0 and -1
+ * (root-heartbeat-0 and -1 for flat shmem roots): big-endian epoch,
+ * generation, counter, complemented counter,
+ * CRC32 of the preceding 20 bytes. A reader must match epoch/generation and
+ * observe a changing counter within its timeout. Does not refresh metadata
+ * or re-copy artwork. Call serially from the producer's publication worker. */
+int companion_media_heartbeat(uint32_t generation);
+/* Worker-only preflight using the same bounded image envelope as publication.
+ * Does not decode or publish. Invalid/incomplete files may be retried after
+ * their owner finishes writing instead of being cached as accepted artwork. */
+int companion_media_validate_art(const void *data, uint32_t size);
 
 /* CS consumer only. Begin pins a single immutable inode before admitting the
  * native work item. No art read/CRC occurs in begin. Read copies verified bytes

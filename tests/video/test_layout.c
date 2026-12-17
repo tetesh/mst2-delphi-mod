@@ -69,11 +69,12 @@ static void check_discovery(void)
 #undef CONFIG_BYTES
     uint8_t response[sizeof(request) + AA_CLUSTER_UI_GROWTH];
     bool applied;
+    const struct aa_cluster_layout defaults = aa_cluster_layout_defaults();
     size_t size = aa_cluster_discovery_ui(request, sizeof(request), response,
-                                          sizeof(response), ids, &applied);
+                                          sizeof(response), ids, &defaults, false, &applied);
     assert(applied && size == sizeof(request) + sizeof(expected_ui) + 6);
     assert(!memcmp(response, request, 12 + CONFIG_LEN)); /* Message prefix and complete main video service. */
-    struct aa_cluster_ui_receipt ui = aa_cluster_ui_observe(response, size, ids[1]);
+    struct aa_cluster_ui_receipt ui = aa_cluster_ui_observe(response, size, ids[1], &defaults);
     assert(ui.config_length == sizeof(config) + sizeof(expected_ui));
     assert(!memcmp(ui.config, config, sizeof(config)));
     assert(!memcmp(ui.config + sizeof(config), expected_ui, sizeof(expected_ui)));
@@ -268,7 +269,8 @@ int main(void)
     assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
 #endif
     check_picture_unchanged(picture);
-    aa_r22_offer_secondary_layout(NULL, check_offer);
+    const struct aa_cluster_layout defaults = aa_cluster_layout_defaults();
+    aa_r22_offer_secondary_layout(NULL, check_offer, &defaults);
     check_discovery();
     assert(encoder_close(&worker->codec) == 0);
     av_frame_free(&picture);

@@ -10,6 +10,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPASS_EARLY_HELPER_PIN = 'db3f91bd61198e7edb278b0e1b5ce626b95cf309d8969c27c4c781041b8ff4ad'
+COMPASS_LEGACY_800_PROCMAN = b'db9b69a6a8ec8e8ae7027777ce30580be3e296326ce5577ac9613ee247cb198e'
+COMPASS_CARPLAY_PROCMAN = b'effc5eb55e654be4a228848483915b8a33e2a9f08d2556fcd8d5246252c8bb44'
 EARLY_NAMES = ['live.c', 'sha256.c', 'qnx_backend.c', 'boot_gate.c', 'boot_snapshot.c', 'early.c', 'entry.S']
 EARLY_FLAGS = ['-std=c11', '-marm', '-mcpu=cortex-a8', '-mfloat-abi=soft', '-mno-unaligned-access',
                '-Os', '-ffreestanding', '-fno-builtin', '-fno-unwind-tables',
@@ -24,6 +26,24 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def compass_carplay_variant(data):
+    """Retarget the obsolete 800-wide slot in the exact compass input.
+
+    All supported published installations use the other, 1024-wide slot
+    (d254d62...), which stays intact. Only the unused legacy digest and its
+    three-character diagnostic label change; executable code and layout do
+    not. This does not change SystemManager's size/CRC contract or disable
+    any dependency check. The original factory-compatible input stays pinned.
+    """
+    if hashlib.sha256(data).hexdigest() != COMPASS_EARLY_HELPER_PIN:
+        raise ValueError('CarPlay compass variant requires the exact pinned input')
+    label = b'PROCMAN_PROFILE 800\n'
+    if data.count(COMPASS_LEGACY_800_PROCMAN) != 1 or data.count(label) != 1:
+        raise ValueError('unexpected compass procman allowlist layout')
+    return data.replace(COMPASS_LEGACY_800_PROCMAN, COMPASS_CARPLAY_PROCMAN).replace(
+        label, b'PROCMAN_PROFILE CP1\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mu', choices=['0879', '0883'], required=True)
@@ -31,6 +51,8 @@ def main():
     parser.add_argument('--target-libc', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--compass-early-helper', type=Path, help='pinned external MU0883 compass helper')
+    parser.add_argument('--carplay-procman', action='store_true',
+                        help='select the verified CarPlay startup digest in the MU0883 compass helper')
     args = parser.parse_args()
     out = args.output.resolve()
     if out.exists() or out.is_relative_to(ROOT):
@@ -49,6 +71,10 @@ def main():
         actual = hashlib.sha256(compass_data).hexdigest()
         if actual != COMPASS_EARLY_HELPER_PIN:
             parser.error(f'{args.compass_early_helper}: SHA-256 {actual}, expected {COMPASS_EARLY_HELPER_PIN}')
+        if args.carplay_procman:
+            compass_data = compass_carplay_variant(compass_data)
+    elif args.carplay_procman:
+        parser.error('--carplay-procman requires --compass-early-helper')
     out.mkdir(parents=True)
     subprocess.run([sys.executable, ROOT / 'tools/build_overlay.py', '--mu', args.mu,
                     '--toolchain-bin', args.toolchain_bin.resolve(), '--output', out / 'overlay-source'],
@@ -140,6 +166,7 @@ def main():
             early.name: {'path': str(args.compass_early_helper.resolve()),
                          'sha256': COMPASS_EARLY_HELPER_PIN},
         }
+        report['compass_carplay_procman'] = args.carplay_procman
     (out / 'BUILD.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(outputs, indent=2))
 

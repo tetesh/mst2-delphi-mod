@@ -9,11 +9,13 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import struct
 import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from build import (AA_PROBE, AID10_480P_VIDEO_BACKEND, AID12_ID, ROOT, RUNTIME, load_profile,
+from build import (AA_PROBE, AID10_480P_VIDEO_BACKEND, AID12_ID, PROCMAN_CONFIG, ROOT, RUNTIME,
+                   check_carplay_selection, check_carplay_startup, load_profile,
                    select_video_backend, select_video_profile, sha, source_path, with_portable_hashes)
 
 RELEASE_DOCS = {
@@ -21,12 +23,15 @@ RELEASE_DOCS = {
     'RUNBOOK_RU.md': 'docs/ru/PROJECT-user-guide.md',
     'PROFILE_SCHEMA_EN.md': 'docs/en/PROJECT-profile-schema.md',
     'PROFILE_SCHEMA_RU.md': 'docs/ru/PROJECT-profile-schema.md',
+    'PROJECTION_SETTINGS_EN.md': 'docs/en/PROJECT-projection-settings.md',
+    'PROJECTION_SETTINGS_RU.md': 'docs/ru/PROJECT-projection-settings.md',
 }
 PROJECT_URL = 'https://github.com/tetesh/mst2-delphi-mod'
 VIDEO_ASSETS = frozenset(('/extbin/aavideo/test.ts', '/extbin/aavideo/test.meta'))
 AID12_LAUNCHERS = frozenset(('/extbin/apps/bin/AndroidAuto', '/extbin/apps/bin/Most'))
 AID12_ASSETS = frozenset(('/extbin/aavideo/test.ts', RUNTIME + '/aa-live-codec',
                           RUNTIME + '/runtime.pins.sh', AA_PROBE)) | AID12_LAUNCHERS
+CARPLAY_VIDEO_ASSETS = frozenset(('/extbin/apps/lib/libcp111-hooks.so',))
 INLINE_LINK = re.compile(r'\]\((?P<target><[^>\n]+>|[^\s()<>]+)')
 INSTALLER_FILES = {
     'delphi.sh': ('installer/delphi.sh', 0o755),
@@ -34,16 +39,7 @@ INSTALLER_FILES = {
     'installer/diagnostics-default.json': ('installer/diagnostics-default.json', 0o644),
     'installer/unpack_diagnostics.py': ('tools/unpack_diagnostics.py', 0o644),
 }
-CONFIG = b'''# install also performs supported upgrades; no shell expressions
-# actions: install, uninstall, rollback, status, collect
-action=install
-profile=auto
-# off: no automatic capture; basic: one snapshot; debug: observation window
-diagnostics=basic
-# Basic readiness ceiling, not a mandatory delay; debug recording window
-diagnostics_wait_sec=180
-diagnostics_duration_sec=180
-'''
+CONFIG = (ROOT / 'installer/config.ini').read_bytes()
 
 
 def encoded(value):
@@ -69,14 +65,56 @@ def read_verified(root, relative, mode=None, digest=None):
     return data
 
 
-def release_docs(version, docs_dir):
+MANUAL_CARPLAY_DOC = b"""# Manual CarPlayLauncher
+
+The optional ELF launcher is stored in `profiles/<profile>/manual/`. It requires
+explicit absolute paths to a CarPlay executable and to a compatible hook library.
+Use `--check` to check file access without launching. For a manually managed test
+session, use `--launch` with the same paths and any CarPlay arguments.
+
+The launcher sets `LD_PRELOAD` for the process it executes. It writes no files and
+has no connection to the service supervisor. Use it only when you already control
+the lifecycle of the CarPlay process being tested. File checks do not verify hook
+compatibility. Manual runtime on the physical HU and the MU0883 CarPlay ABI have
+not been validated.
+"""
+
+
+def manual_carplay_entries(profiles, launcher):
+    data = read_verified(launcher.parent.resolve(), launcher.name, mode=0o755)
+    if len(data) < 52 or not data.startswith(b'\x7fELF\x01\x01\x01'):
+        raise ValueError('manual CarPlay launcher must be a little-endian ELF32')
+    kind, machine, _, _, offset, _, _, _, entry_size, count = struct.unpack_from('<HHIIIIIHHH', data, 16)
+    if (kind not in (2, 3) or machine != 40 or entry_size != 32 or offset < 52
+            or not count or offset + count * entry_size > len(data)):
+        raise ValueError('manual CarPlay launcher must be an ARM ELF executable')
+    interpreter = b'/usr/lib/ldqnx.so.2\0'
+    for header in range(offset, offset + count * entry_size, entry_size):
+        segment, start, _, _, length = struct.unpack_from('<IIIII', data, header)
+        if segment == 3 and length == len(interpreter) and data[start:start + length] == interpreter:
+            break
+    else:
+        raise ValueError('manual CarPlay launcher must use the QNX native ELF loader')
+    return {
+        f'profiles/{identifier}/manual/CarPlayLauncher': (data, 0o755)
+        for identifier in profiles
+    }
+
+
+def release_docs(version, docs_dir, *, carplay=False):
+    sources = dict(RELEASE_DOCS)
+    if carplay:
+        sources.update({
+            'EXPERIMENTAL_CARPLAY_RU.md': f'docs/ru/PROJECT-release-{version}.md',
+            'RELEASE_NOTES_EN.md': f'docs/en/PROJECT-release-{version}.md',
+        })
     if docs_dir is not None:
         root = docs_dir.resolve()
-        return {name: read_verified(root, name) for name in RELEASE_DOCS}
+        return {name: read_verified(root, name) for name in sources}
     if tuple(map(int, version.split('.'))) < (0, 0, 3):
         raise ValueError('a package older than the first public release requires --docs-dir with the original package documents')
 
-    local_names = {source: name for name, source in RELEASE_DOCS.items()}
+    local_names = {source: name for name, source in sources.items()}
 
     def relocate(match, source):
         target = urlsplit(match['target'].removeprefix('<').removesuffix('>'))
@@ -91,7 +129,7 @@ def release_docs(version, docs_dir):
         return '](' + destination + trailing
 
     docs = {}
-    for name, source in RELEASE_DOCS.items():
+    for name, source in sources.items():
         markdown = read_verified(ROOT, source).decode('utf-8')
         docs[name] = INLINE_LINK.sub(lambda match: relocate(match, source), markdown).encode('utf-8')
     return docs
@@ -100,6 +138,10 @@ def release_docs(version, docs_dir):
 def video_asset_overrides(profile, alternate, video):
     candidate = {item['path']: item['sha256'] for item in alternate['files']}
     assets = AID12_ASSETS if video == AID12_ID else VIDEO_ASSETS
+    if video == AID12_ID:
+        cp_paths = candidate.keys() & CARPLAY_VIDEO_ASSETS
+        if cp_paths:
+            assets |= CARPLAY_VIDEO_ASSETS
     deactivate = set(profile.get('deactivate_paths', []))
     if video == AID12_ID:
         deactivate -= AID12_LAUNCHERS
@@ -129,14 +171,18 @@ def diagnostics_manifest(identifier, profile_dir, defaults):
     return data if data is not None else encoded(manifest)
 
 
-def verified_build(identifier, output, binding, components, profile, cm_owner=None):
+def verified_build(identifier, output, binding, components, profile, cm_owner=None, *, experimental_carplay111=False):
     receipt = json.loads(read_verified(output, 'BUILD_COMPARISON.json'))
     if receipt.get('pass') is not True or receipt.get('profile_id') != identifier:
         raise ValueError(f'expected passing build verification for {identifier}: {output}')
+    if receipt.get('experimental_carplay111', False) is not experimental_carplay111:
+        raise ValueError(f'{identifier}: package and build must agree on --experimental-carplay111')
     hashes = receipt.get('portable_hashes')
     if hashes is not None and not isinstance(receipt.get('video_profile'), str):
         raise ValueError(f'{identifier}: portable build report has no explicit video profile')
     video = select_video_profile(binding, receipt.get('video_profile'))
+    if experimental_carplay111:
+        check_carplay_selection(identifier, video, portable=hashes is not None)
     if video == AID12_ID and hashes is None:
         raise ValueError(f'{identifier}: AID 12 requires a portable build')
     if receipt.get('video_backend') != select_video_backend(binding, video, portable=hashes is not None):
@@ -144,11 +190,14 @@ def verified_build(identifier, output, binding, components, profile, cm_owner=No
     expected_owner = cm_owner if hashes is not None else None
     if receipt.get('cm_owner_recovery') != expected_owner:
         raise ValueError(f'{identifier}: build does not match the adapter MOST recovery backend')
-    deployed = (with_portable_hashes(profile, hashes, expected_owner, video_profile=video)
+    deployed = (with_portable_hashes(profile, hashes, expected_owner, video_profile=video,
+                                     experimental_carplay111=experimental_carplay111)
                 if hashes is not None else profile)
     for item in deployed['files']:
         relative = relative_path(item['path'].lstrip('/'))
-        read_verified(output, f'runtime-tree/{relative}', int(item['mode'], 8), item['sha256'])
+        data = read_verified(output, f'runtime-tree/{relative}', int(item['mode'], 8), item['sha256'])
+        if item['path'] == PROCMAN_CONFIG:
+            check_carplay_startup(data, experimental_carplay111)
     helpers = {name: read_verified(output, f'installer/{name}', digest=digest)
                for name, digest in components['installer'].items()}
     return video, hashes, deployed, helpers
@@ -157,6 +206,10 @@ def verified_build(identifier, output, binding, components, profile, cm_owner=No
 def build_entries(args):
     files = {}
     dirs = {}
+    experimental_carplay111 = getattr(args, 'experimental_carplay111', False)
+    launcher = getattr(args, 'manual_carplay_launcher', None)
+    if experimental_carplay111 and launcher is not None:
+        raise ValueError('--experimental-carplay111 cannot be combined with a manual launcher')
 
     def add(name, data, mode):
         if name in files or name in dirs:
@@ -175,7 +228,7 @@ def build_entries(args):
         add(dest, read_verified(ROOT, source), mode)
     defaults = json.loads(files['installer/diagnostics-default.json'][0])
     add('release.json', encoded({'version': args.version}), 0o644)
-    for name, data in release_docs(args.version, args.docs_dir).items():
+    for name, data in release_docs(args.version, args.docs_dir, carplay=experimental_carplay111).items():
         add('docs/' + name, data, 0o644)
 
     profiles = {}
@@ -201,7 +254,7 @@ def build_entries(args):
         builds = {}
         for output in outputs:
             video, hashes, deployed, current = verified_build(identifier, output, binding, components, profile,
-                                                               cm_owner)
+                                                               cm_owner, experimental_carplay111=experimental_carplay111)
             if video in builds:
                 raise ValueError(f'{identifier}: duplicate build for video profile {video}')
             builds[video] = (output, hashes, deployed)
@@ -262,9 +315,15 @@ def build_entries(args):
             dirs[name] = int(directory['mode'], 8)
     for name, data in installer.items():
         add(f'installer/{name}', data, 0o755)
+    if launcher is not None:
+        for name, (data, mode) in manual_carplay_entries(profiles, launcher).items():
+            add(name, data, mode)
+        add('docs/CARPLAY_LAUNCHER.md', MANUAL_CARPLAY_DOC, 0o644)
     if includes_widget_font:
         add('docs/WIDGET_FONT_LICENSE.txt', read_verified(ROOT, 'src/video/codec/widget_font.LICENSE'), 0o644)
-    config = CONFIG.replace(b'profile=auto\n', b'profile=auto\nvideo_profile=auto\n', 1) if portable_build else CONFIG
+    config = CONFIG
+    if experimental_carplay111:
+        config = config.replace(b'diagnostics=basic\n', b'diagnostics=debug\n', 1)
     add('config.ini', config, 0o644)
 
     hashes = {name: hashlib.sha256(files[name][0]).hexdigest() for name in sorted(files)}
@@ -273,6 +332,8 @@ def build_entries(args):
     if portable_build:
         manifest['video_profiles'] = video_profiles
         manifest['video_profile_choices'] = video_choices
+    if experimental_carplay111:
+        manifest['experimental_carplay111'] = True
     add('MANIFEST.json', encoded(manifest), 0o644)
     hashes['MANIFEST.json'] = hashlib.sha256(files['MANIFEST.json'][0]).hexdigest()
     add('SHA256SUMS', ''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode(), 0o644)
@@ -341,8 +402,12 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', nargs=2, action='append', required=True, metavar=('PROFILE', 'BUILD_DIR'))
     parser.add_argument('--zip-date', type=zip_date, required=True, help='fixed YYYY-MM-DD member timestamp')
-    parser.add_argument('--docs-dir', type=Path, help='override docs/en and docs/ru with four archived guides')
+    parser.add_argument('--docs-dir', type=Path, help='use archived bundled Markdown filenames (six common, eight with CarPlay)')
     parser.add_argument('--reference', type=Path, help='require byte equality against a local accepted ZIP')
+    parser.add_argument('--manual-carplay-launcher', type=Path,
+                        help='bundle an optional QNX ELF launcher as a manual file for each selected profile')
+    parser.add_argument('--experimental-carplay111', action='store_true',
+                        help='package experimental CarPlay for all selected HU and AID builds')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:

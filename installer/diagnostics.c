@@ -20,6 +20,7 @@
 #include "sha256.h"
 #include "../src/common/aa_debug_timing.h"
 #include "../src/common/recovery_fault_file.h"
+#include "../src/common/cp111_media_diagnostic_format.h"
 
 enum {
     MIB = 1024 * 1024, PATH_CAP = 1024, SOURCE_PATH_CAP = 192,
@@ -35,6 +36,28 @@ static const char failed[] = "COLLECT_FAILED";
 static const char *const files[] = {
     ".owner", "bundle.bin", "index.json", "complete.tmp", "complete.json"
 };
+
+struct recovery_source {
+    const char *path, *id;
+    const char *slots[2];
+    const char *component_prefix;
+};
+
+static const struct recovery_source recovery_sources[] = {
+    {AA_RECOVERY_FAULT_SOURCE, "previous-recovery",
+     {AA_RECOVERY_FAULT_SLOT_0, AA_RECOVERY_FAULT_SLOT_1}, NULL},
+    {AA_RECOVERY_FAULT_DIRECTORY "/carplay-fault.latest", "carplay-first-fault",
+     {"carplay-fault-0.txt", "carplay-fault-1.txt"}, "component=carplay111 boot="},
+};
+
+static const struct recovery_source *recovery_source_for(const char *path)
+{
+    for (size_t i = 0; path && i < sizeof(recovery_sources) / sizeof(*recovery_sources); ++i) {
+        if (!strcmp(path, recovery_sources[i].path))
+            return &recovery_sources[i];
+    }
+    return NULL;
+}
 
 enum SourceStatus { OK, MISSING, BINDING_UNAVAILABLE, READ_ERROR, OVERSIZE, UNSTABLE, RUN_LIMIT };
 static const char *const source_status[] = {
@@ -186,7 +209,7 @@ static int read_source(const Json *json, int node, Profile *profile)
     uint64_t bound;
     size_t i;
     Source *source;
-    int recovery = path && !strcmp(path, AA_RECOVERY_FAULT_SOURCE);
+    const struct recovery_source *recovery = recovery_source_for(path);
     if (profile->sources_count == MAX_SOURCES || !safe_name(id) || !safe_name(group) ||
         (!recovery && !safe_source_path(path, 0)) || (!profile->boot_path[0] && strstr(path, "{boot}")) ||
         !level || (strcmp(level, "basic") && strcmp(level, "debug")) ||
@@ -200,7 +223,7 @@ static int read_source(const Json *json, int node, Profile *profile)
     if (!json_bool(json, json_get(json, node, "required"), &source->required) ||
         !json_bool(json, json_get(json, node, "fault_trigger"), &source->fault_trigger))
         return 0;
-    if (recovery && (strcmp(id, "previous-recovery") || strcmp(level, "basic") ||
+    if (recovery && (strcmp(id, recovery->id) || strcmp(level, "basic") ||
         strcmp(batch, "event") || bound != AA_RECOVERY_FAULT_LIMIT || source->required ||
         source->fault_trigger))
         return 0;
@@ -386,12 +409,12 @@ static ssize_t read_retry(int fd, void *data, size_t count)
     return got;
 }
 
-/* A single virtual source permits only the mod's two historical journal slots.
-   Their checksums and sequence select one complete record across reboot. */
-static void load_recovery_sample(Capture *capture, Sample *sample)
+/* Each known virtual source permits exactly its own two historical journal
+   slots. Checksums and sequence select one complete record across reboot. */
+static void load_recovery_sample(Capture *capture, Sample *sample,
+                                 const struct recovery_source *source)
 {
     const char *root = capture->options->root;
-    const char *const slots[] = {AA_RECOVERY_FAULT_SLOT_0, AA_RECOVERY_FAULT_SLOT_1};
     char persist[PATH_CAP], directory[PATH_CAP];
     struct stat info;
     sample->status = READ_ERROR;
@@ -420,11 +443,11 @@ static void load_recovery_sample(Capture *capture, Sample *sample)
     }
     uint64_t newest = 0;
     int error = ENOENT;
-    for (unsigned i = 0; i < sizeof(slots) / sizeof(*slots); ++i) {
+    for (unsigned i = 0; i < sizeof(source->slots) / sizeof(*source->slots); ++i) {
         char path[PATH_CAP];
         unsigned char record[AA_RECOVERY_FAULT_LIMIT];
         uint64_t sequence = 0;
-        if (!join(path, directory, slots[i])) {
+        if (!join(path, directory, source->slots[i])) {
             error = ENAMETOOLONG;
             continue;
         }
@@ -432,6 +455,15 @@ static void load_recovery_sample(Capture *capture, Sample *sample)
         if (!bytes) {
             if (errno != ENOENT) error = errno;
             continue;
+        }
+        if (source->component_prefix) {
+            size_t prefix = strlen(source->component_prefix);
+            size_t body = sizeof(AA_RECOVERY_FAULT_HEADER) - 1 + 17;
+            if (bytes < body + prefix ||
+                memcmp(record + body, source->component_prefix, prefix)) {
+                error = EINVAL;
+                continue;
+            }
         }
         if (sequence > newest) {
             newest = sequence;
@@ -470,11 +502,29 @@ static int verify_sample(int fd, off_t start, const unsigned char *data, size_t 
     return 1;
 }
 
+static int sealed_diagnostic_complete(const unsigned char *data, size_t bytes,
+                                     const char *prefix, size_t limit)
+{
+    const size_t header = strlen(prefix);
+    const size_t suffix = CP111_MEDIA_DIAGNOSTIC_CRC_BYTES;
+    uint64_t expected;
+    if (bytes < header + suffix || bytes > limit ||
+        memcmp(data, prefix, header) || data[bytes - 1] != '\n')
+        return 0;
+    const size_t body = bytes - suffix;
+    return !memcmp(data + body, CP111_MEDIA_DIAGNOSTIC_CRC_PREFIX,
+                   sizeof(CP111_MEDIA_DIAGNOSTIC_CRC_PREFIX) - 1) &&
+           aa_recovery_fault_hex(data + body + sizeof(CP111_MEDIA_DIAGNOSTIC_CRC_PREFIX) - 1,
+                                 8, &expected) &&
+           aa_recovery_fault_crc(data, body) == expected;
+}
+
 static void load_sample(Capture *capture, const char *logical_path, size_t bound,
                         int tail, Sample *sample)
 {
-    if (!strcmp(logical_path, AA_RECOVERY_FAULT_SOURCE)) {
-        load_recovery_sample(capture, sample);
+    const struct recovery_source *recovery = recovery_source_for(logical_path);
+    if (recovery) {
+        load_recovery_sample(capture, sample, recovery);
         return;
     }
     struct stat expected, opened, checked;
@@ -556,6 +606,13 @@ check:
     }
     if (!same_snapshot(&opened, &checked) || source_stat(capture, path, &checked) != 0 ||
         !same_snapshot(&opened, &checked))
+        goto unstable;
+    if ((!strcmp(logical_path, CP111_MEDIA_DIAGNOSTIC_PATH) &&
+         (sample->status != OK || !sealed_diagnostic_complete(capture->buffer, sample->bytes,
+              CP111_MEDIA_DIAGNOSTIC_HEADER, CP111_MEDIA_DIAGNOSTIC_LIMIT))) ||
+        (!strcmp(logical_path, "/dev/shmem/cp111-flow.status") &&
+         (sample->status != OK || !sealed_diagnostic_complete(capture->buffer, sample->bytes,
+              "CP111_FLOW_1\n", 2048u))))
         goto unstable;
     goto done;
 unstable:

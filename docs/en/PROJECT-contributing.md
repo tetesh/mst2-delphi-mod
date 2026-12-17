@@ -1,5 +1,7 @@
 # Contributor guide
 
+Start with the [developer workflow](PROJECT-developer-workflow.md) for a current-profile build, a new HU identity, a new MU adapter and the required inventory updates.
+
 ## Choose the scope
 
 **New profile preparation is experimental.** An activator backup and firmware image are investigation inputs, not an automatic port. Expect source adaptation for a new software version or variant; MU0883 required version-specific code and bindings. An existing adapter may be reused only after comparison and validation. See the [porting walkthrough](HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md).
@@ -44,6 +46,8 @@ From the project directory, examples of available host checks are:
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/installer
 python3 -B -m unittest discover -s tests/video
+python3 -B -m unittest discover -s tests -p test_build_release.py
+python3 -B tests/carplay/run_host.py
 python3 -B tests/aa_media/run_native_checks.py --output /output/aa-media-checks
 sh tests/video/run_transport.sh /output/transport-test
 ```
@@ -54,6 +58,7 @@ Use the documented command/input requirements in the [AA/media guide](HU-MST2-De
 |---|---|
 | Identity/profile selection | `tests/installer/test_identity_policy.py`; synthetic EU and converted-region facts with matching/rejected component maps |
 | Installation/backup/removal | `tests/installer/test_engine.py`, `test_package_io.py` and `test_diagnostics.py` |
+| CarPlay offer, receiver, metadata or guidance | `tests/carplay/run_host.py`; offer tests require macOS CoreFoundation and are skipped elsewhere |
 | AA protocol, focus, credits or artwork | `tests/aa_media/run_native_checks.py` and its host C fixtures |
 | TS/MOST framing and timing | `tests/video/run_transport.sh` and `test_transport.c` |
 | Java integration/artifact assembly | `tests/navigation/test_java_rebuild.py` with the documented external API inputs |

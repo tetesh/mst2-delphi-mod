@@ -43,7 +43,7 @@
       "path": "/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so",
       "payload": "payload/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so",
       "mode": "0644",
-      "sha256": "48798f5ea539fafae8f4b74a4af7a39ac559c0deb1ed57a4ac080a6a59ca0294",
+      "sha256": "5ce86110bfce98a2a44d106ea40c23af5e5672b912247f6da668d7783ecc66d7",
       "description": "ClusterServices media and artwork preload"
     },
     {
@@ -162,7 +162,7 @@
       "path": "/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "payload": "payload/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar",
       "mode": "0755",
-      "sha256": "b6d859c19c5cebd6500c42031420423f87ad8c9d5c10ebcc2f4c7b7e62718703",
+      "sha256": "8b62662ccdb6bdf957360dc6ee21da203e1e94b896a3db6e99c2441d09856922",
       "description": "NavSD Java map, navigation, media and artwork classes"
     },
     {
@@ -197,7 +197,7 @@
       "path": "/ffs/sbin/navsd-cold-early",
       "payload": "payload/ffs/sbin/navsd-cold-early",
       "mode": "0755",
-      "sha256": "89c7f3612bd6133a73337031fc9f34d7730802dfe6478a3f3d390332f29ac141",
+      "sha256": "61f95232538ae5e2ce5c98818359960581de6ed65a467849c8196951796b1b93",
       "description": "Proven pre-service runtime helper"
     },
     {
@@ -226,7 +226,7 @@
       "path": "/ffs/etc/procman_core.cfg",
       "payload": "payload/ffs/etc/procman_core.cfg",
       "mode": "0444",
-      "sha256": "d254d62ce23913420b3521cedc36c9812c04974429e1056365d59ba0b31a124c",
+      "sha256": "effc5eb55e654be4a228848483915b8a33e2a9f08d2556fcd8d5246252c8bb44",
       "description": "Pinned hardware video configuration",
       "systemmanager": {
         "size": 5315,
@@ -261,7 +261,7 @@
       "path": "/extbin/apps/bin/ClusterServices",
       "payload": "payload/extbin/apps/bin/ClusterServices",
       "mode": "0755",
-      "sha256": "77a0c7d4900cddd4ea092eb9acf5e8dd5481a35088de0092fb23987b279cacd9",
+      "sha256": "b884cd0ee6595884617d4082202aff933630b79aa35d5aeb11e0ec75a3b6de27",
       "description": "ClusterServices runtime launcher"
     },
     {

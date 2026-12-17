@@ -44,4 +44,5 @@ jobs:
           python3 -B -m unittest discover -s tests/installer
           python3 -B -m unittest discover -s tests/video
           python3 -B -m unittest discover -s tests/aa_media
+          python3 -B tests/carplay/run_host.py
           sh tests/video/run_transport.sh "$RUNNER_TEMP/mst2-transport-test"

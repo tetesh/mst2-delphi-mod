@@ -88,42 +88,52 @@ static uint32_t be32(const uint8_t *p)
     { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
            | ((uint32_t)p[2] << 8) | p[3]; }
 
-/* JPEG: SOI then marker walk until SOF0/SOF1/SOF2 (baseline/extended/
- * progressive — all decodable by stock libjpeg). Rejects arithmetic/other
- * SOFs, malformed segment lengths, and truncation. Bounded scan.       */
-static art_result_t jpeg_dims(const uint8_t *b, uint32_t n,
-                              uint32_t *w, uint32_t *h)
+/* Walk segments and entropy markers in the accepted input, including
+ * additional progressive scans. APP segments may contain embedded JPEGs.
+ * Skip them by length so their EOI cannot terminate the main image. */
+static art_result_t jpeg_check(const uint8_t *b, uint32_t n)
 {
-    if (n < 6 || b[0] != 0xFF || b[1] != 0xD8 || b[2] != 0xFF)
-        return ART_ERR_SIGNATURE;
-    uint32_t pos = 2, limit = n < ART_JPEG_SOF_SCAN ? n : ART_JPEG_SOF_SCAN;
-    while (pos + 4 <= limit) {
-        if (b[pos] != 0xFF) return ART_ERR_SIGNATURE;  /* not a marker */
-        uint8_t m = b[pos + 1];
-        if (m == 0xD8 || m == 0xD9 || m == 0x01 ||
-            (m >= 0xD0 && m <= 0xD7)) { pos += 2; continue; } /* no len */
-        if (m == 0x00) { pos += 2; continue; }               /* stuffed */
-        if (m == 0xFF) { pos += 1; continue; }               /* pad fill */
-        uint32_t seg = be16(b + pos + 2);
-        if (seg < 2) return ART_ERR_MALFORMED;
-        if (m >= 0xC0 && m <= 0xC2) {                        /* SOF0/1/2 */
-            if (pos + 9 > n) return ART_ERR_TRUNCATED;
-            *h = be16(b + pos + 5);
-            *w = be16(b + pos + 7);
-            if (!*w || !*h || *w > ART_MAX_DIM || *h > ART_MAX_DIM ||
-                (uint64_t)(*w) * *h > ART_MAX_PIXELS)
-                return ART_ERR_DIMENSIONS;
-            return ART_OK;
-        }
-        /* SOF family C0..CF except C4 (DHT, harmless): unsupported encodings
-         * (lossless C3/C7, arithmetic C9/CC, hierarchic C5/C6...) → reject.
-         * Other markers (APPn, DQT, SOS...) are walked normally.         */
-        if (m >= 0xC0 && m <= 0xCF && m != 0xC4)
+    uint32_t pos = 2;
+    unsigned components = 0;
+    int scan = 0, saw_scan = 0;
+    while (pos < n) {
+        if (scan) {
+            while (pos < n && b[pos] != 0xff) ++pos;
+        } else if (b[pos] != 0xff) {
             return ART_ERR_SIGNATURE;
-        pos += 2 + seg;                    /* next segment */
+        }
+        while (pos < n && b[pos] == 0xff) ++pos;
+        if (pos == n) break;
+        unsigned marker = b[pos++];
+        if (marker == 0xd9)
+            return saw_scan ? ART_OK : components ? ART_ERR_JPEG_SOS : ART_ERR_JPEG_SOF;
+        if (marker == 0x01 || (scan && (marker == 0 || (marker >= 0xd0 && marker <= 0xd7))))
+            continue;
+        if (marker == 0 || marker == 0xd8 || (marker >= 0xd0 && marker <= 0xd7))
+            return ART_ERR_SIGNATURE;
+        if (n - pos < 2) return ART_ERR_SEGMENT;
+        uint32_t seg = be16(b + pos);
+        if (seg < 2 || seg > n - pos) return ART_ERR_SEGMENT;
+        if (marker >= 0xc0 && marker <= 0xc2) {
+            if (seg < 8 || components) return ART_ERR_SEGMENT;
+            components = b[pos + 7];
+            if (!components || seg != 8 + 3 * components) return ART_ERR_SEGMENT;
+            unsigned h = be16(b + pos + 3), w = be16(b + pos + 5);
+            if (!w || !h || w > ART_MAX_DIM || h > ART_MAX_DIM || w * h > ART_MAX_PIXELS)
+                return ART_ERR_DIMENSIONS;
+        } else if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4) {
+            return ART_ERR_JPEG_SOF;
+        }
+        if (marker == 0xda) {
+            if (!components) return ART_ERR_JPEG_SOF;
+            if (seg < 8 || !b[pos + 2] || b[pos + 2] > components ||
+                seg != 6u + 2u * b[pos + 2]) return ART_ERR_SEGMENT;
+            saw_scan = 1;
+        }
+        scan = marker == 0xda || (scan && marker == 0xdc);
+        pos += seg;
     }
-    /* EOI without SOF = headerless — decoder would fail; reject closed */
-    return ART_ERR_TRUNCATED;
+    return saw_scan ? ART_ERR_JPEG_EOI : components ? ART_ERR_JPEG_SOS : ART_ERR_JPEG_SOF;
 }
 
 /* PNG: signature + first chunk must be IHDR (len 13) with bounded dims,
@@ -152,7 +162,7 @@ static art_result_t png_dims(const uint8_t *b, uint32_t n,
         return ART_ERR_MALFORMED;
     /* IEND trailer within last 13 bytes */
     if (memcmp(b + n - 12, iend, 8) && memcmp(b + n - 13, iend, 8))
-        return ART_ERR_TRUNCATED;
+        return ART_ERR_PNG_IEND;
     return ART_OK;
 }
 
@@ -162,14 +172,39 @@ static art_result_t png_dims(const uint8_t *b, uint32_t n,
 art_result_t art_check_image(const uint8_t *b, uint32_t len,
                              art_format_t *fmt_out)
 {
+    if (!len) return ART_ERR_ABSENT;
+    if (len > ART_MAX_INPUT_BYTES) return ART_ERR_OVERSIZE;
     art_format_t f = art_probe_head(b, len);
     uint32_t w = 0, h = 0;
     art_result_t r;
-    if (f == ART_FMT_JPEG)      r = jpeg_dims(b, len, &w, &h);
+    if (f == ART_FMT_JPEG) r = jpeg_check(b, len);
     else if (f == ART_FMT_PNG)  r = png_dims(b, len, &w, &h);
     else return ART_ERR_SIGNATURE;
     if (r == ART_OK && fmt_out) *fmt_out = f;
     return r;
+}
+
+art_result_t art_check_publishable(const uint8_t *b, uint32_t n, art_format_t *fmt_out)
+{
+    art_format_t format;
+    art_result_t result = art_check_image(b, n, &format);
+    if (result != ART_OK) return result;
+    if (format == ART_FMT_PNG) {
+        unsigned offset = 8;
+        int ended = 0;
+        while (n - offset >= 12) {
+            uint32_t len = be32(b + offset);
+            if (len > n - offset - 12) return ART_ERR_SEGMENT;
+            if (art_crc32(b + offset + 4, len + 4) != be32(b + offset + 8 + len))
+                return ART_ERR_PNG_CRC;
+            ended = !memcmp(b + offset + 4, "IEND", 4) && !len;
+            offset += len + 12;
+            if (ended) break;
+        }
+        if (!ended || offset != n) return ART_ERR_PNG_IEND;
+    }
+    if (fmt_out) *fmt_out = format;
+    return ART_OK;
 }
 
 art_result_t art_validate_full(art_item_t *it)
@@ -179,7 +214,9 @@ art_result_t art_validate_full(art_item_t *it)
     if (r != ART_OK) {
         if (r == ART_ERR_SIGNATURE)  STAT_ADD(stats.rejected_signature, 1);
         if (r == ART_ERR_DIMENSIONS) STAT_ADD(stats.rejected_dimensions, 1);
-        if (r == ART_ERR_TRUNCATED)  STAT_ADD(stats.rejected_truncated, 1);
+        if (r == ART_ERR_TRUNCATED || r == ART_ERR_SEGMENT || r == ART_ERR_JPEG_SOF ||
+            r == ART_ERR_JPEG_SOS || r == ART_ERR_JPEG_EOI || r == ART_ERR_PNG_IEND)
+            STAT_ADD(stats.rejected_truncated, 1);
         return r;
     }
     it->crc32 = art_crc32(it->bytes, it->len);  /* digest AFTER validation */

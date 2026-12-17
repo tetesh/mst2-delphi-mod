@@ -74,7 +74,7 @@ public final class NavSession implements DSIBAPListener {
   selectedRg=-1;lastSelect="none";sourceAvailable=sourceStreaming=sourceCapable=sourceTemporary=false;
   sourceToken=0;
  }
- public String diagnostic(){return new StringBuffer(source.diagnostic()).append(" selectedRg=").append(selectedRg).append(" lastSelect=").append(lastSelect).toString();}
+ public String diagnostic(){String base=new StringBuffer(source.diagnostic()).append(" selectedRg=").append(selectedRg).append(" lastSelect=").append(lastSelect).toString();return guidance==null?base:new StringBuffer(base).append(" ").append(guidance.diagnostic()).toString();}
  /** Accepted local presentation intent, NOT proof of remote MAP/Connect.
   * Both the trial timer and SetGet must enter here on the owner thread.
   * The transport still validates its fresh nonce-bound source record.

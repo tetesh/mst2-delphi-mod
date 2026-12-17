@@ -1,8 +1,13 @@
 # Документация Delphi MST2 STD2Plus и AID
 
+[Как устроена интеграция CarPlay](PROJECT-carplay-internals.md).
+
+[Маршрут разработчика: сборка, новый профиль и адаптер](PROJECT-developer-workflow.md).
+
 ## Установка и совместимость
 
 - [Матрица совместимости по ГУ, AID и версии мода](PROJECT-compatibility-matrix.md)
+- [CarPlay на Delphi MST2](PROJECT-carplay.md)
 - [Установка, обновление, удаление и диагностика](PROJECT-user-guide.md)
 - [Заметки о выпуске 0.0.7](PROJECT-release-0.0.7.md)
 - [Изменения в 0.0.6](PROJECT-release-0.0.6.md)

@@ -86,6 +86,10 @@ static int procman_profile(const char *path,const struct early_dep *dep){
    record("PROCMAN_PROFILE 1024\n");
    return 1;
   }
+  if(equal(sum,EARLY_PROCMAN_CARPLAY_SHA)){
+   record("PROCMAN_PROFILE CARPLAY\n");
+   return 1;
+  }
  }
  record("PROCMAN_PROFILE REFUSED\n");
  return 0;

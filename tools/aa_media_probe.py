@@ -5,7 +5,7 @@ import runpy
 import struct
 
 from aa_media_inputs import AA, COMMON, LAUNCHERS, MEDIA, RUNTIME, digest
-from build_video import DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
+from build_video import DEFAULT_VIDEO_BACKEND, AID10_480P_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
 
 
 NATIVE = AA / 'probe/native'
@@ -129,7 +129,8 @@ def generate_headers(out, oem, profile_dir, reference, toolchain, speed_limit_ov
 
 
 def build_probe(output, oem, profile_dir, reference, toolchain, video_backend=DEFAULT_VIDEO_BACKEND,
-                *, speed_limit_overlay=False, without_speed_limit=False):
+                *, speed_limit_overlay=False, without_speed_limit=False,
+                experimental_aa_cluster_turn_card=False):
     out = output / 'probe-build'
     out.mkdir()
     generate_headers(out, oem, profile_dir, reference, toolchain, speed_limit_overlay=speed_limit_overlay)
@@ -141,6 +142,10 @@ def build_probe(output, oem, profile_dir, reference, toolchain, video_backend=DE
                      *VIDEO_BACKEND_FLAGS[video_backend],
                      '-I', out, '-I', NATIVE, '-I', AA_COMMON, '-I', COMMON, '-I', GUIDANCE, '-I', MODERN,
                      '-I', LAUNCHERS, '-DAA_OEM_PROFILE=1', '-I', MEDIA]
+    # Compatibility CLI switch retained for older build recipes. Runtime
+    # settings now select the offered capability on either AID video profile.
+    if experimental_aa_cluster_turn_card:
+        profile_flags += ['-DAA_CLUSTER_TURN_CARD=1']
     c_sources = [NATIVE / name for name in ('probe.c', 'discovery.c', 'marshal.c', 'callback.c', 'session.c')]
     c_sources += [LAUNCHERS / 'sha256.c', NATIVE / 'lc.c', INPUT / 'live_source.c',
                   INPUT / 'r14_source_core.c', COMMON / 'bounded_ring.c']

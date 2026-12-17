@@ -14,6 +14,7 @@
 
 #include "identity_match.h"
 #include "sha256.h"
+#include "../src/common/projection_settings.h"
 
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
@@ -885,61 +886,81 @@ static int parse_seconds(const char *text, unsigned *seconds)
     return 1;
 }
 
-static int read_config(const char *path)
+typedef struct {
+    const char *action, *profile, *diagnostics, *wait_text, *duration_text, *video;
+} Config;
+
+static int config_key(void *context, const char *key, const char *value)
 {
-    char buffer[4096], *line, *next;
-    const char *action = NULL, *profile = NULL, *diagnostics = NULL;
-    const char *wait_text = NULL, *duration_text = NULL, *video = NULL;
+    Config *config = context;
+    size_t i;
+    const struct {
+        const char *key;
+        const char **value;
+    } fields[] = {
+        {"action", &config->action}, {"profile", &config->profile},
+        {"diagnostics", &config->diagnostics}, {"video_profile", &config->video},
+        {"diagnostics_wait_sec", &config->wait_text},
+        {"diagnostics_duration_sec", &config->duration_text}
+    };
+    for (i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        if (!strcmp(key, fields[i].key)) {
+            if (*fields[i].value)
+                return 0;
+            *fields[i].value = value;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* This normalized file is private scratch under the new SD run directory.
+ * The engine revalidates it before obtaining an install lock. */
+static int write_settings(const char *path, const struct projection_settings *settings)
+{
+    char content[PROJECTION_SETTINGS_SERIALIZED_SIZE], checked[sizeof(content)];
+    size_t length;
+    int fd, n = projection_settings_serialize(settings, content, sizeof(content));
+    if (n < 0 || !safe_parents(path))
+        return 0;
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return 0;
+    return sync_close(fd, write_all(fd, content, (size_t)n)) &&
+           read_text(path, checked, sizeof(checked), &length) &&
+           length == (size_t)n && !memcmp(checked, content, length);
+}
+
+static int read_config(const char *path, const char *settings_path)
+{
+    char buffer[PROJECTION_SETTINGS_LIMIT + 1], reason[128];
+    struct projection_settings settings;
+    Config config = {0};
     unsigned wait = 180, duration = 180;
     size_t length;
     if (!safe_parents(path) || !read_text(path, buffer, sizeof(buffer), &length))
         return error("CONFIG_READ", path);
-    for (line = buffer; line; line = next) {
-        char *value;
-        size_t used;
-        next = strchr(line, '\n');
-        if (next)
-            *next++ = '\0';
-        used = strlen(line);
-        if (used && line[used - 1] == '\r')
-            line[used - 1] = '\0';
-        if (!*line || *line == '#' || *line == ';')
-            continue;
-        value = strchr(line, '=');
-        if (!value)
-            return error("CONFIG_DUPLICATE_OR_UNKNOWN", path);
-        *value++ = '\0';
-        if (!strcmp(line, "action") && !action)
-            action = value;
-        else if (!strcmp(line, "profile") && !profile)
-            profile = value;
-        else if (!strcmp(line, "video_profile") && !video)
-            video = value;
-        else if (!strcmp(line, "diagnostics") && !diagnostics)
-            diagnostics = value;
-        else if (!strcmp(line, "diagnostics_wait_sec") && !wait_text)
-            wait_text = value;
-        else if (!strcmp(line, "diagnostics_duration_sec") && !duration_text)
-            duration_text = value;
-        else
-            return error("CONFIG_DUPLICATE_OR_UNKNOWN", path);
-    }
-    if (!action || (strcmp(action, "install") && strcmp(action, "uninstall") &&
-                    strcmp(action, "rollback") && strcmp(action, "status") && strcmp(action, "collect")))
+    if (projection_settings_parse(buffer, &settings, config_key, &config, reason, sizeof(reason)))
+        return error("CONFIG_INI", reason);
+    if (!config.action || (strcmp(config.action, "install") && strcmp(config.action, "uninstall") &&
+                           strcmp(config.action, "rollback") && strcmp(config.action, "status") &&
+                           strcmp(config.action, "collect")))
         return error("CONFIG_ACTION_REQUIRED", path);
-    if (profile && !safe_id(profile))
+    if (config.profile && !safe_id(config.profile))
         return error("CONFIG_PROFILE", path);
-    if (video && (!safe_id(video) || *video == '-' || strlen(video) >= 64))
+    if (config.video && (!safe_id(config.video) || *config.video == '-' || strlen(config.video) >= 64))
         return error("CONFIG_VIDEO_PROFILE", path);
-    if (diagnostics && strcmp(diagnostics, "off") && strcmp(diagnostics, "basic") &&
-        strcmp(diagnostics, "debug"))
+    if (config.diagnostics && strcmp(config.diagnostics, "off") && strcmp(config.diagnostics, "basic") &&
+        strcmp(config.diagnostics, "debug"))
         return error("CONFIG_DIAGNOSTICS", path);
-    if ((wait_text && !parse_seconds(wait_text, &wait)) ||
-        (duration_text && !parse_seconds(duration_text, &duration)))
+    if ((config.wait_text && !parse_seconds(config.wait_text, &wait)) ||
+        (config.duration_text && !parse_seconds(config.duration_text, &duration)))
         return error("CONFIG_DIAGNOSTICS_SECONDS", path);
-    return printf("%s:%s:%s:%u:%u%s%s\n", action, profile ? profile : "auto",
-                  diagnostics ? diagnostics : "basic", wait, duration,
-                  video ? ":" : "", video ? video : "") >= 0;
+    if (settings_path && !strcmp(config.action, "install") && !write_settings(settings_path, &settings))
+        return error("CONFIG_SETTINGS_WRITE", settings_path);
+    return printf("%s:%s:%s:%u:%u%s%s\n", config.action, config.profile ? config.profile : "auto",
+                  config.diagnostics ? config.diagnostics : "basic", wait, duration,
+                  config.video ? ":" : "", config.video ? config.video : "") >= 0;
 }
 
 static int exact_line(const char *path, const char *text)
@@ -1007,8 +1028,8 @@ int main(int argc, char **argv)
         return backup_state(argv[2], argv[3], 1) ? 0 : 1;
     if (argc == 4 && !strcmp(argv[1], "collect"))
         return collect_ram(argv[2], argv[3]);
-    if (argc == 3 && !strcmp(argv[1], "read-config"))
-        return read_config(argv[2]) ? 0 : 1;
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "read-config"))
+        return read_config(argv[2], argc == 4 ? argv[3] : NULL) ? 0 : 1;
     if (argc == 4 && !strcmp(argv[1], "publish-line"))
         return publish_line(argv[2], argv[3]) ? 0 : 1;
     if (argc == 3 && !strcmp(argv[1], "rmdir"))
@@ -1021,7 +1042,7 @@ int main(int argc, char **argv)
           "       package-io backup STATE_DIR OUTPUT_NEW_DIR\n"
           "       package-io backup-current STATE_DIR RESULT_DIR\n"
           "       package-io collect SHM_DIR OUTPUT_NEW_DIR\n"
-          "       package-io read-config CONFIG\n"
+          "       package-io read-config CONFIG [NORMALIZED_NEW_FILE]\n"
           "       package-io publish-line FILE TEXT\n"
           "       package-io rmdir EMPTY_DIR\n"
           "       package-io release-lock LOCK_FILE OWNER\n"

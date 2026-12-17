@@ -29,6 +29,7 @@ This source grant is distinct from the composition of a linked binary. The exist
 
 ## Third-party and unresolved material
 
+
 - FFmpeg and modifications to upstream files retain the applicable upstream terms. They are not covered by an NC restriction. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [upstream license texts](LICENSES/README.md).
 - OEM-derived startup/configuration texts, expected original-byte headers and the listed bootstrap resource remain outside the project grants pending provenance review.
 - OEM programs, transformed OEM classes, external clips, SDK/API inputs and device backups are not made project-owned by a hash, build recipe or local copy.

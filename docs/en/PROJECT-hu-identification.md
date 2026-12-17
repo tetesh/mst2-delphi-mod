@@ -31,7 +31,7 @@ This example identifies an original **NAR, Variant 17264** head unit running **E
 
 Find the row in the [compatibility matrix](PROJECT-compatibility-matrix.md) matching the factory Variant, factory region, installed software class, region and version. Then open the result for your mod version and check the AID model and tested scenarios.
 
-Only the listed **STD2 Plus configurations with Android Auto** are supported. **STD2 Standard is unsupported, with no support planned**, because of platform limitations and the lack of factory App-Connect support. **STD2 Nav** and **Apple CarPlay** are currently unsupported; support may be added later.
+The listed **STD2 Plus** configurations support Android Auto and have CarPlay-enabled builds. Select the profile using the same HU identity for either protocol. STD2 Standard and STD2 Nav remain outside the supported configurations. [CarPlay availability and tests](PROJECT-carplay.md)
 
 ## Verified combination
 

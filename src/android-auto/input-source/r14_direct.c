@@ -10,6 +10,7 @@
 #if AA_PROTOCOL_EXPERIMENTAL
 #include "companion_hooks.h"
 #include "primary_speed_capture.h"
+#include "version_request.h"
 #endif
 
 #include <devctl.h>
@@ -561,6 +562,33 @@ static void report(int fd, const char *state, int child, int failure)
      * Each optional group is either complete or absent. */
     int short_report = 0;
     size_t available = sizeof(buffer) - sizeof(trailer) + 1u - (size_t)length;
+#if AA_PROTOCOL_EXPERIMENTAL
+    int count = snprintf(buffer + length, available,
+                         "aa_choice=%u aa_requested=%u aa_negotiated=%u aa_oversize=%u aa_truncated=%u "
+                         "aa_phone=%u.%u/%u.%u aa_settings=%s/%s/%u "
+                         "aa_layout=%u/%u/%u/%u/%u/%u/%u/%s ",
+                         (unsigned)protocol.choice, (unsigned)protocol.requested,
+                         (unsigned)protocol.negotiated, (unsigned)protocol.oversize,
+                         (unsigned)protocol.truncated,
+                         (unsigned)protocol.offered_version.major,
+                         (unsigned)protocol.offered_version.minor,
+                         (unsigned)protocol.selected_version.major,
+                         (unsigned)protocol.selected_version.minor,
+                         protocol.video_profile ? protocol.video_profile : "pending",
+                         protocol.settings_source ? protocol.settings_source : "pending",
+                         protocol.hide_requested, protocol.settings_layout.dpi,
+                         protocol.settings_layout.left, protocol.settings_layout.right,
+                         protocol.settings_layout.top, protocol.settings_layout.bottom,
+                         protocol.ui_sent, protocol.card_sent,
+                         protocol.turn_card_reason ? protocol.turn_card_reason : "pending"
+    );
+    if (count >= 0 && (size_t)count < available) {
+        available -= (size_t)count;
+        length += count;
+    } else {
+        short_report = 1;
+    }
+#endif
 #define TIMING_STAT_FORMAT "%u/%u/%u/%u"
 #define TIMING_STAT_VALUES(stat) (unsigned)(stat).count, (unsigned)(stat).min_us, \
     (unsigned)((stat).count ? (stat).total_us / (stat).count : 0u), (unsigned)(stat).max_us
@@ -620,19 +648,6 @@ static void report(int fd, const char *state, int child, int failure)
         } else {
             short_report = 1;
         }
-    }
-#endif
-#if AA_PROTOCOL_EXPERIMENTAL
-    int count = snprintf(buffer + length, available,
-                         "aa_choice=%u aa_requested=%u aa_negotiated=%u aa_oversize=%u aa_truncated=%u ",
-                         (unsigned)protocol.choice, (unsigned)protocol.requested,
-                         (unsigned)protocol.negotiated, (unsigned)protocol.oversize,
-                         (unsigned)protocol.truncated);
-    if (count >= 0 && (size_t)count < available) {
-        available -= (size_t)count;
-        length += count;
-    } else {
-        short_report = 1;
     }
 #endif
     int control_length = snprintf(buffer + length, available,

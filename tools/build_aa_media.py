@@ -16,7 +16,7 @@ from build_video import AID12_VIDEO_BACKEND, DEFAULT_VIDEO_BACKEND, VIDEO_BACKEN
 
 
 MEDIA_IMPORTS = set(
-    'close dlopen dlsym dlerror fcntl flock free lseek malloc memcmp memcpy memset open getpid kill '
+    'close clock_gettime dlopen dlsym dlerror fcntl flock free lseek malloc memcmp memcpy memset open getpid kill '
     'getenv strcmp snprintf devctl fstat lstat geteuid strncmp strlen pthread_create pthread_join '
     'read rename unlink usleep write spawnvpe __get_errno_ptr _exit'.split()
 )
@@ -152,7 +152,8 @@ def build(args):
     versions = {name: toolchain.run(name, '--version').splitlines()[0] for name in toolchain.tools}
     probe = build_probe(out, oem_dir, aa_profile, reference, toolchain, args.video_backend,
                         speed_limit_overlay=args.speed_limit_overlay,
-                        without_speed_limit=args.without_speed_limit)
+                        without_speed_limit=args.without_speed_limit,
+                        experimental_aa_cluster_turn_card=args.experimental_aa_cluster_turn_card)
     probe.replace(out / 'probe.so')
     build_media(out, oem_dir / 'libc.so.3', media_profile, toolchain)
     build_launchers(out, oem, runtime, toolchain)
@@ -197,11 +198,16 @@ def main():
                         help='sample the main AA frame for the portable AID 10 map')
     parser.add_argument('--without-speed-limit', action='store_true',
                         help='disable speed-limit capture in the portable AID 10 control')
+    parser.add_argument('--experimental-aa-cluster-turn-card', action='store_true',
+                        help='enable the AA 4.3 cluster turn-card experiment on MU0879 AID10')
     parser.add_argument('--rebuilt-codec-sha256', help='expected digest of the freshly rebuilt portable codec')
     parser.add_argument('--rebuilt-aavideo-sha256', help='expected digest of the freshly rebuilt portable MOST sender')
     parser.add_argument('--rebuilt-runtime-pins-sha256', help='expected digest of the generated runtime pins')
     parser.add_argument('--output', type=Path, required=True, help='New directory outside the project')
     args = parser.parse_args()
+    if args.experimental_aa_cluster_turn_card and (
+            args.mu != '0879' or args.video_backend != 'delphi-1010x376-input-480p'):
+        parser.error('--experimental-aa-cluster-turn-card requires MU0879 and the AID10 480p input backend')
     if (args.rebuilt_codec_sha256 is None) != (args.rebuilt_runtime_pins_sha256 is None):
         parser.error('rebuilt codec and runtime pin digests must be given together')
     if args.video_backend != DEFAULT_VIDEO_BACKEND and args.rebuilt_codec_sha256 is None:

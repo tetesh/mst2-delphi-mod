@@ -108,7 +108,8 @@ fail() {
     exit 1
 }
 
-if ! config=$("$IO" read-config "$SD/config.ini"); then
+SETTINGS=$RUN/projection-settings.conf
+if ! config=$("$IO" read-config "$SD/config.ini" "$SETTINGS"); then
     status CONFIG_INVALID
     exit 2
 fi
@@ -136,8 +137,11 @@ trap 'exit 1' HUP INT TERM
 call_engine() {
     operation=$1
     shift
-    if [ "$operation" = install ] && [ -n "$VIDEO_PROFILE" ]; then
-        set -- --video-profile "$VIDEO_PROFILE" "$@"
+    if [ "$operation" = install ]; then
+        set -- --settings "$SETTINGS" "$@"
+        if [ -n "$VIDEO_PROFILE" ]; then
+            set -- --video-profile "$VIDEO_PROFILE" "$@"
+        fi
     fi
     "$ENGINE" --package "$SD/profiles/$SELECTED" --release "$SD/release.json" \
         --root "${ROOT:-/}" --identity "$RUN/identity.json" --action "$operation" \
@@ -203,9 +207,16 @@ begin_deactivation() {
 # admit new files and do not claim installed/backup byte integrity.
 probe_diagnostic_state() {
     metadata_profile=$1
+    shift
+    if [ "$ACTION" = install ]; then
+        set -- --settings "$SETTINGS"
+        if [ -n "$VIDEO_PROFILE" ]; then
+            set -- --video-profile "$VIDEO_PROFILE" "$@"
+        fi
+    fi
     "$ENGINE" --package "$SD/profiles/$metadata_profile" --release "$SD/release.json" \
         --root "${ROOT:-/}" --action diagnostic-state --profile "$metadata_profile" \
-        --result "$RUN/diagnostic-state.json" --log "$RUN/diagnostic-state.log" || return 1
+        --result "$RUN/diagnostic-state.json" --log "$RUN/diagnostic-state.log" "$@" || return 1
     IFS= read -r diag_line < "$RUN/diagnostic-state.json" || return 1
     case "$diag_line" in *'"status":"DIAGNOSTIC_STATE_ONLY"'*) ;; *) return 1 ;; esac
     diag_sha=${diag_line#*'"state_sha256":"'}

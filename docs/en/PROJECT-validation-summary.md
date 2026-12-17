@@ -2,6 +2,40 @@
 
 These records define the evidence limits referenced by the compatibility matrix. Raw logs, working builds, factory images and private data are not included here.
 
+<a id="carplay-validation"></a>
+
+## CarPlay 1.0.1 candidate
+
+Identify the issued candidate by its accompanying SHA-256 file and `MANIFEST.json`. Vehicle testing confirmed Android Auto and CarPlay operation on EU 17263 / MU0879 / AID10. [Vehicle scope and app results](#vehicle-101-eu0879-aid10).
+
+| Scope | Evidence |
+|---|---|
+| Earlier CarPlay development build in a vehicle | EU 17263 / MU0879, AID10 `5NA920790D` SW `1701` / HW `508`. The map and native maneuver guidance were observed. |
+| CarPlay component checks | Host ASan/UBSan covered packet fragmentation, AVC/SPS bounds, both output profiles, allocation failure, rekey, late OEM replies, full-queue disconnect, metadata before video readiness and callback reentry. ARM/QNX executed the production OEM image/symbol checks with original CFLite, a 12-frame AID10 live receiver fixture with original AES and substituted transport, and full iAP2 Identification with nonempty configured OEM ID lists. All 15 NALs and 12 decoded frames matched the input; the two extended ID lists and 71-byte route component matched exact expected bytes. |
+| Candidate host video test, both rasters | Offer and stream used the same saved settings through setup and retry. The H.264 gate accepted matching SPS and rejected crossed rasters. All 96 frames per raster passed through the receiver and MPEG-TS sender with exact original NAL bytes. Tests used a socket pair, a transparent test cipher and a substituted lower MOST callback. AA → CarPlay → slate → AA switching passed with substituted source events and clocks. |
+| Candidate builds and exact SD | All six ARM cross-builds passed (three HU profiles × two AID profiles). The exact ZIP is checked against its member manifest, file modes, startup CRC and seven AID12 video overrides per HU. |
+| Exact-archive host lifecycle | 12 HU/AID/PATH combinations, 216 shell actions and 48 byte/hash-verified diagnostic captures. All 14 upgrade combinations from the exact published earlier package and the last settings test package passed, including rollback and removal by the earlier installer. Five fault scenarios passed with 26 engine calls. Restricted PATH omitted printf. |
+| Exact-archive ARM/QNX | Direct upgrades from published 0.0.6 on NAR→EU MU0883/AID12 and from 0.0.22-r25 on EU MU0879/AID10 passed with exact ARM helpers. A separate NAR→EU/AID12 run exercised the real entry script, automatic debug, manual basic/debug and two-stage removal. Three nonempty raw index/bundle pairs were exported and hash-checked. Identity, device root and reboot markers were fixtures; the complete HU, phone and physical MOST/AID were not executed. |
+| Diagnostic timing | ARM/QNX basic/debug collectors used short fixtures. The full 180-second observation window was not executed; the shipped configuration remains unchanged. |
+| Candidate in a vehicle | EU 17263 / MU0879 / AID10: Android Auto, CarPlay, phone reconnection, track text and artwork work. CarPlay app results and remaining limits are recorded below. Both MU0883 configurations await vehicle validation. |
+
+> EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
+
+<a id="vehicle-101-eu0879-aid10"></a>
+
+## 1.0.1 vehicle test · EU 17263 / MU0879 / AID10
+
+Vehicle testing confirmed Android Auto and CarPlay map operation, phone reconnection, track titles and artwork with both projection protocols. Android Auto operation remained unchanged, with the navigation app's upper turn card hidden on the map.
+
+| CarPlay app | Map | Native maneuvers | Street name | ETA |
+| --- | --- | --- | --- | --- |
+| Yandex Maps | Working | Working | Not displayed | Working |
+| Google Maps | Working | Working | Displayed | Working |
+| Apple Maps | Working | Working | Displayed | Working |
+| Waze | Working | Not displayed | Not recorded | Not recorded |
+
+Yandex street names and Waze maneuver data need separate investigation; these observations do not establish whether the app omitted the data or the integration failed to present them. Phone, OS and app versions were not recorded for this test. No new diagnostic logs, device hash readback, quantitative FPS or complete scenario timing accompanied the result. The issued ZIP remains the stand-verified candidate; a version report is separate from a byte-for-byte device comparison. This result does not validate MU0883 or AID12, nor every possible source-switch or failure scenario.
+
 <a id="compat-0015"></a>
 
 ## 0.0.7 build and validation

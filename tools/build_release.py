@@ -8,7 +8,8 @@ import re
 import subprocess
 import sys
 
-from build import AID10_ID, ROOT, load_profile, select_video_backend, select_video_profile
+from build import (AID10_ID, PROCMAN_CONFIG, ROOT, carplay_build_inputs, check_carplay_selection, check_carplay_startup,
+                   load_profile, select_video_backend, select_video_profile)
 from build_inputs import adapter_inputs, release_input_config, verify_release_inputs
 from package_sd import zip_date
 from build_video import AID10_480P_VIDEO_BACKEND, require_new_output
@@ -16,6 +17,9 @@ from build_video import AID10_480P_VIDEO_BACKEND, require_new_output
 
 def build_release(args):
     profiles = args.profile or sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
+    experimental_carplay111 = getattr(args, 'experimental_carplay111', False)
+    if experimental_carplay111 and getattr(args, 'manual_carplay_launcher', None) is not None:
+        raise ValueError('--experimental-carplay111 cannot be combined with a manual launcher')
     if not profiles or len(set(profiles)) != len(profiles):
         raise ValueError('select at least one profile and list each profile only once')
     if args.video_profile is not None and (not args.profile or len(args.profile) != 1):
@@ -36,16 +40,29 @@ def build_release(args):
     for profile in profiles:
         _, definition, binding, adapter = load_profile(profile)
         default = select_video_profile(binding, args.video_profile)
+        if experimental_carplay111:
+            check_carplay_selection(profile, default, portable=True)
+        procman = adapter / 'runtime' / PROCMAN_CONFIG.lstrip('/')
+        if not args.check_inputs and (experimental_carplay111 or procman.is_file()):
+            check_carplay_startup(procman.read_bytes(), experimental_carplay111)
         if args.with_video is None and args.video_profile is None:
             alternatives[profile] = [video for video in binding.get('video_profiles', []) if video != default]
         for video in alternatives[profile]:
             if select_video_profile(binding, video) == default:
                 raise ValueError(f'{profile}: --with-video must select an alternative to {default}')
+            if experimental_carplay111:
+                check_carplay_selection(profile, video, portable=True)
         backends.update(select_video_backend(binding, video, portable=True)
                         for video in (default, *alternatives[profile]))
         requirements.append(adapter_inputs(adapter, definition['target'], binding))
     config, upstream = release_input_config(args, requirements)
     verify_release_inputs(config, requirements, upstream)
+    if experimental_carplay111:
+        for profile in profiles:
+            _, definition, binding, adapter = load_profile(profile)
+            requirement, _ = adapter_inputs(adapter, definition['target'], binding)
+            carplay_build_inputs(config, profile, select_video_profile(binding, args.video_profile),
+                                 requirement['native_recipe'])
     if args.check_inputs:
         print(f'Build inputs verified for {len(profiles)} profile(s).')
         return
@@ -77,8 +94,14 @@ def build_release(args):
     profile_config = output / 'profile-build-config.json'
     profile_config.write_text(json.dumps(config, indent=2) + '\n')
 
-    archive = output / f'mst2-delphi-mod-{args.version}.zip'
+    suffix = '-experimental-carplay111' if experimental_carplay111 else ''
+    archive = output / f'mst2-delphi-mod-{args.version}{suffix}.zip'
     options = ['--version', args.version, '--zip-date', args.zip_date, '--output', archive]
+    if experimental_carplay111:
+        options.append('--experimental-carplay111')
+    launcher = getattr(args, 'manual_carplay_launcher', None)
+    if launcher is not None:
+        options += ['--manual-carplay-launcher', launcher]
     for profile in profiles:
         destination = output / profile
         build_options = ['--portable', '--profile', profile, '--config', profile_config, '--output', destination]
@@ -86,12 +109,15 @@ def build_release(args):
             build_options += ['--video-profile', args.video_profile]
         if args.pipeline_aid10:
             build_options.append('--pipeline-aid10')
+        if experimental_carplay111:
+            build_options.append('--experimental-carplay111')
         run('build.py', *build_options)
         options += ['--build', profile, destination]
         for video in alternatives[profile]:
             extra = destination / 'video-variants' / video
+            extra_options = ['--experimental-carplay111'] if experimental_carplay111 else []
             run('build.py', '--portable', '--profile', profile, '--config', profile_config,
-                '--output', extra, '--video-profile', video)
+                '--output', extra, '--video-profile', video, *extra_options)
             options += ['--build', profile, extra]
     run('package_sd.py', *options)
 
@@ -112,11 +138,16 @@ def main():
                         help='bundle only these allowed alternatives (default: all declared alternatives)')
     parser.add_argument('--jobs', type=int, default=6, help='parallel dependency build jobs')
     parser.add_argument('--output', type=Path, help='new directory outside the source project')
+    parser.add_argument('--manual-carplay-launcher', type=Path,
+                        help='bundle an optional QNX ELF launcher as a manual file for each selected profile')
+    parser.add_argument('--experimental-carplay111', action='store_true',
+                        help='include CarPlay for supported HU profiles and both AID video profiles')
     args = parser.parse_args()
     try:
         if args.check_inputs:
-            if any(value is not None for value in (args.version, args.zip_date, args.output)):
-                parser.error('--check-inputs does not use --version, --zip-date, or --output')
+            if any(value is not None for value in (
+                    args.version, args.zip_date, args.output, args.manual_carplay_launcher)):
+                parser.error('--check-inputs does not use release output options')
         elif not all((args.version, args.zip_date, args.output)):
             parser.error('building a release requires --version, --zip-date, and --output')
         else:

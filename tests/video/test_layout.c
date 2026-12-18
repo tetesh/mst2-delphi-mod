@@ -227,6 +227,13 @@ int hwve_close(struct hwve *encoder)
     return 0;
 }
 
+int hwve_close_retryable(struct hwve **encoder)
+{
+    int rc = hwve_close(*encoder);
+    *encoder = NULL;
+    return rc;
+}
+
 int main(void)
 {
     struct r18_transcode *worker = calloc(1, sizeof(*worker));

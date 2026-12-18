@@ -75,7 +75,7 @@ typedef struct {
 typedef struct {
     char id[NAME_CAP], group[NAME_CAP], path[SOURCE_PATH_CAP];
     size_t limit, quota, used, guaranteed;
-    int debug_only, event, required, fault_trigger, has_last;
+    int debug_only, event, required, fault_trigger, final_only, has_last;
     Sample last;
 } Source;
 
@@ -222,6 +222,12 @@ static int read_source(const Json *json, int node, Profile *profile)
     source = &profile->sources[profile->sources_count];
     if (!json_bool(json, json_get(json, node, "required"), &source->required) ||
         !json_bool(json, json_get(json, node, "fault_trigger"), &source->fault_trigger))
+        return 0;
+    int final_only = json_get(json, node, "final_only");
+    if (final_only >= 0 &&
+        (!json_bool(json, final_only, &source->final_only) ||
+         (source->final_only && (strcmp(level, "debug") || strcmp(batch, "event") ||
+                                 source->required || source->fault_trigger))))
         return 0;
     if (recovery && (strcmp(id, recovery->id) || strcmp(level, "basic") ||
         strcmp(batch, "event") || bound != AA_RECOVERY_FAULT_LIMIT || source->required ||
@@ -1217,11 +1223,18 @@ static int capture_source(Capture *capture, size_t i, enum Phase phase, unsigned
     Source *source = &capture->profile->sources[i];
     Sample sample = {0};
     if (!enabled(capture, source) ||
+        (source->final_only && phase != FINAL && phase != SNAPSHOT) ||
         (phase == PERIODIC && source->event) ||
         (phase == FAULT && !source->event && (int)i != capture->first_fault))
         return 1;
     sample.start = elapsed(capture);
-    load_sample(capture, source->path, source->limit, source->event, &sample);
+    load_sample(capture, source->path, source->limit, source->event && !source->final_only, &sample);
+    /* A writer can finish a record while the final snapshot is being read.
+       Retry an unstable snapshot without issuing a second index record. */
+    for (unsigned attempt = 0; source->final_only && sample.status == UNSTABLE && attempt < 2; ++attempt) {
+        sample = (Sample){.start = sample.start};
+        load_sample(capture, source->path, source->limit, 0, &sample);
+    }
     sample.end = elapsed(capture);
     if (sample.end == UINT64_MAX)
         return 0;
@@ -1257,20 +1270,36 @@ static int capture_batch(Capture *capture, enum Phase phase, unsigned batch)
     return fflush(capture->index) == 0;
 }
 
-static void budget(Capture *capture)
+static int budget(Capture *capture)
 {
-    size_t i;
-    for (i = 0; i < capture->profile->sources_count; ++i)
-        if (enabled(capture, &capture->profile->sources[i]))
-            ++capture->enabled;
+    size_t i, reserved = 0, ordinary = 0;
     for (i = 0; i < capture->profile->sources_count; ++i) {
         Source *source = &capture->profile->sources[i];
+        if (!enabled(capture, source))
+            continue;
+        ++capture->enabled;
+        if (source->final_only)
+            reserved += source->limit;
+        else
+            ++ordinary;
+    }
+    if (!capture->enabled || reserved > PAYLOAD_CAP || PAYLOAD_CAP - reserved < ordinary)
+        return 0;
+    for (i = 0; i < capture->profile->sources_count; ++i) {
+        Source *source = &capture->profile->sources[i];
+        if (!enabled(capture, source))
+            continue;
+        if (source->final_only) {
+            source->quota = source->limit;
+            continue;
+        }
         unsigned stages = 2 + (source->event || source->fault_trigger);
-        source->quota = capture->enabled ? PAYLOAD_CAP / capture->enabled : 0;
+        source->quota = (PAYLOAD_CAP - reserved) / ordinary;
         source->guaranteed = source->quota / stages;
         if (source->guaranteed > source->limit)
             source->guaranteed = source->limit;
     }
+    return 1;
 }
 
 static int poll_pause(uint64_t left)
@@ -1488,8 +1517,7 @@ int main(int argc, char **argv)
         reason = "manifest_invalid";
         goto done;
     }
-    budget(&capture);
-    if (!capture.enabled) {
+    if (!budget(&capture)) {
         reason = "manifest_invalid";
         goto done;
     }

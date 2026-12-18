@@ -25,11 +25,14 @@ enum {
 
 enum {
     CP_IAP2_ROUTE_SIZE = 636,
+    /* CPQ1 version 3 carries the selected maneuver's effective turn text. */
+    CP_IAP2_ROUTE_VERSION = 3,
     CP_IAP2_ROUTE_COMPONENT = 16,
     CP_IAP2_ROUTE_STARTED = 1,
     CP_IAP2_ROUTE_ACTIVE = 2,
     /* CPQ1 version 2 extends the flags without changing the record size. */
     CP_IAP2_ROUTE_ROUNDABOUT_JUNCTION = 4,
+    CP_IAP2_ROUTE_INSTRUCTION_FALLBACK = 8,
     CP_IAP2_ROUTE_HEARTBEAT_MS = 1000,
     CP_IAP2_ROUTE_LEASE_MS = 3000
 };

@@ -592,7 +592,8 @@ struct route_trace_row {
     uint64_t at, gen, before, after;
     unsigned kind;
     int rc, errno_offer, errno_start, errno_snapshot;
-    int selected_type, selected_angle, selected_meters, next_road_bytes;
+    int selected_type, selected_angle, selected_meters, turn_text_bytes;
+    enum cp_route_text_source turn_text_source;
     int destination_meters, remaining_seconds;
     unsigned candidate_count;
     struct route_trace_candidate candidates[ROUTE_TRACE_CANDIDATES];
@@ -635,9 +636,10 @@ static void trace_route(struct consumer *c, struct route_trace_row row)
     row.selected_type = shown.maneuver_type;
     row.selected_angle = shown.angle;
     row.selected_meters = shown.meters;
-    row.next_road_bytes = 0;
-    while ((unsigned)row.next_road_bytes < sizeof shown.next_road &&
-           shown.next_road[row.next_road_bytes]) ++row.next_road_bytes;
+    row.turn_text_source = shown.turn_text_source;
+    row.turn_text_bytes = 0;
+    while ((unsigned)row.turn_text_bytes < sizeof shown.turn_text &&
+           shown.turn_text[row.turn_text_bytes]) ++row.turn_text_bytes;
     row.destination_meters = shown.destination_meters;
     row.remaining_seconds = shown.remaining_seconds;
     if (row.kind == DATA && (row.observed.kind == 0x5201 || row.observed.kind == 0x5202)) {
@@ -646,7 +648,8 @@ static void trace_route(struct consumer *c, struct route_trace_row row)
             prev->after == row.after && prev->rc == row.rc &&
             !memcmp(&prev->observed, &row.observed, sizeof row.observed) &&
             prev->selected_type == row.selected_type && prev->selected_angle == row.selected_angle &&
-            prev->selected_meters == row.selected_meters && prev->next_road_bytes == row.next_road_bytes &&
+            prev->selected_meters == row.selected_meters && prev->turn_text_bytes == row.turn_text_bytes &&
+            prev->turn_text_source == row.turn_text_source &&
             prev->destination_meters == row.destination_meters && prev->remaining_seconds == row.remaining_seconds &&
             prev->candidate_count == row.candidate_count &&
             !memcmp(prev->candidates, row.candidates, sizeof row.candidates))
@@ -670,8 +673,11 @@ static void consume(struct consumer *c, const struct event *e, const unsigned ch
     if (e->kind == DATA) {
         enum cp_route_result rc;
         if (e->generation == c->route.generation && (!c->identity.started || (c->flags & 6u) != 6u)) {
-            struct cp_route_guidance copy = c->route;
-            cp_route_feed_observed(&copy, e->generation, e->at, bytes, e->size, &row.observed);
+            /* Sole-worker diagnostic scratch. Refresh every time and keep it
+             * off the 64 KiB stack alongside the live route and packet. */
+            static struct cp_route_guidance scratch;
+            scratch = c->route;
+            cp_route_feed_observed(&scratch, e->generation, e->at, bytes, e->size, &row.observed);
             row.observed.note = CP_ROUTE_NOTE_BEFORE_START;
             row.observed.clear = 0;
             row.observed.index = c->route.index;
@@ -843,7 +849,8 @@ static void publish_diagnostics(struct consumer *c, uint64_t now)
         n = snprintf(text + size, sizeof text - size,
             "detail %" PRIu64 " %d %d %d %d %d %d %d %d %d %u",
             i + 1, row->selected_type, row->selected_angle, row->selected_meters,
-            row->next_road_bytes, row->destination_meters, row->remaining_seconds,
+            row->turn_text_source == CP_ROUTE_TEXT_AFTER_ROAD ? row->turn_text_bytes : 0,
+            row->destination_meters, row->remaining_seconds,
             o->raw_type, o->raw_angle, o->evicted_index, (unsigned)o->index_count);
         if (n <= 0 || (size_t)n >= sizeof text - size) return;
         size += (size_t)n;
@@ -863,6 +870,10 @@ static void publish_diagnostics(struct consumer *c, uint64_t now)
             if (n <= 0 || (size_t)n >= sizeof text - size) return;
             size += (size_t)n;
         }
+        n = snprintf(text + size, sizeof text - size, " text_source=%u text_bytes=%d",
+            (unsigned)row->turn_text_source, row->turn_text_bytes);
+        if (n <= 0 || (size_t)n >= sizeof text - size) return;
+        size += (size_t)n;
         /* Ordered cache entries after an accepted update. Fields is the
          * component-addressed mask. Flags: 1 = selected, 2 = cached. */
         for (unsigned j = 0; j < row->candidate_count; ++j) {

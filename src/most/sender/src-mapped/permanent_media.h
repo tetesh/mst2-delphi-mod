@@ -91,6 +91,7 @@ struct aa_perm_stream {
     uint32_t carplay_selected_at_ms, carplay_start_age_ms, carplay_first_tx_ms;
     uint32_t media_epoch;
     uint64_t source_after_ns, carplay_pending_pts90, carplay_next_start_ns, carplay_last_entry_ns;
+    uint64_t carplay_view_after_ns;
     uint64_t aa_stable_at_ns, aa_last_ns;
     uint32_t aa_stable_frames;
     int have_pts, new_epoch, submitted, waiting_busy, resume_slate, discontinuity;
@@ -203,6 +204,8 @@ int aa_perm_carplay_first(const struct aa_ring_record *, uint32_t generation,
  * draining any queued TX on detach, then use a new stream and ring generation
  * for the next source. Legacy streams never admit CarPlay records. */
 int aa_perm_stream_enable_carplay(struct aa_perm_stream *, uint32_t carplay_generation);
+int aa_perm_stream_carplay_resume(struct aa_perm_stream *, uint32_t owner, uint32_t generation,
+                                 uint64_t confirmed_ns);
 /* Caller holds the admitted route and has collected TX and observed lower idle.
  * The old ring remains mapped until the caller establishes that fence. */
 int aa_perm_stream_switch_source(struct aa_perm_stream *, uint32_t owner, uint32_t generation,

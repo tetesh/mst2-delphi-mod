@@ -44,6 +44,8 @@ MU0883 has separate handler/link-script, expected bytes, addresses, dependencies
 
 ## Diagnostics and load
 
+Optional debug sources marked `final_only` are captured once at the final batch, including a manual debug snapshot. They are excluded from intermediate event batches. Their configured maximum sizes are reserved before ordinary source quotas are divided, within the existing 15 MiB bundle limit. The current manifest has 60 sources, below the collector's limit of 64. Incoming AA history is capped at 1 MiB; current and previous Java text histories are capped at 512 KiB each. The live eight-slot AA ring requires all 65,920 bytes. Missing optional history is allowed; unstable, oversized or failed reads remain explicit in the capture result. Check saturation and drop counters before interpreting a history as a complete trip. The PC decoder is shipped as `installer/unpack_guidance_history.py`; it is not installed on the HU. [User workflow](PROJECT-user-guide.md#diagnostics)
+
 Basic waits for local readiness/failure up to a ceiling and captures once. Debug observes its configured window. One failed source is recorded while others continue. `COLLECT_PARTIAL` is meaningful and does not mean complete successful capture. Boot-local RAM disappears at reboot.
 
 The `metadata_only` diagnostic fast path validates recorded installation/profile binding, not every runtime file anew. Full `status` and installation checks have different scope. SD writing can affect video; assess normal runtime separately without the card. Neither `successfully` nor a local frame counter establishes physical AID decoding.

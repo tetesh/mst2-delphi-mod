@@ -13,11 +13,12 @@
 #define PROJECTION_SETTINGS_PATH "/extbin/apps/mst2-projection.conf"
 #endif
 #define PROJECTION_SETTINGS_LIMIT 8192
-#define PROJECTION_SETTINGS_SERIALIZED_SIZE 1024
+#define PROJECTION_SETTINGS_SERIALIZED_SIZE 1536
 
 struct projection_aa_settings {
     int hide_app_turn_card, dpi;
     int safe_area_left, safe_area_right, safe_area_top, safe_area_bottom;
+    int show_street_name;
 };
 
 enum projection_carplay_scene {
@@ -38,11 +39,15 @@ struct projection_carplay_settings {
     enum projection_carplay_layout maneuver_layout;
     int show_speed_limit;
     int safe_area_left, safe_area_right, safe_area_top, safe_area_bottom;
+    int show_street_name;
 };
 
 struct projection_settings {
     struct projection_aa_settings aa10, aa12;
     struct projection_carplay_settings carplay10, carplay12;
+    /* Installer-observed raster, never inferred from the four section values.
+     * Zero is the legacy format with no installed-profile receipt. */
+    int active_video_profile;
 };
 
 enum projection_settings_section {
@@ -66,10 +71,11 @@ static const char *const projection_settings_layouts[] = {
 static inline void projection_settings_defaults(struct projection_settings *settings)
 {
     static const struct projection_settings defaults = {
-        {1, 130, 222, 222, 0, 0},
-        {0, 134, 127, 127, 52, 82},
-        {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 0, 0, 38, 40},
-        {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 127, 127, 52, 82}
+        {1, 130, 222, 222, 0, 0, 1},
+        {1, 134, 127, 127, 52, 82, 1},
+        {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 0, 0, 38, 40, 1},
+        {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 127, 127, 52, 82, 1},
+        0
     };
     *settings = defaults;
 }
@@ -131,8 +137,10 @@ static inline int projection_settings_has_view(int width, int height, const int 
 }
 
 /* The optional callback accepts the legacy, unsectioned installer keys.
- * Runtime documents must contain all settings for each mandatory section.
- * The older three-section format predates CarPlay AID12. */
+ * Runtime documents must contain the original settings for each mandatory
+ * section. The 1.0.2 text flag defaults to true when absent; the older
+ * three-section format also predates CarPlay AID12. Installed-profile metadata
+ * is accepted only in normalized runtime input, not in the user's SD INI. */
 static inline int projection_settings_parse(char *text, struct projection_settings *out,
                                           int (*global_key)(void *, const char *, const char *),
                                           void *context, char *reason, size_t reason_size)
@@ -145,6 +153,7 @@ static inline int projection_settings_parse(char *text, struct projection_settin
     static const char *const booleans[] = {"false", "true"};
     struct projection_settings settings;
     unsigned seen[PROJECTION_SECTION_COUNT] = {0}, sections = 0, line_number = 0;
+    unsigned active_profile_seen = 0;
     int area[PROJECTION_SECTION_COUNT][4];
     int section = -1, i;
     struct projection_aa_settings *aa[] = {&settings.aa10, &settings.aa12};
@@ -195,6 +204,15 @@ static inline int projection_settings_parse(char *text, struct projection_settin
             return projection_settings_error(reason, reason_size, "expected key=value", line_number);
         *value++ = '\0';
         if (section < 0) {
+            if (!global_key && !strcmp(line, "active_video_profile")) {
+                static const char *const profiles[] = {"aid-10", "aid-12"};
+                int profile = projection_settings_choice(value, profiles, 2);
+                if (active_profile_seen++ || profile < 0)
+                    return projection_settings_error(reason, reason_size,
+                                                    "invalid or duplicate active video profile", line_number);
+                settings.active_video_profile = profile + 1;
+                continue;
+            }
             if (!global_key || !global_key(context, line, value))
                 return projection_settings_error(reason, reason_size, "unknown or duplicate top-level key", line_number);
             continue;
@@ -202,13 +220,21 @@ static inline int projection_settings_parse(char *text, struct projection_settin
         key = projection_settings_trim(line);
         value = projection_settings_trim(value);
         inset = projection_settings_choice(key, insets, 4);
-        field = inset >= 0 ? inset + 3 :
+        field = !strcmp(key, "show_street_name") ? 7 : inset >= 0 ? inset + 3 :
                 section < PROJECTION_SECTION_CP10 ? projection_settings_choice(key, aa_keys, 2) :
                               projection_settings_choice(key, cp_keys, 3);
         if (field < 0 || (seen[section] & (1u << field)))
             return projection_settings_error(reason, reason_size, "unknown or duplicate setting", line_number);
         seen[section] |= 1u << field;
-        if (inset >= 0) {
+        if (field == 7) {
+            setting = projection_settings_choice(value, booleans, 2);
+            if (setting >= 0) {
+                if (section < PROJECTION_SECTION_CP10)
+                    aa[section]->show_street_name = setting;
+                else
+                    cp[section - PROJECTION_SECTION_CP10]->show_street_name = setting;
+            }
+        } else if (inset >= 0) {
             setting = projection_settings_number(value, 1010);
             if (setting >= 0)
                 area[section][inset] = setting;
@@ -240,9 +266,11 @@ static inline int projection_settings_parse(char *text, struct projection_settin
     }
 
     if (!global_key &&
-        (seen[PROJECTION_SECTION_AA10] != 0x7b || seen[PROJECTION_SECTION_AA12] != 0x7b ||
-         seen[PROJECTION_SECTION_CP10] != 0x7f ||
-         ((sections & (1u << PROJECTION_SECTION_CP12)) && seen[PROJECTION_SECTION_CP12] != 0x7f)))
+        ((seen[PROJECTION_SECTION_AA10] & 0x7b) != 0x7b ||
+         (seen[PROJECTION_SECTION_AA12] & 0x7b) != 0x7b ||
+         (seen[PROJECTION_SECTION_CP10] & 0x7f) != 0x7f ||
+         ((sections & (1u << PROJECTION_SECTION_CP12)) &&
+          (seen[PROJECTION_SECTION_CP12] & 0x7f) != 0x7f)))
         return projection_settings_error(reason, reason_size, "missing runtime settings", 0);
     if (!projection_settings_has_view(704, 298, area[PROJECTION_SECTION_AA10]) ||
         !projection_settings_has_view(800, 480, area[PROJECTION_SECTION_AA12]) ||
@@ -283,13 +311,23 @@ static inline int projection_settings_serialize(const struct projection_settings
     const struct projection_carplay_settings *cp[] = {&settings->carplay10, &settings->carplay12};
     size_t written = 0;
     int i, n;
+    if (settings->active_video_profile) {
+        if (settings->active_video_profile < 1 || settings->active_video_profile > 2)
+            return -1;
+        n = snprintf(output, capacity, "active_video_profile=aid-%s\n\n",
+                     settings->active_video_profile == 1 ? "10" : "12");
+        if (n < 0 || (size_t)n >= capacity)
+            return -1;
+        written = (size_t)n;
+    }
     for (i = 0; i < 2; ++i) {
         const struct projection_aa_settings *a = aa[i];
         n = snprintf(output + written, capacity - written,
                      "%s\nhide_app_turn_card=%s\ndpi=%d\nsafe_area_left=%d\nsafe_area_right=%d\n"
-                     "safe_area_top=%d\nsafe_area_bottom=%d\n\n",
+                     "safe_area_top=%d\nsafe_area_bottom=%d\nshow_street_name=%s\n\n",
                      projection_settings_sections[i], a->hide_app_turn_card ? "true" : "false", a->dpi,
-                     a->safe_area_left, a->safe_area_right, a->safe_area_top, a->safe_area_bottom);
+                     a->safe_area_left, a->safe_area_right, a->safe_area_top, a->safe_area_bottom,
+                     a->show_street_name ? "true" : "false");
         if (n < 0 || (size_t)n >= capacity - written)
             return -1;
         written += (size_t)n;
@@ -298,11 +336,11 @@ static inline int projection_settings_serialize(const struct projection_settings
         const struct projection_carplay_settings *c = cp[i];
         n = snprintf(output + written, capacity - written,
                      "%s%s\nscene=%s\nmaneuver_layout=%s\nshow_speed_limit=%s\nsafe_area_left=%d\n"
-                     "safe_area_right=%d\nsafe_area_top=%d\nsafe_area_bottom=%d\n",
+                     "safe_area_right=%d\nsafe_area_top=%d\nsafe_area_bottom=%d\nshow_street_name=%s\n",
                      i ? "\n" : "", projection_settings_sections[PROJECTION_SECTION_CP10 + i],
                      projection_settings_scenes[c->scene], projection_settings_layouts[c->maneuver_layout],
                      c->show_speed_limit ? "true" : "false", c->safe_area_left, c->safe_area_right,
-                     c->safe_area_top, c->safe_area_bottom);
+                     c->safe_area_top, c->safe_area_bottom, c->show_street_name ? "true" : "false");
         if (n < 0 || (size_t)n >= capacity - written)
             return -1;
         written += (size_t)n;

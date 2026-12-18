@@ -158,6 +158,7 @@ static unsigned secondary_config_size, secondary_focus_size;
 static unsigned permanent, permanent_sequence, direct;
 static void *direct_receiver, *direct_main_video;
 static uint32_t direct_cluster_channel, direct_main_channel, direct_setup_seen;
+static uint32_t direct_binding_begin_ms;
 static uint32_t direct_expected_focus, direct_queued_focus;
 /* Accessed only by the dedicated source credit thread and its queue call. */
 static struct {
@@ -944,6 +945,11 @@ static int attach_pair(void *receiver)
     if (permanent) {
         if (permanent_sequence == UINT32_MAX)
             return 0;
+        /* All accepted Setup callbacks for this owner occur after it
+         * opens. Keep this lower bound even for a repeated Setup. */
+        if (direct)
+            __atomic_store_n(&direct_binding_begin_ms, (uint32_t)(now_ns() / UINT64_C(1000000)),
+                             __ATOMIC_RELAXED);
         aa_owner_open(&permanent_owner, ++permanent_sequence);
     }
     /* The original wrapper stores its fourth argument at VideoSink+0x30.
@@ -1490,7 +1496,7 @@ static unsigned direct_queue(void *router, unsigned channel, void *data, unsigne
         if (channel == __atomic_load_n(&direct_cluster_channel, __ATOMIC_ACQUIRE) &&
             __atomic_compare_exchange_n(&direct_setup_seen, &heard, 0u, 0,
                                         __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-            r14_direct_setup(setup);
+            r14_direct_setup(setup, __atomic_load_n(&direct_binding_begin_ms, __ATOMIC_RELAXED));
         aa_owner_leave(&permanent_owner);
     }
     if (focus && result == 0)

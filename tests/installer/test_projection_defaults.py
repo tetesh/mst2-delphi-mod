@@ -33,6 +33,10 @@ class ProjectionDefaultsTest(unittest.TestCase):
             for side, value in video['ui_insets'].items():
                 self.assertEqual(ini.getint(section, 'safe_area_' + side), value)
         self.assertEqual(dict(actual['carplay.aid-10']), dict(ini['carplay.aid-10']))
+        self.assertEqual(dict(actual['carplay.aid-12']), dict(ini['carplay.aid-12']))
+        for section in actual.sections():
+            self.assertTrue(actual.getboolean(section, 'show_street_name'))
+        self.assertTrue(actual.getboolean('android-auto.aid-12', 'hide_app_turn_card'))
 
 if __name__ == '__main__':
     unittest.main()

@@ -935,10 +935,10 @@ const char *r14_direct_boot_hex(void)
     return boot_hex;
 }
 
-void r14_direct_setup(uint32_t binding)
+void r14_direct_setup(uint32_t binding, uint32_t begin_ms)
 {
     if (r14_direct_accepting())
-        r14_source_core_setup(&core, binding);
+        r14_source_core_setup(&core, binding, begin_ms);
 }
 
 void r14_direct_lost(uint32_t binding)

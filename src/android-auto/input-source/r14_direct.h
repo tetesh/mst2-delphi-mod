@@ -19,7 +19,7 @@ void r14_direct_focus_request_seen(enum r14_video_focus_display display, unsigne
 void r14_direct_focus_indication_seen(enum r14_video_focus_display display, unsigned mode,
                                       unsigned unsolicited, int accepted);
 void r14_direct_navigation_focus_seen(unsigned mode, int accepted);
-void r14_direct_setup(uint32_t binding);
+void r14_direct_setup(uint32_t binding, uint32_t begin_ms);
 void r14_direct_lost(uint32_t binding);
 int r14_direct_main_focus(uint32_t binding, unsigned mode);
 void r14_direct_dispatch(uint32_t binding, int (*set_focus)(int));

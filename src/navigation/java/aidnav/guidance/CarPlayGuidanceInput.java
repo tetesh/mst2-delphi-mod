@@ -6,7 +6,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 
-/** Bounded RAM reads on a worker, with selection and age checks on the NavSD owner. */
+/** Read authenticated phone metadata independently of the MOST video view. */
 public final class CarPlayGuidanceInput implements Runnable {
     public static final int NONE = PhoneSelection.NONE, AA = PhoneSelection.AA,
             CARPLAY = PhoneSelection.CARPLAY;
@@ -36,7 +36,7 @@ public final class CarPlayGuidanceInput implements Runnable {
 
     CarPlayGuidanceInput(File directory) {
         bootPath = new File(directory, "aa-permanent-boot.identity");
-        selectionPath = new File(directory, "cp-route.selection");
+        selectionPath = new File(directory, "cp-route.session");
         routePath = new File(directory, "cp-route.snapshot");
         thread = new Thread(this, "CarPlay guidance input");
         thread.setDaemon(true);
@@ -76,39 +76,43 @@ public final class CarPlayGuidanceInput implements Runnable {
         wire = new Wire(boot, s, r, input, route);
     }
 
-    /** Called only by the NavSD owner. A stopped or obsolete record cannot refresh its own lease. */
-    public Choice choose(long now) {
+    /** A closed/expired newer phone retains its ordering boundary. Do not
+     * disclose a route from an older phone when the current phone goes away. */
+    public Choice choose(long now, long aaOpened, boolean aaLive) {
         Wire observed = wire;
         if (!stopped && observed != null && (observedBoot == 0 || observedBoot == observed.boot)) {
             observedBoot = observed.boot;
             PhoneSelection s = observed.selection;
-            if (s != null && s.fresh(now) && supersedes(s, selection)) selection = s;
+            if (s != null && s.publishedAt <= now && s.supersedes(selection)) selection = s;
         }
+
+        long cpOpened = selection == null ? 0 : selection.openedAt;
         PhoneSelection current = !stopped && observed != null && observedBoot == observed.boot &&
-                selection != null && selection.fresh(now) ? selection : null;
-        int source = current != null ? current.source : selection == null && !stopped ? AA : NONE;
+                selection != null && selection.live && selection.fresh(now) ? selection : null;
+        int source = NONE;
+        if (cpOpened > aaOpened && current != null) source = CARPLAY;
+        else if (aaOpened > cpOpened && aaLive || aaOpened == 0 && cpOpened == 0) source = AA;
+
+        GuidanceSnapshot cp = null;
         if (source == CARPLAY) {
             CarPlayRoute r = observed.route;
-            if (current.matches(r) && r.fresh(now) && supersedes(r, route)) route = r;
+            if (current.matches(r, now) && r.fresh(now) && supersedes(r, route)) route = r;
+            if (current.matches(route, now)) cp = route.snapshot(now);
         }
-        GuidanceSnapshot cp = source == CARPLAY && current.matches(route) ? route.snapshot(now) : null;
         if (cp == null) cp = CLEAR;
+        PhoneSelection context = source == CARPLAY ? current : null;
+        String reason = source == AA ? (aaOpened == 0 ? "initial" : "aa-live") :
+                source == CARPLAY ? (cp == CLEAR ? "carplay-route-unavailable" : "carplay-bound") :
+                cpOpened > aaOpened ? "carplay-session-unavailable" :
+                aaOpened > cpOpened ? "aa-session-unavailable" : "ambiguous-session";
         if (lastChoice == null || lastChoice.source != source || lastChoice.snapshot != cp ||
-                !sameContext(lastChoice.selection, current))
-            lastChoice = new Choice(source, current, cp);
+                !sameContext(lastChoice.selection, context) || lastChoice.reason != reason)
+            lastChoice = new Choice(source, context, cp, reason);
         return lastChoice;
     }
 
     private static boolean sameContext(PhoneSelection a, PhoneSelection b) {
         return a == b || a != null && a.sameContext(b);
-    }
-
-    private static boolean supersedes(PhoneSelection next, PhoneSelection last) {
-        if (last == null) return true;
-        if (next.controllerStart != last.controllerStart || next.controllerPid != last.controllerPid)
-            return next.publishedAt > last.publishedAt;
-        if (next.publishedAt < last.publishedAt) return false;
-        return next.serial > last.serial && next.mostGeneration >= last.mostGeneration;
     }
 
     private static boolean supersedes(CarPlayRoute next, CarPlayRoute last) {
@@ -118,7 +122,8 @@ public final class CarPlayGuidanceInput implements Runnable {
             return false;
         if (next.generation != last.generation)
             return next.generation > last.generation && next.openedAt >= last.openedAt;
-        if (next.openedAt != last.openedAt || next.live && !last.live) return false;
+        if (next.openedAt != last.openedAt) return next.openedAt > last.openedAt;
+        if (next.live && !last.live) return false;
         return next.epoch != last.epoch || next.statusAt == 0 || next.statusAt >= last.statusAt;
     }
 
@@ -167,11 +172,13 @@ public final class CarPlayGuidanceInput implements Runnable {
     public static final class Choice {
         public final int source;
         public final GuidanceSnapshot snapshot;
+        public final String reason;
         private final PhoneSelection selection;
-        Choice(int source, PhoneSelection selection, GuidanceSnapshot snapshot) {
+        Choice(int source, PhoneSelection selection, GuidanceSnapshot snapshot, String reason) {
             this.source = source;
             this.selection = selection;
             this.snapshot = snapshot;
+            this.reason = reason;
         }
 
         public boolean sameContext(Choice other) {

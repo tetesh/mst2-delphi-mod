@@ -35,20 +35,19 @@ public final class AaGuidance {
         public final int turnSide;
         public final int turnNumber;
         public final int turnAngle;
-        public final String road;
         public final Maneuver maneuver;
         private final AaPayload.Turn turn;
 
         private Snapshot(long generation, long revision, long routeEpoch, boolean active, AaPayload.Turn turn,
                          Maneuver maneuver, int meters, Destination destination) {
-            super(generation, revision, routeEpoch, active, meters, "",
+            super(generation, revision, routeEpoch, active, meters,
+                    turn == null ? "" : turn.road, turn == null ? "" : turn.instruction,
                     maneuver.mainElement, maneuver.direction, destination);
             this.turn = turn;
             turnEvent = turn == null ? -1 : turn.event;
             turnSide = turn == null ? -1 : turn.side;
             turnNumber = turn == null ? -1 : turn.number;
             turnAngle = turn == null ? -1 : turn.angle;
-            road = turn == null ? "" : turn.road;
             this.maneuver = maneuver;
         }
     }
@@ -81,6 +80,7 @@ public final class AaGuidance {
     private int channel = ENDED;
     private int wireChannel;
     private AaPayload.Turn turn;
+    private String stepInstruction = "";
     private Maneuver maneuver = Maneuver.EMPTY;
     private int distance = -1;
     private Snapshot snapshot = new Snapshot(0, 0, 0, false, null, Maneuver.EMPTY, -1, Destination.UNKNOWN);
@@ -89,7 +89,7 @@ public final class AaGuidance {
         this(transport, staleMs, staleMs);
     }
 
-    /** Field estimates can expire without ending a still-open, unchanged route. */
+    /** Stale estimates and idle routes remain bounded in the absence of channel continuity proof. */
     public AaGuidance(StartTransport transport, long staleMs, long routeIdleMs) {
         if (transport == null || staleMs <= 0 || routeIdleMs <= 0)
             throw new IllegalArgumentException("transport or guidance lifetime");
@@ -174,19 +174,29 @@ public final class AaGuidance {
 
     /** Expire against the owner clock while preserving recorded receive order. */
     public void expire(long now) {
+        expire(now, 0);
+    }
+
+    /** The caller supplies the generation only while its validated navigation lease is current. */
+    public void expire(long now, long continuousGeneration) {
         checkOwner();
         if (now >= nowMs) {
-            expireFields(now);
+            expireFields(now, continuousGeneration);
             publish();
         }
     }
 
     /** The body starts immediately after the 16-bit AA message type. */
     public Result message(long observedGeneration, int id, int type, byte[] protobuf, long now) {
+        return message(observedGeneration, id, type, protobuf, now, 0);
+    }
+
+    public Result message(long observedGeneration, int id, int type, byte[] protobuf, long now,
+                          long continuousGeneration) {
         checkOwner();
         if (!matches(observedGeneration, NAVIGATION_CHANNEL, id) || channel != OPEN)
             return Result.IGNORED;
-        if (!advance(now)) return Result.BAD_CLOCK;
+        if (!advance(now, continuousGeneration)) return Result.BAD_CLOCK;
         if (type != NAVIGATION_STATUS && (modern ?
                 type != GuidanceIngress.STATE && type != GuidanceIngress.POSITION :
                 type != NEXT_TURN && type != NEXT_DISTANCE)) return Result.UNSUPPORTED;
@@ -261,7 +271,8 @@ public final class AaGuidance {
     }
 
     private Result receiveModernPosition(AaNavigation17.Position position, long now) {
-        if (turn != null) receiveDistance(position.nextMeters, now);
+        if (turn != null && position.nextMeters != AaNavigation17.DISTANCE_UNCHANGED)
+            receiveDistance(position.nextMeters, now);
         if (!singleDestination || position.destination == Destination.UNKNOWN) {
             clearDestination();
             return Result.ACCEPTED;
@@ -279,10 +290,14 @@ public final class AaGuidance {
             clearTurn();
             return Result.UNSUPPORTED;
         }
-        if (!next.sameAs(turn)) {
+        if (!next.sameStep(turn, stepInstruction)) {
             clearDistance();
+            stepInstruction = next.instruction;
             turn = next;
             maneuver = nextManeuver;
+        } else if (!next.instruction.equals(turn.instruction)) {
+            if (next.instruction.length() != 0) stepInstruction = next.instruction;
+            turn = next;
         }
         turnAt = now;
         if (!authorized) pendingTurnAt = now;
@@ -309,29 +324,31 @@ public final class AaGuidance {
     }
 
     private boolean advance(long now) {
+        return advance(now, 0);
+    }
+
+    private boolean advance(long now, long continuousGeneration) {
         if (now < nowMs) return false;
         nowMs = now;
-        expireFields(now);
+        expireFields(now, continuousGeneration);
         publish();
         return true;
     }
 
-    private void expireFields(long now) {
-        // A stopped car can keep the same instruction without another TURN/STATE.
-        // A current maneuver belongs to the route; lack of a changed estimate is
-        // not an implicit STOP. Unapproved instructions keep their short deadline.
+    private void expireFields(long now, long continuousGeneration) {
+        // A stationary phone may send no new estimate. The current channel can
+        // sustain an explicit ACTIVE, but only route events can establish one.
+        boolean sustained = authorized && visible && channel == OPEN &&
+                continuousGeneration > 0 && continuousGeneration == generation;
         if (expired(now, pendingTurnAt, PENDING_MS))
             clearTurn();
-        if (expired(now, distanceAt, staleMs)) clearDistance();
+        if (!sustained && expired(now, distanceAt, staleMs)) clearDistance();
         if (expired(now, pendingStateAt, PENDING_MS)) clearTarget();
         if (expired(now, destinationAt, staleMs)) clearDestination();
-        if (expired(now, routeAt, routeIdleMs)) {
+        if (!sustained && expired(now, routeAt, routeIdleMs)) {
             ++idleExpirations;
             cleared("route-idle", now);
-            visible = false;
-            routeAt = -1;
-            clearTurn();
-            clearTarget();
+            resetRoute(false);
         }
     }
 
@@ -364,6 +381,7 @@ public final class AaGuidance {
 
     private void clearTurn() {
         turn = null;
+        stepInstruction = "";
         maneuver = Maneuver.EMPTY;
         pendingTurnAt = turnAt = -1;
         clearDistance();

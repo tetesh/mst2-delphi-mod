@@ -89,7 +89,7 @@ static void state_matrix(void)
         .active = 1, .event = 4, .side = 2, .distance_m = 90, .road = "ул. Комарова"
     };
     struct aid_widget_media media = {
-        .playing = 1, .title = "Шоссе ночью · Turn the Lights Off and Let the Night In",
+        .track_present = 1, .playing = 1, .title = "Шоссе ночью · Turn the Lights Off and Let the Night In",
         .artist = "Тёплый свет"
     };
 
@@ -120,8 +120,15 @@ static void state_matrix(void)
     assert(recorded.y[1][186][82] != music_only.y[1][186][82]);
     assert(recorded.uv[1][93][83] > 137);
     media.playing = 0;
-    tint = aid_widget_cover_tint(&media);
-    assert(tint.red == 0 && tint.green == 0 && tint.blue == 0);
+    struct aid_widget_tint paused_tint = aid_widget_cover_tint(&media);
+    assert(paused_tint.red == tint.red && paused_tint.green == tint.green && paused_tint.blue == tint.blue);
+    aid_widget_render(&guarded.panel, &route, &media);
+    assert(memcmp(&guarded.panel, &recorded, sizeof(recorded)) == 0);
+
+    media.has_cover = 0;
+    aid_widget_render(&guarded.panel, &route, &media);
+    assert(memcmp(guarded.panel.y[1], music_only.y[1], sizeof(music_only.y[1])) == 0);
+    media.track_present = 0;
     aid_widget_render(&guarded.panel, &route, &media);
     assert(memcmp(&guarded.panel, &route_only, sizeof(route_only)) == 0);
 
@@ -164,7 +171,7 @@ static void text_and_symbols(void)
     route.distance_m = 2800;
     route.road[0] = 0;
     struct aid_widget_media media = {
-        .playing = 1, .title = "Turn the Lights Off and Let the Night In"
+        .track_present = 1, .playing = 1, .title = "Turn the Lights Off and Let the Night In"
     };
     aid_widget_render(&recorded, &route, &media);
     const struct ink_rows left = text_rows(&recorded, 0, 0, 146);

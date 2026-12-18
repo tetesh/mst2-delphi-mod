@@ -4,6 +4,8 @@
 
 ## Поддерживаемые конфигурации ГУ
 
+Поддерживаются только **MU0879 и MU0883** в перечисленных ниже конфигурациях. **MU0879 рекомендуем как наиболее стабильную версию.** MU0883 — самая новая в рассматриваемой ветке, но имеет отдельные проблемы. Номера MU не задают хронологию выпусков. [Порядок версий ПО](PROJECT-hu-identification.md#firmware-versions)
+
 Для перечисленных конфигураций **Delphi MST2 STD2 Plus** доступны Android Auto и сборки с Apple CarPlay. STD2 Standard и STD2 Nav не входят в список поддерживаемых конфигураций. [Доступность и проверки CarPlay](PROJECT-carplay.md)
 
 | Профиль ГУ | Заводской Variant | Заводской регион | Класс ПО | Регион ПО | Установленный Train / MU |
@@ -20,19 +22,24 @@
 
 | Профиль ГУ | Видеопрофили сборки | Проверка CarPlay в автомобиле |
 |---|---|---|
-| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [Проверено в автомобиле на AID10](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) |
+| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [1.0.2: проверено в автомобиле на AID10](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) |
 | EU 17263 · MU0883 | `aid-10`, `aid-12` | Предстоит. |
-| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | Предстоит. |
+| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | ✅ [1.0.2: AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) |
 
 Проверьте флаг `experimental_carplay111` в `MANIFEST.json` выбранного пакета. [Результаты проверки CarPlay](PROJECT-validation-summary.md#carplay-validation)
 
-## Результаты Android Auto по версиям мода
+<a id="результаты-android-auto-по-версиям-мода"></a>
 
-| Профиль ГУ | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
+## Проверки по версиям мода
+
+**1.0.2** включает три перечисленных профиля ГУ и оба видеопрофиля. В каждой колонке приведены результаты для указанной версии. [Проверки выпуска](PROJECT-validation-summary.md#release-102-validation)
+
+| Профиль ГУ | `1.0.2` | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Сборка и тесты компонентов прошли. Автомобильная проверка предстоит](PROJECT-validation-summary.md#release-102-validation) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-101-nar2eu0883) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
+
 
 - **✅** — испытано в автомобиле на этой версии. В ячейке указан объём проверки.
 - **🧪** — есть результаты проверок на хосте, сборки для ГУ или стендовых испытаний. Уровень проверки указан в карточке.

@@ -68,7 +68,7 @@ static int constrain(int delta)
 
 struct aid_widget_tint aid_widget_cover_tint(const struct aid_widget_media *media)
 {
-    if (!media || !media->playing || !media->has_cover)
+    if (!media || !media->track_present || !media->has_cover)
         return (struct aid_widget_tint){0};
 
     enum { STEP = 8, COUNT = AID_WIDGET_COVER / STEP * (AID_WIDGET_COVER / STEP) };
@@ -601,7 +601,7 @@ void aid_widget_render_media(struct aid_widget_panels *panels,
 {
     struct panel out = {panels->y[1], panels->uv[1]};
     background(out, tint);
-    if (media && media->playing) {
+    if (media && media->track_present) {
         int bottom = text_block(out, &widget_bold, media->title, RIGHT_TEXT,
                                 TEXT_CENTER_Y, 1, 3, WHITE);
         if (media->artist[0]) {

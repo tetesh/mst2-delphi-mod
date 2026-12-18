@@ -775,6 +775,81 @@ static void check_aa_frame_timing(struct aa_ring *out)
     puts("PASS debug AA timing counts only final successful unique frames, measures gap/size and samples pause");
 }
 
+static int tx_carplay_view(void *context, const void *data, unsigned short bytes)
+{
+    unsigned *calls = context;
+    const uint8_t *ts = data;
+    assert(bytes == AA_PERM_BLOCK_BYTES);
+    if (*calls < 2) {
+        const unsigned pids[] = {4096u, 0u, 16u, 17u};
+        for (unsigned i = 0; i < sizeof(pids) / sizeof(pids[0]); ++i) {
+            const uint8_t *packet = ts + i * R16_TS_PACKET_BYTES;
+            assert(ts_pid(packet) == pids[i] && (packet[5] & 0x80u));
+        }
+    }
+    ++*calls;
+    return 1;
+}
+
+static void check_carplay_view_resume(struct aa_ring *in, struct aa_ring *out,
+                                      uint8_t *pes, size_t pes_bytes)
+{
+    const uint32_t generation = R16_ENGINE_GENERATION;
+    assert(aa_ring_init(out, aa_ring_size(AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD),
+                       boot, 43, AA_RING_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD, 1000) == AA_RING_OK);
+    assert(aa_ring_begin(out, generation, 1000) == AA_RING_OK);
+    unsigned calls = 0;
+    const struct aa_perm_stream_io io = {
+        .permit = tx_permit, .tx = tx_carplay_view, .context = &calls,
+        .current_ms = tx_ms, .current_ns = tx_ns
+    };
+    struct aa_perm_stream waiting = {0};
+    tx_now = 1000;
+    assert(aa_perm_stream_carplay_resume(&waiting, 43, generation, tx_ns(NULL)));
+    assert(step_deadline(&waiting, in, out, &io, 999 + AA_PERM_VIEW_WAIT_MS) == AA_PERM_STREAM_WAIT);
+    assert(step_deadline(&waiting, in, out, &io, 1000 + AA_PERM_VIEW_WAIT_MS) ==
+           AA_PERM_STREAM_VIEW_FALLBACK);
+    assert(!calls);
+
+    /* Reuse the valid 44-block IDR/PES from the engine fixture. */
+    struct aa_perm_stream stream = {.owner = 43, .generation = generation};
+    assert(aa_perm_stream_enable_carplay(&stream, generation));
+    r16_put32(pes + 4, R16_SOURCE_CARPLAY);
+    r16_put32(pes + 8, generation);
+    r16_put64(pes + 16, 3100 * MS);
+    assert(aa_ring_publish(out, AA_RING_DATA, generation, pes, pes_bytes) == AA_RING_OK);
+    assert(step_deadline(&stream, in, out, &io, 3100) == AA_PERM_STREAM_PROGRESS);
+    assert(calls == 1 && stream.submitted && !stream.have_pts && !stream.offset);
+    uint64_t base = stream.clock_base_ns;
+
+    tx_now = 3102;
+    assert(aa_perm_stream_carplay_resume(&stream, 43, generation, tx_ns(NULL)));
+    assert(step_deadline(&stream, in, out, &io, 3103) == AA_PERM_STREAM_PROGRESS);
+    assert(calls == 1 && stream.discarded == 1);
+    r16_put64(pes + 16, 3104 * MS);
+    assert(aa_ring_publish(out, AA_RING_DATA, generation, pes, pes_bytes) == AA_RING_OK);
+    assert(step_deadline(&stream, in, out, &io, 3104) == AA_PERM_STREAM_PROGRESS);
+    assert(calls == 2 && !stream.offset);
+    assert(step_deadline(&stream, in, out, &io, 3106) == AA_PERM_STREAM_PROGRESS);
+    assert(calls == 3 && stream.offset == AA_PERM_BLOCK_BYTES);
+
+    assert(aa_ring_revoke(out, generation, AA_RING_REASON_STOP, 3106) == AA_RING_OK);
+    assert(step_deadline(&stream, in, out, &io, 3108) == AA_PERM_STREAM_STOP);
+    /* The controller grants finishing the single borrowed head on normal STOP. */
+    stream.finish_carplay = 1;
+    ++stream.record.ticket;
+    assert(step_deadline(&stream, in, out, &io, 3109) == AA_PERM_STREAM_STOP);
+    --stream.record.ticket;
+    assert(calls == 3 && stream.offset == AA_PERM_BLOCK_BYTES);
+    for (unsigned i = 1; i < R31_BLOCKS; ++i)
+        assert(step_deadline(&stream, in, out, &io, 3110 + 2 * i) == AA_PERM_STREAM_PROGRESS);
+    assert(calls == R31_BLOCKS + 2 && stream.clock_base_ns == base && !stream.offset &&
+           !stream.carplay_view_after_ns && !stream.finish_carplay && stream.carplay_frames == 1 &&
+           !stream.slate_frames);
+    assert(step_deadline(&stream, in, out, &io, 3400) == AA_PERM_STREAM_STOP);
+    puts("PASS CarPlay marker-only return, bounded IDR wait and exact committed STOP tail");
+}
+
 static void check_pes_deadline_idr_recovery(struct aa_ring *in, struct aa_ring *out)
 {
     const unsigned generation = R16_ENGINE_GENERATION;
@@ -1351,6 +1426,7 @@ int main(int argc, char **argv)
     check_aa_frame_timing(out);
     check_codec_recovery_request(in, out);
     check_encoded_backlog(in, out);
+    check_carplay_view_resume(in, out, retransmit, sizeof(retransmit));
     free(in);
     assert(checked_phone);
     puts("PASS actual engine publishes intact 44-block H.264 PES in expanded ring");

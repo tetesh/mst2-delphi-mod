@@ -254,7 +254,10 @@ class ReleaseInputTests(unittest.TestCase):
                 self.assertEqual(installed['video_profile'], default)
                 self.assertEqual(installed['video_variants'], {alternative: {clip: sha256(b'alt data').hexdigest()}})
                 self.assertEqual(members[f'{prefix}/payload/video/{alternative}{clip}'][0], b'alt data')
-                self.assertIn(b'\nvideo_profile=auto\n', members['config.ini'][0])
+                self.assertIn(f'\nvideo_profile={default}\n'.encode(), members['config.ini'][0])
+                only_alternative = Namespace(build=[(hu, alt)], version='0.0.4', docs_dir=None)
+                single, _ = package_sd.build_entries(only_alternative)
+                self.assertIn(f'\nvideo_profile={alternative}\n'.encode(), single['config.ini'][0])
                 fixture(alternative, backend=build.AID10_480P_VIDEO_BACKEND)
                 with self.assertRaisesRegex(ValueError, 'does not match the profile video backend'):
                     package_sd.build_entries(args)

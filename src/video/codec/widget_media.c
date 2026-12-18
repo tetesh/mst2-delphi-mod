@@ -24,7 +24,8 @@
 #include <libavutil/log.h>
 #include <libavutil/pixdesc.h>
 
-enum { LIVE = 1, TRACK = 2, ART = 4, MEDIA_PLAYING = 2 };
+enum { LIVE = 1, TRACK = 2, ART = 4 };
+enum { MEDIA_PLAYING = 2, MEDIA_PAUSED = 3 };
 
 struct media_page {
     int fd;
@@ -146,6 +147,12 @@ static uint32_t read_epoch(const struct aid_widget_media_reader *reader)
     return epoch;
 }
 
+static void clear_cover(struct aid_widget_media_reader *reader)
+{
+    reader->art = (struct aid_widget_media_stamp){0};
+    reader->cover_valid = 0;
+}
+
 static int producer_ok(struct aid_widget_media_reader *reader, int force)
 {
 #ifdef __QNXNTO__
@@ -174,8 +181,7 @@ static int producer_ok(struct aid_widget_media_reader *reader, int force)
         return 0;
     if (reader->owner_pid && (pid != reader->owner_pid || start != reader->owner_start)) {
         reader->minimum_epoch = reader->epoch == UINT32_MAX ? UINT32_MAX : reader->epoch + 1u;
-        reader->art = (struct aid_widget_media_stamp){0};
-        reader->cover_valid = 0;
+        clear_cover(reader);
     }
     reader->owner_pid = pid;
     reader->owner_start = start;
@@ -316,13 +322,15 @@ static int same_art(struct aid_widget_media_stamp a, struct aid_widget_media_sta
 }
 
 static int publish(struct aid_widget_media *output, const char *title, const char *artist,
-                   int playing, const uint8_t *cover)
+                   int track_present, int playing, const uint8_t *cover)
 {
-    const int changed = output->playing != playing || output->has_cover != (cover != NULL) ||
+    const int changed = output->track_present != track_present || output->playing != playing ||
+                        output->has_cover != (cover != NULL) ||
                         strcmp(output->title, title) || strcmp(output->artist, artist) ||
                         (cover && memcmp(output->cover, cover, sizeof(output->cover)));
     if (!changed)
         return 0;
+    output->track_present = track_present;
     output->playing = playing;
     output->has_cover = cover != NULL;
     memcpy(output->title, title, strlen(title) + 1u);
@@ -354,8 +362,7 @@ int aid_widget_media_init(struct aid_widget_media_reader *reader, const char *ro
 void aid_widget_media_reset(struct aid_widget_media_reader *reader)
 {
     reader->block_seen = reader->epoch != 0;
-    reader->cover_valid = 0;
-    reader->art = (struct aid_widget_media_stamp){0};
+    clear_cover(reader);
     reader->owner_checked_ns = 0;
     reader->applied = 0;
 }
@@ -368,17 +375,15 @@ void aid_widget_media_close(struct aid_widget_media_reader *reader)
 int aid_widget_media_poll(struct aid_widget_media_reader *reader,
                           struct aid_widget_media *output)
 {
+    struct media_page page = {.fd = -1};
     if (!reader->root[0] || !producer_ok(reader, 0)) {
         reader->owner_checked_ns = 0;
-        reader->applied = 0;
-        return publish(output, "", "", 0, NULL);
+        goto inactive;
     }
 
-    struct media_page page = read_newest(reader);
-    if (page.fd < 0) {
-        reader->applied = 0;
-        return publish(output, "", "", 0, NULL);
-    }
+    page = read_newest(reader);
+    if (page.fd < 0)
+        goto inactive;
 
     unsigned char *h = page.wire;
     const uint32_t epoch = be32(h + 4), sequence = be32(h + 8);
@@ -401,7 +406,7 @@ int aid_widget_media_poll(struct aid_widget_media_reader *reader,
     reader->sequence = sequence;
     reader->block_seen = 0;
     if (flags > 7 || gate > COMPANION_MEDIA_PICTURE_CLAIM_MISSING ||
-        be16(h + 30) || be16(h + 42) || playback > 3 ||
+        be16(h + 30) || be16(h + 42) || playback > MEDIA_PAUSED ||
         ((playback_revision == 0) != (playback == 0)) || ((flags & LIVE) && !generation) ||
         ((flags & TRACK) && (!(flags & LIVE) || !occurrence || !revision || !title)) ||
         (!(flags & TRACK) && (title || artist || album)) ||
@@ -412,10 +417,11 @@ int aid_widget_media_poll(struct aid_widget_media_reader *reader,
         (!(flags & ART) && (bytes || crc || format)) ||
         page.size != (off_t)(sizeof(page.wire) + title + artist + album + bytes))
         goto inactive;
-    if (!(flags & LIVE) || playback != MEDIA_PLAYING) {
+    if (!(flags & TRACK) || (playback != MEDIA_PLAYING && playback != MEDIA_PAUSED)) {
         close(page.fd);
+        clear_cover(reader);
         reader->applied = 1;
-        return publish(output, "", "", 0, NULL);
+        return publish(output, "", "", 0, 0, NULL);
     }
 
     char name[AID_WIDGET_TEXT_MAX + 1] = {0}, by[AID_WIDGET_TEXT_MAX + 1] = {0};
@@ -425,7 +431,9 @@ int aid_widget_media_poll(struct aid_widget_media_reader *reader,
         goto inactive;
 
     const struct aid_widget_media_stamp stamp = {epoch, generation, occurrence, crc, bytes, format};
-    if ((flags & ART) && !same_art(reader->art, stamp)) {
+    if (!(flags & ART)) {
+        clear_cover(reader);
+    } else if (!same_art(reader->art, stamp)) {
         reader->art = stamp;
         reader->cover_valid = decode_cover(page.fd, bytes, crc, (art_format_t)format, reader->cover);
         struct media_page current = read_newest(reader);
@@ -438,11 +446,13 @@ int aid_widget_media_poll(struct aid_widget_media_reader *reader,
     }
     close(page.fd);
     reader->applied = 1;
-    return publish(output, name, by, 1,
-                   (flags & ART) && reader->cover_valid ? reader->cover : NULL);
+    return publish(output, name, by, 1, playback == MEDIA_PLAYING,
+                   reader->cover_valid ? reader->cover : NULL);
 
 inactive:
-    close(page.fd);
+    if (page.fd >= 0)
+        close(page.fd);
+    clear_cover(reader);
     reader->applied = 0;
-    return publish(output, "", "", 0, NULL);
+    return publish(output, "", "", 0, 0, NULL);
 }

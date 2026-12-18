@@ -17,7 +17,8 @@
 #define O_NOFOLLOW 0
 #endif
 
-enum { STALE_MS = 12000, PENDING_MS = 2000, ROAD_BYTES = 76, ROAD_INPUT_MAX = 4096 };
+enum { STALE_MS = 12000, PENDING_MS = 2000, LIVE_MS = 3000, LIVE_BYTES = 40 };
+enum { ROAD_BYTES = 76, ROAD_INPUT_MAX = 4096 };
 enum { ANCHOR_SLOT = -1, STATUS_SLOT = -2 };
 
 struct bytes {
@@ -33,6 +34,16 @@ struct field {
 struct route_record {
     uint64_t generation, serial, at_ms;
     unsigned channel, kind, size;
+};
+
+struct live_record {
+    uint64_t generation, opened_at_ms, at_ms;
+    int present, open;
+};
+
+struct step_identity {
+    uint64_t road, instruction;
+    int type, angle;
 };
 
 static uint32_t be32(const uint8_t *p)
@@ -81,6 +92,36 @@ static int open_page(const char *path, off_t expected)
         return -1;
     }
     return fd;
+}
+
+static struct live_record load_live(const char *path, uint64_t boot)
+{
+    struct live_record live = {0};
+    /* QNX variants without O_NOFOLLOW still require a regular path. */
+    struct stat status;
+    if (lstat(path, &status)) {
+        live.present = errno != ENOENT;
+        return live;
+    }
+    live.present = 1;
+    if (!S_ISREG(status.st_mode)) return live;
+    int fd = open_page(path, LIVE_BYTES);
+    if (fd < 0) return live;
+    struct stat descriptor;
+    if (fstat(fd, &descriptor) || descriptor.st_dev != status.st_dev ||
+        descriptor.st_ino != status.st_ino) {
+        close(fd);
+        return live;
+    }
+    uint8_t bytes[LIVE_BYTES];
+    int loaded = read_at(fd, bytes, sizeof bytes, 0);
+    close(fd);
+    if (!loaded || (memcmp(bytes, "AAL1", 4) && memcmp(bytes, "AAL0", 4)) ||
+        be64(bytes + 4) != boot || crc32_record(bytes, 36) != be32(bytes + 36))
+        return live;
+    uint64_t generation = be64(bytes + 12), opened = be64(bytes + 20), at = be64(bytes + 28);
+    if (!generation || generation > INT64_MAX || !opened || at < opened) return live;
+    return (struct live_record){generation, opened, at, 1, bytes[3] == '1'};
 }
 
 static int is_open(unsigned kind)
@@ -191,12 +232,22 @@ static int signed_number(const struct field *field, int *out)
     return 1;
 }
 
-/* Match the Java guidance road bound, without splitting UTF-8 code points. */
-static int read_road(struct bytes input, char *out)
+static uint64_t identity_key(struct bytes input)
 {
-    if (input.end - input.at > ROAD_INPUT_MAX) return 0;
+    if (input.at == input.end) return 0;
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (const uint8_t *p = input.at; p < input.end; ++p)
+        hash = (hash ^ *p) * UINT64_C(0x100000001b3);
+    return hash ? hash : 1;
+}
+
+/* Preserve the full input identity separately from the rendered road. */
+static int read_turn_text(struct bytes input, char *out, uint64_t *key)
+{
+    if (out && input.end - input.at > ROAD_INPUT_MAX) return 0;
+    struct bytes original = input;
     unsigned used = 0;
-    int full = 0;
+    int full = 0, nonblank = 0;
     while (input.at < input.end) {
         const uint8_t *first = input.at;
         unsigned scalar = *input.at++;
@@ -216,6 +267,8 @@ static int read_road(struct bytes input, char *out)
                 return 0;
         }
         int control = scalar < 32 || (scalar >= 127 && scalar <= 159);
+        if (!control && scalar != ' ') nonblank = 1;
+        if (!out) continue;
         unsigned size = control ? 1u : count;
         if (used + size > ROAD_BYTES) full = 1;
         if (full) continue;
@@ -225,7 +278,8 @@ static int read_road(struct bytes input, char *out)
             memcpy(out + used, first, size);
         used += size;
     }
-    out[used] = 0;
+    if (out) out[used] = 0;
+    *key = nonblank ? identity_key(original) : 0;
     return 1;
 }
 
@@ -234,7 +288,8 @@ static struct aid_widget_route empty_route(void)
     return (struct aid_widget_route){.event = -1, .side = -1, .distance_m = -1, .number = -1};
 }
 
-static int legacy_turn(struct bytes input, struct aid_widget_route *route, int *angle)
+static int legacy_turn(struct bytes input, struct aid_widget_route *route,
+                       struct step_identity *step)
 {
     unsigned seen = 0;
     int result;
@@ -243,7 +298,8 @@ static int legacy_turn(struct bytes input, struct aid_widget_route *route, int *
         int *number;
         switch (field.number) {
         case 1:
-            if (!single(&seen, &field, 2) || !read_road(field.body, route->road)) return 0;
+            if (!single(&seen, &field, 2) || !read_turn_text(field.body, route->road, &step->road))
+                return 0;
             continue;
         case 2: number = &route->side; break;
         case 3: number = &route->event; break;
@@ -251,7 +307,7 @@ static int legacy_turn(struct bytes input, struct aid_widget_route *route, int *
             if (!single(&seen, &field, 2)) return 0;
             continue;
         case 5: number = &route->number; break;
-        case 6: number = angle; break;
+        case 6: number = &step->angle; break;
         default: continue;
         }
         if (!single(&seen, &field, 0) || !signed_number(&field, number)) return 0;
@@ -277,20 +333,27 @@ static int modern_descriptor(struct bytes input, int *type, int *number, int *an
     return result == 0;
 }
 
-static int modern_names(struct bytes input, char *road)
+static int modern_names(struct bytes input, char *road, uint64_t *road_key)
 {
     struct field field;
     int result;
     while ((result = next_field(&input, &field)) > 0) {
         if (field.number != 1) continue;
         char candidate[ROAD_BYTES + 1];
-        if (field.wire != 2 || !read_road(field.body, candidate)) return 0;
-        if (!road[0]) memcpy(road, candidate, strlen(candidate) + 1);
+        uint64_t key;
+        if (field.wire != 2 || !read_turn_text(field.body, candidate, &key)) return 0;
+        if (!road[0]) {
+            memcpy(road, candidate, strlen(candidate) + 1);
+            *road_key = key;
+        }
     }
     return result == 0;
 }
 
-static int modern_step(struct bytes input, struct aid_widget_route *route, int *angle)
+static int field_one(struct bytes input, unsigned wire, struct field *selected);
+
+static int modern_step(struct bytes input, struct aid_widget_route *route,
+                       struct step_identity *step)
 {
     /* These two tables mirror AaNavigation17's verified AA -> maneuver
      * mapping. No descriptor is synthesized for unknown events. */
@@ -303,21 +366,29 @@ static int modern_step(struct bytes input, struct aid_widget_route *route, int *
         1,1,2,2,0,0,0,0,0,1,2,1,1,2,2,1,2,1,2
     };
     unsigned seen = 0;
-    int type = -1, result;
+    int result;
     struct field field;
     while ((result = next_field(&input, &field)) > 0) {
         if (field.number == 1) {
             if (!single(&seen, &field, 2) ||
-                !modern_descriptor(field.body, &type, &route->number, angle)) return 0;
+                !modern_descriptor(field.body, &step->type, &route->number, &step->angle)) return 0;
+        } else if (field.number == 2) {
+            struct field instruction;
+            if (!single(&seen, &field, 2)) return 0;
+            int present = field_one(field.body, 2, &instruction);
+            if (present < 0) return 0;
+            /* An invalid UTF-8 instruction supplies no identity. */
+            if (present) read_turn_text(instruction.body, NULL, &step->instruction);
         } else if (field.number == 4) {
-            if (!single(&seen, &field, 2) || !modern_names(field.body, route->road)) return 0;
+            if (!single(&seen, &field, 2) || !modern_names(field.body, route->road, &step->road))
+                return 0;
         }
     }
     if (result < 0) return 0;
-    unsigned index = type > 0 && (unsigned)type < sizeof events ? (unsigned)type : 0;
+    unsigned index = step->type > 0 && (unsigned)step->type < sizeof events ?
+                     (unsigned)step->type : 0;
     route->event = events[index];
     route->side = sides[index];
-    if (type != 33 && type != 35) *angle = -1;
     return 1;
 }
 
@@ -330,20 +401,15 @@ static int address_key(struct bytes input, uint64_t *key)
         if (field.number != 1) continue;
         if (field.wire != 2 || seen) return 0;
         seen = 1;
-        if (field.body.at == field.body.end) continue;
         /* Keep only a volatile identity. No address is displayed or saved. */
-        uint64_t hash = UINT64_C(0xcbf29ce484222325);
-        for (const uint8_t *p = field.body.at; p < field.body.end; ++p)
-            hash = (hash ^ *p) * UINT64_C(0x100000001b3);
-        *key = hash ? hash : 1;
+        *key = identity_key(field.body);
     }
     return result == 0;
 }
 
-static int modern_turn(struct bytes input, struct aid_widget_route *route, int *angle,
-                       unsigned *single_destination, uint64_t *destination_key)
+static int modern_turn(struct bytes input, struct aid_widget_route *route,
+                       struct step_identity *step, unsigned *destinations, uint64_t *destination_key)
 {
-    unsigned destinations = 0;
     int found = 0, result;
     struct field field;
     while ((result = next_field(&input, &field)) > 0) {
@@ -351,16 +417,15 @@ static int modern_turn(struct bytes input, struct aid_widget_route *route, int *
             if (field.wire != 2) return 0;
             /* Position has a singular next-step distance. Later steps could
              * refer to a different road, even if the first step is unsupported. */
-            if (!found && !modern_step(field.body, route, angle)) return 0;
+            if (!found && !modern_step(field.body, route, step)) return 0;
             found = 1;
         } else if (field.number == 2) {
             uint64_t key;
             if (field.wire != 2 || !address_key(field.body, &key)) return 0;
-            if (++destinations == 1) *destination_key = key;
+            ++*destinations;
+            *destination_key = (*destination_key ^ key) * UINT64_C(0x100000001b3);
         }
     }
-    *single_destination = destinations == 1;
-    if (!*single_destination) *destination_key = 0;
     return result == 0;
 }
 
@@ -377,6 +442,7 @@ static int field_one(struct bytes input, unsigned wire, struct field *selected)
     return result < 0 ? -1 : present;
 }
 
+/* Return 0 only when a modern position omits the next-step Distance. */
 static int read_distance(struct bytes input, int modern, int *meters)
 {
     struct field field;
@@ -384,13 +450,12 @@ static int read_distance(struct bytes input, int modern, int *meters)
         /* NavigationCurrentPosition.nextStep.distance.distanceMeters. */
         for (unsigned i = 0; i < 2; ++i) {
             int present = field_one(input, 2, &field);
-            if (present <= 0) return present == 0;
+            if (present <= 0) return present < 0;
             input = field.body;
         }
     }
     int present = field_one(input, 0, &field);
-    if (present < 0) return 0;
-    if (present && field.value > 0 && field.value <= INT_MAX)
+    if (present > 0 && field.value > 0 && field.value <= INT_MAX)
         *meters = (int)field.value;
     return 1;
 }
@@ -412,7 +477,8 @@ static void clear_turn(struct aid_widget_route_reader *reader)
     int active = reader->current.active;
     reader->current = empty_route();
     reader->current.active = active;
-    reader->angle = -1;
+    reader->type = reader->angle = -1;
+    reader->road_key = reader->instruction_key = 0;
     reader->turn_at_ms = reader->distance_at_ms = 0;
 }
 
@@ -422,7 +488,7 @@ static void clear_route(struct aid_widget_route_reader *reader, int allow_pendin
     reader->authorized = 0;
     reader->pending_allowed = allow_pending;
     reader->route_at_ms = 0;
-    reader->single_destination = 0;
+    reader->destinations = 0;
     reader->destination_key = 0;
     clear_turn(reader);
 }
@@ -432,8 +498,48 @@ static int expired(uint64_t now, uint64_t at, unsigned limit)
     return at && now >= at && now - at >= limit;
 }
 
-static void expire(struct aid_widget_route_reader *reader, uint64_t now)
+static int live_ready(const struct aid_widget_route_reader *reader, uint64_t now)
 {
+    uint64_t at = reader->heartbeat_at_ms;
+    return at && at <= now && now - at < LIVE_MS && !reader->live_broken && !reader->live_closed;
+}
+
+static void update_live(struct aid_widget_route_reader *reader, const struct live_record *live,
+                        uint64_t now)
+{
+    reader->live_seen |= live->present;
+    if (!reader->live_seen || !reader->opened || reader->live_closed) return;
+    int observed = live->at_ms && live->at_ms <= now;
+    int exact = observed && live->generation == reader->generation &&
+                live->opened_at_ms == reader->opened_at_ms;
+    if (observed && ((!exact && live->generation >= reader->generation) ||
+                    (exact && !live->open && live->at_ms >= reader->heartbeat_at_ms))) {
+        reader->live_closed = 1;
+        clear_route(reader, 0);
+        return;
+    }
+    if (exact && live->open && live->at_ms >= reader->heartbeat_at_ms) {
+        if (now - live->at_ms < LIVE_MS) {
+            if (reader->live_broken || expired(live->at_ms, reader->heartbeat_at_ms, LIVE_MS)) {
+                clear_route(reader, 0);
+                reader->renewal_at_ms = live->at_ms;
+            }
+            reader->heartbeat_at_ms = live->at_ms;
+            reader->live_broken = 0;
+            return;
+        }
+    }
+    /* A read racing a publication can be torn or newer than the caller's
+     * clock. Retain the last exact proof only for its original lifetime. */
+    if (!live_ready(reader, now) && (reader->heartbeat_at_ms || reader->authorized || reader->turn_at_ms)) {
+        reader->live_broken = 1;
+        clear_route(reader, 0);
+    }
+}
+
+static void expire(struct aid_widget_route_reader *reader, uint64_t now, int live)
+{
+    if (live && reader->authorized) return;
     if (expired(now, reader->route_at_ms, STALE_MS)) {
         reader->route_at_ms = 0;
         reader->current.active = 0;
@@ -457,7 +563,9 @@ static int active_before_gap(const struct aid_widget_route_reader *reader,
 {
     if (!reader->opened || following->generation != reader->generation ||
         following->channel != reader->channel || following->at_ms > now ||
-        expired(now, following->at_ms, STALE_MS)) return 0;
+        expired(now, following->at_ms, STALE_MS) ||
+        (reader->live_seen && (!live_ready(reader, now) || following->at_ms < reader->renewal_at_ms)))
+        return 0;
     int fd = open_page(path, CG_TRANSPORT_STRIDE);
     if (fd < 0) return 0;
     uint8_t packet[CG_TRANSPORT_STRIDE];
@@ -467,7 +575,7 @@ static int active_before_gap(const struct aid_widget_route_reader *reader,
     if (!valid || status.generation != reader->generation ||
         status.channel != reader->channel || status.serial <= reader->serial ||
         status.serial >= following->serial || status.at_ms < reader->at_ms ||
-        status.at_ms > following->at_ms) return 0;
+        status.at_ms > following->at_ms || status.at_ms < reader->renewal_at_ms) return 0;
     struct bytes body = {packet + CG_TRANSPORT_HEADER, packet + CG_TRANSPORT_HEADER + status.size};
     struct field field;
     return field_one(body, 0, &field) == 1 && field.value == 1;
@@ -494,6 +602,9 @@ static void apply_record(struct aid_widget_route_reader *reader, const struct ro
     if (is_open(record->kind)) {
         if (record->generation <= reader->generation) return;
         reader->generation = record->generation;
+        reader->opened_at_ms = record->at_ms;
+        reader->heartbeat_at_ms = reader->renewal_at_ms = 0;
+        reader->live_broken = reader->live_closed = 0;
         reader->channel = record->channel;
         reader->modern = record->kind == COMPANION_GUIDANCE_OPEN_MODERN;
         reader->opened = 1;
@@ -518,7 +629,9 @@ static void apply_record(struct aid_widget_route_reader *reader, const struct ro
         clear_route(reader, 0);
         return;
     }
-    expire(reader, record->at_ms);
+    int live = live_ready(reader, now);
+    if (reader->live_seen && (!live || record->at_ms < reader->renewal_at_ms)) return;
+    expire(reader, record->at_ms, live);
     struct bytes input = {body, body + record->size};
     if (record->kind == COMPANION_GUIDANCE_STATUS) {
         struct field field;
@@ -536,37 +649,46 @@ static void apply_record(struct aid_widget_route_reader *reader, const struct ro
     if (!reader->authorized && !reader->pending_allowed) return;
     if (record->kind == (reader->modern ? COMPANION_GUIDANCE_NAVIGATION : COMPANION_GUIDANCE_TURN)) {
         struct aid_widget_route turn = empty_route();
-        int angle = -1;
-        unsigned single_destination = 0;
+        struct step_identity step = {.type = -1, .angle = -1};
+        unsigned destinations = 0;
         uint64_t destination_key = 0;
-        int valid = reader->modern ? modern_turn(input, &turn, &angle, &single_destination,
+        int valid = reader->modern ? modern_turn(input, &turn, &step, &destinations,
                                                 &destination_key) :
-                                     legacy_turn(input, &turn, &angle);
+                                     legacy_turn(input, &turn, &step);
         if (!valid || !usable(&turn)) {
-            reader->single_destination = 0;
+            reader->destinations = 0;
             reader->destination_key = 0;
             clear_turn(reader);
             return;
         }
-        int destination_changed = reader->single_destination != single_destination ||
+        int destination_changed = reader->destinations != destinations ||
                                   reader->destination_key != destination_key;
-        reader->single_destination = single_destination;
+        reader->destinations = destinations;
         reader->destination_key = destination_key;
+        /* Missing wording can preserve a named step. Without a road name,
+         * the instruction is part of the only available step identity. */
+        int instruction_changed = step.instruction != reader->instruction_key &&
+                                  (!step.road || (step.instruction && reader->instruction_key));
         if (destination_changed || turn.event != reader->current.event ||
             turn.side != reader->current.side || turn.number != reader->current.number ||
-            angle != reader->angle || strcmp(turn.road, reader->current.road)) {
+            step.type != reader->type || step.angle != reader->angle || step.road != reader->road_key ||
+            instruction_changed || strcmp(turn.road, reader->current.road)) {
             turn.active = reader->current.active;
             reader->current = turn;
             reader->distance_at_ms = 0;
-            reader->angle = angle;
+            reader->type = step.type;
+            reader->angle = step.angle;
+            reader->road_key = step.road;
+            reader->instruction_key = 0;
         }
+        if (step.instruction) reader->instruction_key = step.instruction;
         reader->turn_at_ms = record->at_ms;
         if (reader->authorized) mark_visible(reader, record->at_ms);
     } else if (record->kind == (reader->modern ? COMPANION_GUIDANCE_POSITION :
                                                COMPANION_GUIDANCE_DISTANCE) &&
                reader->turn_at_ms) {
         int meters = -1;
-        if (!read_distance(input, reader->modern, &meters)) meters = -1;
+        if (!read_distance(input, reader->modern, &meters)) return;
         reader->current.distance_m = meters;
         reader->distance_at_ms = meters > 0 ? record->at_ms : 0;
         if (meters > 0 && reader->authorized) {
@@ -592,6 +714,10 @@ static void poll_pages(struct aid_widget_route_reader *reader, const char *direc
             apply_record(reader, &record, packet + CG_TRANSPORT_HEADER, now, 1, 0);
         close(anchor);
     }
+
+    memcpy(path + length, "live", sizeof "live");
+    const struct live_record live = load_live(path, boot);
+    update_live(reader, &live, now);
 
     memcpy(path + length, "bin", sizeof "bin");
     int fd = open_page(path, CG_TRANSPORT_SLOTS * CG_TRANSPORT_STRIDE);
@@ -624,6 +750,12 @@ static void poll_pages(struct aid_widget_route_reader *reader, const char *direc
             break;
         }
         if (loaded) {
+            /* OPEN is committed before the producer publishes its first
+             * heartbeat. Retry route packets racing that first publication. */
+            if (record.kind >= COMPANION_GUIDANCE_STATUS && reader->live_seen &&
+                !reader->heartbeat_at_ms && !reader->live_closed && !reader->live_broken &&
+                !expired(now, reader->opened_at_ms, LIVE_MS))
+                break;
             int active_in_gap = 0;
             if (count == 0 && record.serial - reader->serial > 1 &&
                 newest - reader->serial > CG_TRANSPORT_SLOTS) {
@@ -631,6 +763,7 @@ static void poll_pages(struct aid_widget_route_reader *reader, const char *direc
                 active_in_gap = active_before_gap(reader, &record, path, now);
             }
             apply_record(reader, &record, packet + CG_TRANSPORT_HEADER, now, 0, active_in_gap);
+            if (is_open(record.kind)) update_live(reader, &live, now);
         } else {
             /* The sole producer commits in serial order. A later header is
              * evidence that this slot was missed. Otherwise leave its
@@ -650,11 +783,13 @@ int aid_widget_route_poll(struct aid_widget_route_reader *reader, struct aid_wid
                           const char *directory, uint64_t boot, uint64_t now_ms)
 {
     if (reader->boot != boot) {
-        *reader = (struct aid_widget_route_reader){.boot = boot, .current = empty_route(), .angle = -1};
+        *reader = (struct aid_widget_route_reader){
+            .boot = boot, .current = empty_route(), .type = -1, .angle = -1,
+        };
     }
     if (boot && now_ms) {
         poll_pages(reader, directory ? directory : "/dev/shmem", boot, now_ms);
-        expire(reader, now_ms);
+        expire(reader, now_ms, live_ready(reader, now_ms));
     }
     struct aid_widget_route shown = reader->current.active && usable(&reader->current) && now_ms ?
                                     reader->current : empty_route();

@@ -37,7 +37,7 @@ Open `config.ini` on your computer. For normal installation or updates with a si
 ```ini
 action=install
 profile=auto
-video_profile=auto
+video_profile=aid-10
 diagnostics=basic
 diagnostics_wait_sec=180
 diagnostics_duration_sec=180
@@ -47,7 +47,7 @@ diagnostics_duration_sec=180
 |---|---|
 | `action` | `install` installs or updates; `uninstall` removes the mod completely; `rollback` restores the previously installed mod version; `status` saves a state-check result to SD; `collect` gathers diagnostics without changing the installation. |
 | `profile` | `auto` selects a profile from the package by HU identity, including experimental profiles when available. Choose an explicit ID for targeted testing. The HU must match that profile. See the [compatibility matrix](PROJECT-compatibility-matrix.md) for vehicle test results. |
-| `video_profile` | Keep `auto` to use the default on a fresh install and preserve the selected alternative on an update. If the package offers several options for your HU, select the ID listed in `video_profile_choices` that has been tested with your AID. |
+| `video_profile` | Select the AID display size in inches: `aid-10` for the 10-inch layout (default), or `aid-12` for the experimental 12.3-inch layout, not physically tested with either Android Auto or CarPlay. The ID must be included in `video_profile_choices` for your HU. Set `aid-12` explicitly before installing or updating a vehicle with that AID; the supplied `aid-10` does not preserve an earlier alternative automatically. To change the installed video profile on the same mod version, complete both [removal phases](#removal), then reinstall with the new `video_profile`. An update to a newer version can change the video profile without prior removal. Legacy configurations using `auto` remain supported: they use the packaged default on a fresh install and preserve the installed choice on an update. |
 | `diagnostics` | `basic` saves one snapshot. `debug` records activity for the configured window. `off` disables automatic collection after install or update. With `action=collect`, `off` uses `basic`. |
 | `diagnostics_wait_sec` | Maximum wait for readiness during the automatic `basic` boot. Default `180` seconds, range `1`–`3600`. `action=collect` waits up to one second for readiness in `basic` mode. |
 | `diagnostics_duration_sec` | Observation time for `debug`, in seconds. Default `180`, allowed `1`–`3600`. |
@@ -64,7 +64,9 @@ An explicit video choice takes effect during a fresh install or an update to a n
 
 ## Apply AA and CarPlay settings
 
-The four sections are `[android-auto.aid-10]`, `[android-auto.aid-12]`, `[carplay.aid-10]` and `[carplay.aid-12]`. Edit the section for the phone protocol and selected AID profile. Their commented defaults and allowed values are in the supplied `config.ini`; the [settings reference](PROJECT-projection-settings.md) explains DPI, app turn-card visibility, scene, layout and safe area. CarPlay safe-area settings apply to all navigation apps in that AID profile.
+The four sections are `[android-auto.aid-10]`, `[android-auto.aid-12]`, `[carplay.aid-10]` and `[carplay.aid-12]`. Edit the section for the phone protocol and selected AID profile. Their commented defaults and allowed values are in the supplied `config.ini`; the [settings reference](PROJECT-projection-settings.md) explains native maneuver text, app turn-card visibility, DPI, scene, layout and safe area. CarPlay safe-area settings apply to all navigation apps in that AID profile.
+
+Set `show_street_name=false` to hide the native AID line for the next-maneuver road and its fallback instruction. Android Auto’s `hide_app_turn_card` independently requests that the app hide its card inside the AID map. Both settings default to `true` for their applicable sections.
 
 To apply changed settings, disconnect the phone and repeat `action=install` with the same complete package. This works on the same mod version. After success, reboot as instructed and reconnect the phone. This changes projection parameters; selecting a different `video_profile` follows the version/removal rules above. Preserve custom values in the new SD config when updating: the installer applies that config rather than merging old manual settings. Keep the config supplied with each package and transfer supported values into it; do not copy a newer config wholesale into an older installer.
 
@@ -134,11 +136,15 @@ After completed removal, reuse the same SD by selecting `action=install`. You do
 
 Use `basic` for a normal check and `debug` for a problem that occurs later. Diagnostics can add load. After collection finishes, assess normal smoothness during the next boot without SD.
 
+For a street-text or map-recovery problem, select `diagnostics=debug` and, for example, `diagnostics_duration_sec=300`. Reproduce several successive maneuvers: a named road, no road name, then a different named road; also switch to the camera and back to the map. Incoming AA steps and local native-text updates are retained separately from the last state. Journals have size limits; saturation, drop and error counters help assess completeness. Input history can contain street and destination names, while output history contains text prepared for the AID. Remove personal data before publishing results.
+
 If the map gets stuck or disappears without an SD card, run `action=collect` with `diagnostics=basic` or `diagnostics=debug` afterwards. A recorded serious failure appears as `previous-recovery` in the collection. Its `boot` field identifies the boot during which it happened, even when the file is collected after reboot. The record is small and depends on internal storage being writable.
 
 **Read result files on your computer after removing the card.** Start with `result/run-*/entry.status`. A collection can display `successfully` even when its status is `DIAGNOSTICS_PARTIAL_READY_REMOVE_SD`. `diagnostics.result.json` in that run records the reason and the `run` directory name under `result/diagnostics/`. An early failure may leave `run` empty or null because no capture directory was created; use the entry status and available result files. Save the complete `result/` directory, including `backup-*`, before repeating tests. Older diagnostic captures can be removed when the collector makes space for a new one.
 
 For result interpretation, backup internals and additional actions, see the [installer and diagnostics reference](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md). Successful collection does not replace checking the visible AID image.
+
+On the computer, unpack a capture with `installer/unpack_diagnostics.py`. In its `NNNN-final` batch, incoming records are named `guidance-history`, with `guidance-history-status` for their status. Java output uses `java-guidance-history`, `java-guidance-history-previous` and `java-guidance-history-status`. `installer/unpack_guidance_history.py` decodes both histories and checks CRCs and record order. For input, supply the `guidance-history` path. For output, supply `java-guidance-history` and, when available, `--previous` and `--status` with the matching paths. `--json` emits machine-readable output; `--help` gives the complete syntax. A missing previous segment is normal before the first rotation. Check gaps, corruption and saturation before drawing conclusions about every maneuver in a trip.
 
 <a id="troubleshooting"></a>
 
@@ -150,4 +156,4 @@ For an image problem, start with [AID troubleshooting](AID-5NA920790D-05-trouble
 
 [English documentation](README.md) · [Русский](../ru/PROJECT-user-guide.md)
 
-[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): native maneuver text, turn-card visibility, DPI, layout and safe area; apply with repeat installation and phone reconnection.

@@ -10,6 +10,20 @@ Open the software version information on the head unit. Hold **MENU** to enter t
 
 The installed software class and region may differ from the original configuration after conversion. Read the factory Variant from the board report.
 
+<a id="firmware-versions"></a>
+
+## Firmware release order and project recommendation
+
+For the European Delphi MST2 Volkswagen software branch covered here, the MU releases run from oldest to newest in this order:
+
+`0842 → 0867 → 0870 → 0890 → 0891 → 0876 → 0879 → 0883`
+
+MU numbers do not increase chronologically: for example, `0891` is older than `0879` and `0883`.
+
+- **MU0879 is the project's recommended, most stable version.**
+- **MU0883 is the latest version in this sequence, but it has some issues.** The latest version is not the project's default recommendation.
+- **The project currently supports only MU0879 and MU0883**, and only in the configurations listed in the [compatibility matrix](PROJECT-compatibility-matrix.md). A matching MU alone is insufficient: the full train, software class, factory Variant and region must also match. Earlier MU releases in this sequence are unsupported.
+
 ## 2. Factory Variant and installed software from the activator SD card
 
 Open `backup/device_info.txt` and `log.txt` on the Congo and Duke activator SD card. The fields may be distributed differently between files depending on the activator version; identify them by their field names.

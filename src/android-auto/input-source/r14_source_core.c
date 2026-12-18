@@ -175,17 +175,31 @@ static int can_wait_for_owner(const struct r14_source_core *s, uint32_t gen,
            request->epoch == load(&s->projection_epoch);
 }
 
-void r14_source_core_setup(struct r14_source_core *s, uint32_t binding)
+void r14_source_core_setup(struct r14_source_core *s, uint32_t binding, uint32_t begin_ms)
 {
-    /* The supervisor publishes the ring before starting lifecycle. A setup
-     * callback may arrive earlier, so only store identity here. Lifecycle
-     * publishes it without racing the supervisor's pointer assignment. */
-    if (binding && !load(&s->disabled))
-        store(&s->setup_binding, binding);
+    if (!binding || load(&s->disabled))
+        return;
+    /* The callback cannot access the ring before the supervisor publishes
+     * it. Stage the lower bound without waiting for another Setup callback. */
+    uint32_t sequence = __atomic_load_n(&s->setup_sequence, __ATOMIC_SEQ_CST);
+    if (sequence < UINT32_MAX - 1u && !(sequence & 1u) &&
+        __atomic_compare_exchange_n(&s->setup_sequence, &sequence, sequence + 1u, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        if (binding > load(&s->setup_witness_closed) &&
+            binding > __atomic_load_n(&s->setup_witness_binding, __ATOMIC_SEQ_CST)) {
+            __atomic_store_n(&s->setup_witness_binding, binding, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&s->setup_begin_ms, begin_ms, __ATOMIC_SEQ_CST);
+        }
+        __atomic_store_n(&s->setup_sequence, sequence + 2u, __ATOMIC_SEQ_CST);
+    }
+    store(&s->setup_binding, binding);
 }
 
 void r14_source_core_lost(struct r14_source_core *s, uint32_t binding)
 {
+    /* A delayed Setup can reconfigure video, but it cannot revive the
+     * recovery witness for a retired phone binding. */
+    advance_watermark(&s->setup_witness_closed, binding);
     uint32_t expected = binding;
     (void)__atomic_compare_exchange_n(&s->setup_binding, &expected, 0u, 0,
                                      __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
@@ -351,6 +365,7 @@ void r14_source_core_tick(struct r14_source_core *s, uint32_t now)
                   ((detail ? detail : (unsigned)reason) << 24) | (now & 0xffffffu));
             store(&s->generation, 0u);
             (void)aa_ring_revoke(s->ring, gen, reason, now);
+            aa_ring_connection_witness_publish(s->ring, 0, 0);
             /* Return after publishing retirement. The consumer owns any
              * remaining slots and can observe the revoked predecessor. */
             return;
@@ -375,6 +390,15 @@ void r14_source_core_tick(struct r14_source_core *s, uint32_t now)
             begin_generation(s, binding, now);
         store(&s->dispatching, 0u);
     }
+    uint32_t sequence = __atomic_load_n(&s->setup_sequence, __ATOMIC_SEQ_CST);
+    uint32_t confirmed = __atomic_load_n(&s->setup_witness_binding, __ATOMIC_SEQ_CST);
+    uint32_t begin_ms = __atomic_load_n(&s->setup_begin_ms, __ATOMIC_SEQ_CST);
+    if (!sequence || sequence & 1u || confirmed != binding ||
+        sequence != __atomic_load_n(&s->setup_sequence, __ATOMIC_SEQ_CST) ||
+        binding != load(&s->setup_binding) || binding <= load(&s->setup_witness_closed) ||
+        binding != load(&s->live_binding) || !load(&s->generation))
+        begin_ms = 0;
+    aa_ring_connection_witness_publish(s->ring, binding, begin_ms);
     if (now && (!s->heartbeat || now - s->heartbeat >= HEARTBEAT_INTERVAL_MS)) {
         (void)aa_ring_heartbeat(s->ring, now);
         s->heartbeat = now;

@@ -218,6 +218,7 @@ int aa_perm_stream_switch_source(struct aa_perm_stream *stream, uint32_t owner, 
     stream->carplay_started = stream->finish_carplay = 0;
     stream->carplay_next_start_ns = stream->carplay_last_entry_ns = 0;
     stream->source_after_ns = after_ns;
+    stream->carplay_view_after_ns = 0;
     stream->record = (struct aa_ring_record){0};
     stream->pes = (struct aa_perm_pes){0};
     stream->view = (struct aa_perm_view_resume){0};
@@ -228,6 +229,21 @@ int aa_perm_stream_switch_source(struct aa_perm_stream *stream, uint32_t owner, 
     stream->fault = AA_PERM_FAULT_NONE;
     stream->source_boundary = stream->discontinuity = 1;
     stream->resume_slate = stream->skip_recovery_slate = !carplay_generation;
+    return 1;
+}
+
+int aa_perm_stream_carplay_resume(struct aa_perm_stream *stream, uint32_t owner, uint32_t generation,
+                                 uint64_t confirmed_ns)
+{
+    if (!stream || !confirmed_ns || confirmed_ns < stream->last_observed_ns ||
+        (stream->carplay_generation &&
+         (stream->owner != owner || stream->carplay_generation != generation)) ||
+        !aa_perm_stream_switch_source(stream, owner, generation, generation, confirmed_ns))
+        return 0;
+    /* Keep the established program's counters. A new leg or one that
+     * has sent only a marker still needs the full table discontinuity. */
+    stream->source_boundary = !stream->have_pts;
+    stream->carplay_view_after_ns = confirmed_ns;
     return 1;
 }
 
@@ -720,9 +736,11 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     if (stream->prepared.active) return AA_PERM_STREAM_WAIT;
     const struct aa_perm_view_resume *view = &stream->view;
     const int view_resume = view->after_ns != 0;
+    const uint64_t resume_after_ns = view_resume ? view->after_ns : stream->carplay_view_after_ns;
     uint64_t view_checked_ns = 0;
-    if (view_resume) {
-        /* An empty queue during resume still has to observe revoked authority. */
+    if (resume_after_ns && (view_resume || !stream->offset)) {
+        /* The first block and empty queue need live authority. A committed
+         * CarPlay PES uses stream_media_current, including its exact STOP tail. */
         enum aa_perm_gate gate = aa_perm_media_current(output, boot, stream->owner,
                                     stream->generation, io->current_ms, 0);
         if (gate == AA_PERM_DENY) stream->fault = AA_PERM_FAULT_OWNER;
@@ -730,10 +748,10 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         if (gate != AA_PERM_ALLOW)
             return gate == AA_PERM_RETRY ? AA_PERM_STREAM_WAIT : AA_PERM_STREAM_STOP;
         view_checked_ns = io->current_ns(io->context);
-        if (view_checked_ns < view->after_ns || view_checked_ns < stream->last_observed_ns)
+        if (view_checked_ns < resume_after_ns || view_checked_ns < stream->last_observed_ns)
             return clock_fault(stream, AA_PERM_CLOCK_VIEW, view_checked_ns, 0);
         stream->last_observed_ns = view_checked_ns;
-        if (!stream->offset && view_checked_ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
+        if (!stream->offset && view_checked_ns - resume_after_ns >= AA_PERM_VIEW_WAIT_NS)
             return AA_PERM_STREAM_VIEW_FALLBACK;
     }
     if (!stream->record.data) {
@@ -778,7 +796,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             uint64_t delta = stream->pes.media_pts90 - stream->media_pts90;
             uint64_t from_anchor_ms = (stream->pes.media_pts90 - stream->anchor_media_pts90) / TICKS_PER_MS;
             stream->new_epoch = !stream->have_pts || stream->source_boundary ||
-                stream->resume_slate || stream->recovery_request_ns ||
+                stream->resume_slate || stream->recovery_request_ns || stream->carplay_view_after_ns ||
                 stream->last_source != stream->pes.type ||
                 stream->last_phone_generation != stream->pes.phone_generation ||
                 !delta || delta > 90000u || from_anchor_ms > INT32_MAX;
@@ -842,7 +860,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
             return discard_phone(stream, output);
         phone_retry = phone == AA_PERM_RETRY;
     }
-    if (stream->resume_slate && !stream->record.data)
+    if ((stream->resume_slate || stream->carplay_view_after_ns) && !stream->record.data)
         return AA_PERM_STREAM_WAIT;
     int discontinuity = stream->discontinuity;
     int wait_due = stream->record.data && !stream->offset && (int32_t)(now - stream->due_ms) < 0;
@@ -893,7 +911,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
     }
     now = (uint32_t)(ns / 1000000u);
     if (view_resume && stream->pes.captured_ns > ns) return AA_PERM_STREAM_WAIT;
-    if (view_resume && !stream->offset && ns - view->after_ns >= AA_PERM_VIEW_WAIT_NS)
+    if (resume_after_ns && !stream->offset && ns - resume_after_ns >= AA_PERM_VIEW_WAIT_NS)
         return AA_PERM_STREAM_VIEW_FALLBACK;
     uint64_t recovery_started_ns = stream->offset ? 0 : stream->recovery_request_ns;
     if (ns < stream->recovery_request_ns)
@@ -997,7 +1015,7 @@ enum aa_perm_stream_result aa_perm_stream_step(struct aa_perm_stream *stream,
         .ns = ns, .pcr = pcr, .pts = pts, .entry_deadline_ns = entry_deadline_ns, .now = now,
         /* Bound the marker and first PES entry. Once a PES starts, its
          * remaining blocks keep the normal PTS and ownership fences. */
-        .view_started_ns = view_resume && !stream->offset ? view->after_ns : 0,
+        .view_started_ns = stream->offset ? 0 : resume_after_ns,
         .recovery_started_ns = recovery_started_ns,
         .continuity = {cc[0], cc[1], cc[2]}, .first = first,
         .phone_generation = phone_generation,
@@ -1124,6 +1142,7 @@ enum aa_perm_stream_result aa_perm_stream_complete(struct aa_perm_stream *stream
         }
         stream->resume_slate = 0;
         stream->source_boundary = 0;
+        stream->carplay_view_after_ns = 0;
         stream->view = (struct aa_perm_view_resume){0};
         stream->recovery_request_ns = 0;
         stream->recovery_phone = (struct aa_perm_phone){0};

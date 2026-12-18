@@ -1,6 +1,6 @@
 # 1.0.1 release candidate
 
-This candidate adds Apple CarPlay maps, native maneuver guidance and media to the three supported Delphi MST2 STD2 Plus profiles: EU 17263/MU0879, EU 17263/MU0883 and NAR→EU 17264/MU0883. Each profile includes AID10 and AID12. **AID12 is experimental and has not been physically tested with either Android Auto or CarPlay.** Vehicle testing confirmed Android Auto and CarPlay operation, phone reconnection, track titles and artwork on EU 17263/MU0879/AID10. Both MU0883 configurations await vehicle validation.
+This release adds Apple CarPlay maps, native maneuver guidance and media to the three supported Delphi MST2 STD2 Plus profiles: EU 17263/MU0879, EU 17263/MU0883 and NAR→EU 17264/MU0883. Each profile includes AID10 and AID12. **AID12 is experimental and has not been physically tested with either Android Auto or CarPlay.** Vehicle testing confirmed Android Auto and CarPlay operation, phone reconnection, track titles and artwork on EU 17263/MU0879/AID10. Vehicle testing on NAR→EU 17264/MU0883 confirmed comparable AA/CarPlay map, reconnection and media behavior, along with a working compass. EU 17263/MU0883 vehicle validation is pending. [NAR→EU result](PROJECT-validation-summary.md#vehicle-101-nar2eu0883).
 
 ## Changes since the previous public release
 

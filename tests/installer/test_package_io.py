@@ -137,15 +137,15 @@ class PackageIOTest(unittest.TestCase):
         sections = self.out.read_text().strip().split('\n\n')
         self.assertEqual(sections, [
             '[android-auto.aid-10]\nhide_app_turn_card=true\ndpi=130\n'
-            'safe_area_left=222\nsafe_area_right=222\nsafe_area_top=0\nsafe_area_bottom=0',
-            '[android-auto.aid-12]\nhide_app_turn_card=false\ndpi=320\n'
-            'safe_area_left=799\nsafe_area_right=0\nsafe_area_top=479\nsafe_area_bottom=0',
+            'safe_area_left=222\nsafe_area_right=222\nsafe_area_top=0\nsafe_area_bottom=0\nshow_street_name=true',
+            '[android-auto.aid-12]\nhide_app_turn_card=true\ndpi=320\n'
+            'safe_area_left=799\nsafe_area_right=0\nsafe_area_top=479\nsafe_area_bottom=0\nshow_street_name=true',
             '[carplay.aid-10]\nscene=map-only-legacy\nmaneuver_layout=auto\n'
             'show_speed_limit=false\nsafe_area_left=0\nsafe_area_right=0\n'
-            'safe_area_top=38\nsafe_area_bottom=40',
+            'safe_area_top=38\nsafe_area_bottom=40\nshow_street_name=true',
             '[carplay.aid-12]\nscene=map-only\nmaneuver_layout=topAligned\n'
             'show_speed_limit=false\nsafe_area_left=127\nsafe_area_right=127\n'
-            'safe_area_top=52\nsafe_area_bottom=82',
+            'safe_area_top=52\nsafe_area_bottom=82\nshow_street_name=true',
         ])
         self.out.unlink()
         config.write_text('action=status\n' + '\n\n'.join(sections))

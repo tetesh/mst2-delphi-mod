@@ -11,6 +11,7 @@
 enum { WIDTH = 800, HEIGHT = 480, STRIDE = 1024, GENERATION = 17 };
 static uint8_t input_y[WIDTH * HEIGHT], input_uv[WIDTH / 2 * HEIGHT / 2];
 static uint8_t output[STRIDE * R22_LAYOUT_OUTPUT_HEIGHT * 3 / 2];
+enum fixture_flags { ROUTE_ACTIVE = 1, TRACK_PRESENT = 2, PAUSED = 4, COVER_REVOKED = 8 };
 static unsigned fixture_state;
 
 int aid_widget_media_init(struct aid_widget_media_reader *reader, const char *root)
@@ -30,7 +31,7 @@ int aid_widget_route_poll(struct aid_widget_route_reader *reader, struct aid_wid
 {
     (void)reader;
     assert(!directory && boot == 1 && now_ms);
-    const int active = (__atomic_load_n(&fixture_state, __ATOMIC_ACQUIRE) & 1u) != 0;
+    const int active = (__atomic_load_n(&fixture_state, __ATOMIC_ACQUIRE) & ROUTE_ACTIVE) != 0;
     if (active == state->active)
         return 0;
     *state = (struct aid_widget_route){
@@ -41,11 +42,14 @@ int aid_widget_route_poll(struct aid_widget_route_reader *reader, struct aid_wid
 
 int aid_widget_media_poll(struct aid_widget_media_reader *reader, struct aid_widget_media *state)
 {
-    const int playing = (__atomic_load_n(&fixture_state, __ATOMIC_ACQUIRE) & 2u) != 0;
-    if (playing == state->playing)
+    const unsigned flags = __atomic_load_n(&fixture_state, __ATOMIC_ACQUIRE);
+    const int track_present = (flags & TRACK_PRESENT) != 0;
+    const int playing = track_present && !(flags & PAUSED);
+    const int has_cover = track_present && !(flags & COVER_REVOKED);
+    if (track_present == state->track_present && playing == state->playing && has_cover == state->has_cover)
         return 0;
     *state = (struct aid_widget_media){
-        .playing = playing, .has_cover = playing,
+        .track_present = track_present, .playing = playing, .has_cover = has_cover,
         .title = "Turn the Lights Off and Let the Night In", .artist = "H:dn",
     };
     reader->art = (struct aid_widget_media_stamp){.epoch = 1, .occurrence = 1, .crc = 8323};
@@ -117,12 +121,17 @@ int main(void)
     assert(widgets);
     struct checksums neutral = frame(widgets, 0);
     aid_widget_runtime_generation(widgets, GENERATION);
-    struct checksums route = wait_for_change(widgets, 1, neutral);
+    struct checksums route = wait_for_change(widgets, ROUTE_ACTIVE, neutral);
     assert(route.left != neutral.left && route.right == neutral.right);
-    struct checksums both = wait_for_change(widgets, 3, route);
+    struct checksums both = wait_for_change(widgets, ROUTE_ACTIVE | TRACK_PRESENT | PAUSED, route);
     assert(both.left != route.left && both.right != route.right);
-    struct checksums media = wait_for_change(widgets, 2, both);
-    assert(media.left != both.left && media.right == both.right);
+    struct checksums revoked = wait_for_change(widgets, ROUTE_ACTIVE | TRACK_PRESENT | PAUSED | COVER_REVOKED,
+                                               both);
+    assert(revoked.left == route.left && revoked.right != route.right && revoked.right != both.right);
+    struct checksums restored = wait_for_change(widgets, ROUTE_ACTIVE | TRACK_PRESENT | PAUSED, revoked);
+    assert(restored.left == both.left && restored.right == both.right);
+    struct checksums media = wait_for_change(widgets, TRACK_PRESENT, restored);
+    assert(media.left != restored.left && media.right == restored.right);
     struct checksums empty = wait_for_change(widgets, 0, media);
     assert(empty.left == neutral.left && empty.right == neutral.right);
     aid_widget_runtime_generation(widgets, 0);

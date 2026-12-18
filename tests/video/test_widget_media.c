@@ -67,6 +67,7 @@ static void owner(const char *root)
 #endif
 
 static const char title[] = "Ночной поезд";
+static const char next_title[] = "Последняя станция";
 static const char artist[] = "Test Artist";
 static const char album[] = "Альбом";
 
@@ -84,8 +85,10 @@ static void page(const char *root, uint32_t e, uint32_t serial, uint32_t generat
     header[28] = (generation ? 1 : 0) | (occurrence ? 2 : 0) | (format ? 4 : 0);
     header[29] = format ? 1 : 3;
     be32(header + 32, playback);
+    const char *name = occurrence == 2 ? next_title : title;
+    const size_t name_length = strlen(name);
     if (occurrence) {
-        be16(header + 36, sizeof(title) - 1);
+        be16(header + 36, name_length);
         be16(header + 38, sizeof(artist) - 1);
         be16(header + 40, sizeof(album) - 1);
     }
@@ -95,7 +98,7 @@ static void page(const char *root, uint32_t e, uint32_t serial, uint32_t generat
     FILE *file = bank(root, serial & 1u ? "state-1" : "state-0");
     assert(fwrite(header, 1, sizeof(header), file) == sizeof(header));
     if (occurrence) {
-        assert(fwrite(title, 1, sizeof(title) - 1, file) == sizeof(title) - 1);
+        assert(fwrite(name, 1, name_length, file) == name_length);
         assert(fwrite(artist, 1, sizeof(artist) - 1, file) == sizeof(artist) - 1);
         assert(fwrite(album, 1, sizeof(album) - 1, file) == sizeof(album) - 1);
     }
@@ -144,44 +147,72 @@ int main(int argc, char **argv)
     epoch(argv[1], 1);
     page(argv[1], 1, 1, 5, 1, 2, 1, jpg, jpeg_size, 0);
     assert(aid_widget_media_poll(&reader, &state));
-    assert(state.playing && state.has_cover && !strcmp(state.title, title) &&
-           !strcmp(state.artist, artist));
+    assert(state.track_present && state.playing && state.has_cover &&
+           !strcmp(state.title, title) && !strcmp(state.artist, artist));
     assert(state.cover[0] > 170 && state.cover[1] < 60 && state.cover[2] < 60);
     assert(!aid_widget_media_poll(&reader, &state));
 
     page(argv[1], 1, 2, 5, 1, 3, 1, jpg, jpeg_size, 0);
-    assert(aid_widget_media_poll(&reader, &state) && !state.playing && !state.has_cover);
+    assert(aid_widget_media_poll(&reader, &state));
+    assert(state.track_present && !state.playing && state.has_cover &&
+           !strcmp(state.title, title) && !strcmp(state.artist, artist));
+    assert(state.cover[0] > 170 && state.cover[1] < 60 && state.cover[2] < 60);
+    assert(!aid_widget_media_poll(&reader, &state));
     page(argv[1], 1, 3, 5, 1, 2, 1, jpg, jpeg_size, 0);
-    assert(aid_widget_media_poll(&reader, &state) && state.playing && state.has_cover);
+    assert(aid_widget_media_poll(&reader, &state));
+    assert(state.track_present && state.playing && state.has_cover && !strcmp(state.title, title));
     assert(reader.art.occurrence == 1);
 
-    page(argv[1], 1, 4, 5, 2, 2, 2, png, png_size, 0);
-    assert(aid_widget_media_poll(&reader, &state) && state.has_cover);
-    assert(state.cover[0] < 60 && state.cover[1] < 60 && state.cover[2] > 170);
-    page(argv[1], 1, 5, 5, 3, 2, 2, png, png_size, 1);
+    page(argv[1], 1, 4, 5, 1, 3, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.has_cover && !state.playing);
+    page(argv[1], 1, 5, 5, 2, 3, 0, NULL, 0, 0);
     assert(aid_widget_media_poll(&reader, &state));
-    assert(state.playing && !state.has_cover && !strcmp(state.title, title));
-    page(argv[1], 1, 6, 5, 3, 2, 0, NULL, 0, 0);
-    assert(!aid_widget_media_poll(&reader, &state) && state.playing && !state.has_cover);
-    page(argv[1], 1, 7, 5, 4, 2, 1, jpg, jpeg_size, 0);
-    assert(aid_widget_media_poll(&reader, &state) && state.has_cover);
+    assert(state.track_present && !state.playing && !state.has_cover && !strcmp(state.title, next_title));
+    page(argv[1], 1, 6, 5, 2, 3, 2, png, png_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.has_cover && !state.playing);
+    assert(state.cover[0] < 60 && state.cover[1] < 60 && state.cover[2] > 170);
+    page(argv[1], 1, 7, 5, 2, 3, 0, NULL, 0, 0);
+    assert(aid_widget_media_poll(&reader, &state));
+    assert(state.track_present && !state.playing && !state.has_cover && !strcmp(state.title, next_title));
+    assert(!reader.cover_valid && !reader.art.epoch);
+    page(argv[1], 1, 8, 5, 2, 3, 2, png, png_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.has_cover && !state.playing);
+    page(argv[1], 1, 9, 5, 3, 3, 2, png, png_size, 1);
+    assert(aid_widget_media_poll(&reader, &state));
+    assert(state.track_present && !state.playing && !state.has_cover && !strcmp(state.title, title));
+    page(argv[1], 1, 10, 5, 3, 3, 0, NULL, 0, 0);
+    assert(!aid_widget_media_poll(&reader, &state) && state.track_present && !state.has_cover);
+    page(argv[1], 1, 11, 5, 4, 3, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.has_cover && !state.playing);
 
     epoch(argv[1], 2);
-    assert(await_media(&reader, &state) && !state.playing && !state.has_cover);
+    assert(await_media(&reader, &state) && !state.track_present && !state.playing && !state.has_cover);
     assert(!aid_widget_media_poll(&reader, &state));
-    page(argv[1], 2, 1, 6, 1, 2, 0, NULL, 0, 0);
-    assert(aid_widget_media_poll(&reader, &state) && state.playing && !state.has_cover);
+    page(argv[1], 2, 1, 6, 1, 3, 0, NULL, 0, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.track_present && !state.has_cover);
     aid_widget_media_reset(&reader);
-    assert(aid_widget_media_poll(&reader, &state) && !state.playing);
+    assert(aid_widget_media_poll(&reader, &state) && !state.track_present);
     assert(!aid_widget_media_poll(&reader, &state));
-    page(argv[1], 2, 2, 6, 1, 2, 0, NULL, 0, 0);
-    assert(aid_widget_media_poll(&reader, &state) && state.playing);
-    page(argv[1], 2, 3, 0, 0, 0, 0, NULL, 0, 0);
-    assert(aid_widget_media_poll(&reader, &state) && !state.playing);
+    page(argv[1], 2, 2, 6, 1, 3, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.track_present && state.has_cover);
+    page(argv[1], 2, 3, 6, 1, 1, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && !state.track_present && !state.has_cover);
+    page(argv[1], 2, 4, 6, 0, 2, 0, NULL, 0, 0);
+    assert(!aid_widget_media_poll(&reader, &state) && !state.track_present && !state.playing);
+    page(argv[1], 2, 5, 6, 1, 3, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.track_present && state.has_cover);
+    page(argv[1], 2, 6, 6, 1, 4, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && !state.track_present && !state.has_cover);
+    page(argv[1], 2, 7, 6, 1, 3, 1, jpg, jpeg_size, 0);
+    assert(aid_widget_media_poll(&reader, &state) && state.track_present && state.has_cover);
+    page(argv[1], 2, 8, 0, 0, 0, 0, NULL, 0, 0);
+    assert(aid_widget_media_poll(&reader, &state));
+    assert(!state.track_present && !state.playing && !state.has_cover && !state.title[0] && !state.artist[0]);
+    assert(!aid_widget_media_poll(&reader, &state));
 
     aid_widget_media_close(&reader);
     free(jpg);
     free(png);
-    puts("PASS JPEG and PNG thumbnails, UTF-8 track, pause/resume, CRC and absence fallback, epoch reset");
+    puts("PASS paused track/resume/change, cover gate and CRC, stop/disconnect, invalid page and epoch reset");
     return 0;
 }

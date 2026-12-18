@@ -32,7 +32,7 @@ Margins define the map viewport on the phone. Content insets and stable insets r
 
 ## Side widgets in full-screen map view
 
-The mod draws two shaped side panels into the video, overlapping the map at their curved inner edges. The left panel shows the next maneuver and its distance, plus a street name when the app sends one. A roundabout uses three counterclockwise arrows and shows the exit number when supplied. The right panel shows the playing track, artist and artwork when available. With no guidance or playback, the panels show their respective inactive states. Album artwork can tint the dark background slightly. The mod also draws the speed-limit sign on the map when it can read the Yandex Maps speed widget.
+The mod draws two shaped side panels into the video, overlapping the map at their curved inner edges. The left panel shows the next maneuver and its distance, plus a street name when the app sends one. A roundabout uses three counterclockwise arrows and shows the exit number when supplied. The right panel shows the current track, artist and artwork when available, including while playback is paused. Track changes during pause update the panel; disconnecting the phone clears it. With no guidance or current track, the panels show their respective inactive states. Album artwork can tint the dark background slightly. The mod also draws the speed-limit sign on the map when it can read the Yandex Maps speed widget.
 
 These panels are part of the composed video. Factory AID widgets use separate navigation and media data. The [guidance and media article](HU-MST2-Delphi-MU0879-04-aa-video-guidance-and-media.md) explains the distinction.
 

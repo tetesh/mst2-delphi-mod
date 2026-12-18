@@ -49,6 +49,7 @@ public final class GuidanceOutput {
     private final Profile profile;
     private final NavSDMarshaller marshaller;
     private final Authority authority;
+    private final GuidanceTrace trace;
     private GuidanceSnapshot delivered;
     private long deliveredEpoch;
     private long latestRevision;
@@ -56,11 +57,16 @@ public final class GuidanceOutput {
     private boolean publishing;
 
     public GuidanceOutput(Profile profile, NavSDMarshaller marshaller, Authority authority) {
+        this(profile, marshaller, authority, null);
+    }
+
+    public GuidanceOutput(Profile profile, NavSDMarshaller marshaller, Authority authority, GuidanceTrace trace) {
         if (profile == null || marshaller == null || authority == null)
             throw new IllegalArgumentException("profile, marshaller and authority are required");
         this.profile = profile;
         this.marshaller = marshaller;
         this.authority = authority;
+        this.trace = trace;
     }
 
     /** Publish changed properties. Replay the full profile after an uncertain batch or a new owner epoch. */
@@ -68,22 +74,35 @@ public final class GuidanceOutput {
 
     public boolean flush(GuidanceSnapshot snapshot) {
         long epoch = admit(snapshot);
-        if (epoch <= 0) return false;
+        if (epoch <= 0) {
+            if (trace != null) trace.decision(false, "not-admitted", snapshot, 0);
+            return false;
+        }
         boolean all = uncertain || delivered == null || deliveredEpoch != epoch ||
                 delivered.generation != snapshot.generation || delivered.routeEpoch != snapshot.routeEpoch;
         int[] order = snapshot.active ? ACTIVE_ORDER : INACTIVE_ORDER;
         publishing = true;
         boolean complete = true;
+        boolean roadVisited = false;
         try {
             for (int index = 0; index < order.length; index++) {
                 int fid = order[index];
-                if (!all && !changed(fid, delivered, snapshot)) continue;
+                if (!all && !changed(fid, delivered, snapshot)) {
+                    if (fid == ROAD && trace != null) {
+                        trace.decision(false, "unchanged", snapshot, epoch);
+                        roadVisited = true;
+                    }
+                    continue;
+                }
                 if (authority.runningEpoch(snapshot.generation) != epoch) {
+                    if (trace != null && !roadVisited)
+                        trace.decision(false, "admission-changed", snapshot, epoch);
                     uncertain = true;
                     return false;
                 }
+                if (fid == ROAD) roadVisited = true;
                 try {
-                    marshaller.statusEntity(fid, entity(fid, snapshot));
+                    statusEntity(fid, snapshot, epoch, false);
                 } catch (RuntimeException failure) {
                     // An optional field may fail independently of route status and the video owner.
                     complete = false;
@@ -112,10 +131,13 @@ public final class GuidanceOutput {
         if (fid != RG_STATUS && fid != DISTANCE && fid != ROAD && fid != MANEUVER &&
                 fid != DESTINATION_DISTANCE && fid != DESTINATION_TIME) return false;
         long epoch = admit(snapshot);
-        if (epoch <= 0) return false;
+        if (epoch <= 0) {
+            if (fid == ROAD && trace != null) trace.decision(true, "not-admitted", snapshot, 0);
+            return false;
+        }
         publishing = true;
         try {
-            marshaller.statusEntity(fid, entity(fid, snapshot));
+            statusEntity(fid, snapshot, epoch, true);
             // A solicited value may now be visible ahead of the last complete batch.
             if (delivered == null || deliveredEpoch != epoch || changed(fid, delivered, snapshot))
                 uncertain = true;
@@ -125,6 +147,31 @@ public final class GuidanceOutput {
             return false;
         } finally {
             publishing = false;
+        }
+    }
+
+    private void statusEntity(int fid, GuidanceSnapshot snapshot, long epoch, boolean get) {
+        if (fid != ROAD || trace == null) {
+            marshaller.statusEntity(fid, entity(fid, snapshot));
+            return;
+        }
+        long callId = 0;
+        String text = null;
+        Throwable failure = null;
+        try {
+            TurnToInfo_Status road = (TurnToInfo_Status)entity(fid, snapshot);
+            // The OEM BAPString can trim and shorten the containing text during setContent.
+            text = road.turnToInfo.toString();
+            callId = trace.attempt(get, snapshot, epoch, text);
+            marshaller.statusEntity(fid, road);
+        } catch (RuntimeException error) {
+            failure = error;
+            throw error;
+        } catch (Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            trace.outcome(get, snapshot, epoch, callId, text, failure);
         }
     }
 
@@ -142,7 +189,7 @@ public final class GuidanceOutput {
         switch (fid) {
             case RG_STATUS: return old.active != snapshot.active;
             case DISTANCE: return !nextDistance(old).sameAs(nextDistance(snapshot));
-            case ROAD: return !old.turnToRoad.equals(snapshot.turnToRoad);
+            case ROAD: return !old.turnToText.equals(snapshot.turnToText);
             case DESTINATION_DISTANCE: return old.destination.distance != snapshot.destination.distance;
             case DESTINATION_TIME: return old.destination.wholeMinutes != snapshot.destination.wholeMinutes;
             case MANEUVER: return old.mainElement != snapshot.mainElement || old.direction != snapshot.direction;
@@ -188,7 +235,7 @@ public final class GuidanceOutput {
                 return time;
             case ROAD:
                 TurnToInfo_Status road = new TurnToInfo_Status();
-                road.turnToInfo.setContent(snapshot.turnToRoad);
+                road.turnToInfo.setContent(snapshot.turnToText);
                 road.signPost.setContent("");
                 return road;
             case MANEUVER:

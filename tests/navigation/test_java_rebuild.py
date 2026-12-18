@@ -1,6 +1,8 @@
 """Integration check for the shared MU0879/MU0883 Java artifact."""
 import argparse
 import hashlib
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,9 +11,9 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASE_SHA256 = "b6d859c19c5cebd6500c42031420423f87ad8c9d5c10ebcc2f4c7b7e62718703"
-COMPASS_RELEASE_SHA256 = "9269c7dc4d49650107b7fc9b55767aeff04520cd92473282a219441fea83e374"
-CLASS_COUNT = 80
+RELEASE_SHA256 = "87e25a7cdf6a88ee659d60548bf3e00de5aee3b97f2dfc98172ac4673a04c25b"
+COMPASS_RELEASE_SHA256 = "d87621e9c18895f43ad82838f0935544cbed58afb55df1648ebc78b46911ec01"
+CLASS_COUNT = 91
 
 
 def main():
@@ -46,7 +48,40 @@ def main():
                     raise SystemExit("Unexpected J9 class version")
         if copies[0] != copies[1] or hashlib.sha256(copies[0]).hexdigest() != expected_sha:
             raise SystemExit("JAR does not reproduce the released bytes")
-        print(f"Java rebuild: {CLASS_COUNT} class files and two byte-identical JARs")
+        print(f"Java rebuild: {CLASS_COUNT} class files and two byte-identical JARs", flush=True)
+
+        build = root / "first"
+        inputs = json.loads((build / "java-build.json").read_text())["inputs"]
+        classes = root / "test-classes"
+        trace = root / "trace"
+        link = root / "unsafe-history"
+        classes.mkdir()
+        trace.mkdir()
+        link.mkdir()
+        sentinel = root / "sentinel"
+        sentinel.write_bytes(b"untouched")
+        (link / "aa-native-guidance.history").symlink_to(sentinel)
+        classpath = os.pathsep.join(map(str, (classes, build / "mst2-delphi-mod.jar",
+                                            inputs["oem_api"]["path"], inputs["jdsi"]["path"],
+                                            inputs["dsi_api"]["path"])))
+        subprocess.run(
+            [inputs["jdk/bin/javac"]["path"], "-encoding", "UTF-8", "-source", "1.3", "-target", "1.3",
+             "-Xlint:-options", "-bootclasspath", inputs["j9_foundation"]["path"],
+             "-classpath", classpath, "-d", classes, ROOT / "tests/navigation/GuidanceTraceTest.java",
+             ROOT / "tests/navigation/NextDistanceTest.java"],
+            check=True,
+        )
+        subprocess.run(
+            [inputs["jdk/bin/java"]["path"], "-classpath", classpath,
+             "aidnav.guidance.GuidanceTraceTest", trace, link],
+            check=True,
+        )
+        if sentinel.read_bytes() != b"untouched":
+            raise SystemExit("Diagnostic history followed a symbolic link")
+        subprocess.run(
+            [inputs["jdk/bin/java"]["path"], "-classpath", classpath,
+             "aidnav.guidance.NextDistanceTest"], check=True,
+        )
 
 
 if __name__ == "__main__":

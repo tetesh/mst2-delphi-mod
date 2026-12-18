@@ -11,7 +11,9 @@
 enum { CP_ROUTE_INTENT_SIZE = 104 };
 #define CP_ROUTE_BIND_PATH "/dev/shmem/cp-route.binding"
 #define CP_ROUTE_SELECT_PATH "/dev/shmem/cp-route.selection"
+#define CP_ROUTE_SESSION_PATH "/dev/shmem/cp-route.session"
 enum { CP_ROUTE_OFFER_SIZE = 80, CP_ROUTE_BIND_SIZE = 88, CP_ROUTE_SELECT_SIZE = 104 };
+enum { CP_ROUTE_SESSION_SIZE = 100, CP_ROUTE_PHONE_LIVE = 1, CP_ROUTE_LINK_BOUND = 2 };
 enum { CP_ROUTE_OFFERED = 1, CP_ROUTE_AUTHENTICATED = 2, CP_ROUTE_START_SENT = 4, CP_ROUTE_RX_SEEN = 8 };
 
 static inline uint32_t cpw32(const uint8_t *p)
@@ -56,13 +58,16 @@ static inline int cpw_fresh(uint64_t now, uint64_t at, uint64_t ttl)
  * boot8/driver-start16/generation24/auth32/session40/client-start48/begin56,
  * driver-PID64/client-PID68/chid72/coid76/scoid80/tid84/attempt88/video92/
  * auth-serial96/CRC100. It expires after the Start proof window and is revoked
- * before closing this private connection or retiring its video/session. */
+ * before closing this private connection or retiring its secure session. */
 /* CPB1: boot8, video PID16/generation20/start24, driver PID32/reserved36,
  * driver start40/generation48/auth-open56, serial64/flags68/published72,
  * reserved80, CRC84. A binding requires a successful original Start send and
  * a matching CPO1 peer from this exact client connection/process instance.
  * Bound published72 inherits the verified CPO1 timestamp: forwarding a
  * binding must not extend authorization freshness. Unbound uses local now. */
-/* CPS1 layout is shared with PhoneSelection in the single Java NavSD owner. */
+/* CPS1 is a diagnostic of the Most video selection. CPB2 is the independent
+ * route session: boot8, heartbeat16, receiver start24, secure session32,
+ * secure-open40, iAP2 start48/generation56/auth-open64, receiver PID72,
+ * iAP2 PID76, serial80, flags84, original iAP2 offer time88, CRC96. */
 
 #endif

@@ -76,6 +76,13 @@ struct permanent_cleanup_sample {
     const char *phase;
 };
 
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+struct permanent_cp_phone {
+    uint64_t start;
+    uint32_t pid, generation;
+};
+#endif
+
 /* Called by the existing pinned Most worker after its verified arm claim.
  * Only this thread drives route ownership, admission and stream state. */
 struct permanent_runtime {
@@ -85,6 +92,8 @@ struct permanent_runtime {
     uint64_t carplay_start, carplay_after_ns, carplay_hint_ns;
     uint32_t carplay_pid, carplay_bad_generation, carplay_probe_at, carplay_hint_generation;
     uint32_t carplay_after_generation;
+    uint64_t carplay_view_after_ns;
+    struct permanent_cp_phone carplay_recreate_phone;
     unsigned carplay_handoff_at, carplay_probe_turn, carplay_resync, carplay_resyncs;
     struct cp_selection_source selection;
 #endif
@@ -120,6 +129,7 @@ struct permanent_runtime {
     unsigned last_recovery_alive, last_recovery_route;
     unsigned initial_slate_at, initial_slate_pending, start_capture_state;
     uint32_t connection_owner, connection_token;
+    uint64_t connection_start, recovery_connection_start;
     uint32_t pes_resume_state, pes_resume_at, pes_resume_phone, pes_resume_pid;
     uint32_t pes_resume_coid, pes_resume_child, pes_resume_binding;
     unsigned pes_resume_retired_head;
@@ -1375,12 +1385,16 @@ static void permanent_start_leg(struct permanent_runtime *runtime, uint32_t leg,
     runtime->media_reason = runtime->control_reason = 0;
     runtime->focus_at = 0;
     runtime->connection_owner = runtime->connection_token = 0;
+    runtime->connection_start = 0;
     runtime->view_epoch = runtime->view_pending_epoch = 0;
     runtime->initial_slate_at = 0;
     runtime->start_capture_state = 0;
     runtime->initial_slate_pending = leg > 1u || runtime->reset_ready;
 #if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
     runtime->carplay_handoff_at = runtime->carplay_resync = runtime->carplay_resyncs = 0;
+    runtime->carplay_view_after_ns = 0;
+    if (runtime->reset_ready)
+        runtime->carplay_recreate_phone = (struct permanent_cp_phone){0};
 #endif
     runtime->reset_ready = 0;
     runtime->stream = (struct aa_perm_stream){
@@ -1406,14 +1420,18 @@ static void permanent_revoke(struct permanent_runtime *runtime, unsigned now)
     permanent_publish(runtime, runtime->command.state | AA_PERM_REVOKE);
     tx_executor_cancel_queued(runtime->executor);
 #if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    runtime->carplay_view_after_ns = 0;
+    runtime->carplay_recreate_phone = (struct permanent_cp_phone){0};
     if (runtime->stream.carplay_generation) {
         runtime->carplay_after_ns = permanent_ns(runtime);
         runtime->carplay_after_generation = runtime->stream.carplay_generation;
         log_line("CP111_REVOKE", runtime->recovery.leg, "generation", runtime->stream.carplay_generation);
     }
 #endif
-    if (runtime->connection_token)
+    if (runtime->connection_token) {
+        runtime->recovery_connection_start = runtime->connection_start;
         r14_recovery_arm_replug(&runtime->recovery, runtime->connection_owner, runtime->connection_token);
+    }
     if (!runtime->first_failure_leg && (runtime->media_reason || runtime->control_reason)) {
         runtime->first_failure_leg = runtime->recovery.leg;
         runtime->first_media_reason = runtime->media_reason;
@@ -1737,6 +1755,80 @@ static uint32_t permanent_connection(const struct permanent_runtime *runtime, ui
     return aa_ring_connection_read(runtime->input.ring);
 }
 
+struct permanent_replug_witness { uint32_t binding, begin_ms; };
+
+static int permanent_replug_source(const struct permanent_runtime *runtime,
+                                   struct permanent_replug_witness *witness,
+                                   unsigned now)
+{
+    struct aa_ring_snapshot input;
+    uint32_t binding, begin_ms;
+    if (!runtime->recovery_connection_start ||
+        !aa_ring_connection_witness_read(runtime->input.ring, &binding, &begin_ms) ||
+        aa_ring_snapshot(runtime->input.ring, &input) != AA_RING_OK || input.boot != g_perm_boot ||
+        input.state != AA_RING_ACTIVE || !input.generation ||
+        !r14_recovery_new_connection(&runtime->recovery, input.producer_pid, binding) ||
+        !aa_perm_fresh(now, input.heartbeat_ms, AA_PERM_TTL_MS) ||
+        !aa_perm_fresh(now, begin_ms, 120000u) ||
+        process_identity_check(input.producer_pid, runtime->recovery_connection_start) != PROCESS_LIVE_SAME)
+        return 0;
+    uint32_t current_binding, current_begin;
+    struct aa_ring_snapshot current;
+    if (aa_ring_snapshot(runtime->input.ring, &current) != AA_RING_OK ||
+        current.boot != input.boot || current.producer_pid != input.producer_pid ||
+        current.state != AA_RING_ACTIVE || current.generation != input.generation ||
+        !aa_ring_connection_witness_read(runtime->input.ring, &current_binding, &current_begin) ||
+        binding != current_binding || begin_ms != current_begin)
+        return 0;
+    *witness = (struct permanent_replug_witness){binding, begin_ms};
+    return 1;
+}
+
+/* A clean leg can reuse its SAL queue after F01. A cross-child retirement
+ * cannot rely on that ordering and still requires its separate barrier. */
+static int permanent_same_child_replug(const struct permanent_runtime *runtime,
+                                       struct permanent_replug_witness *witness,
+                                       unsigned now)
+{
+    if (!runtime->opted_out || runtime->waiting_clean || runtime->quarantined ||
+        runtime->stopping || runtime->child_reaped || runtime->reset_stage || runtime->reset_ready ||
+        permanent_is_carplay(runtime) || g_clock_bad ||
+        runtime->command.generation != runtime->recovery.leg ||
+        runtime->command.state != (AA_PERM_ROUTE | AA_PERM_REVOKE | AA_PERM_TXDONE) ||
+        !permanent_cleanup_confirmed(runtime))
+        return 0;
+
+    const struct aa_perm_page *page = g_perm_map.page;
+    uint32_t child = (uint32_t)endpoint_client_pid;
+    struct aa_perm_value reply;
+    if (endpoint_client_pid <= 0 || !aa_perm_matches(page, g_perm_boot, g_perm_pid) ||
+        aa_perm_get(&page->child_pid) != child ||
+        !aa_perm_read(&page->reply, &reply) || reply.generation != runtime->command.generation ||
+        reply.state != AA_PERM_CLEAN ||
+        (reply.detail & AA_PERM_DETAIL_FLAGS) != AA_PERM_DETAIL_OPT_OUT ||
+        !aa_perm_fresh(now, reply.stamp_ms, AA_PERM_PARENT_TTL_MS))
+        return 0;
+
+    uint64_t child_start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
+                           aa_perm_get(&page->child_start_lo);
+    if (!child_start || process_identity_check(child, child_start) != PROCESS_LIVE_SAME)
+        return 0;
+    /* The child identity lookup may block. Sample the live phone witness
+     * only afterwards so a revoke during that lookup cannot authorize APR1. */
+    struct permanent_replug_witness observed;
+    if (!permanent_replug_source(runtime, &observed, now_ms()))
+        return 0;
+    now = now_ms();
+    if (g_clock_bad || !permanent_route_owned() || !aa_perm_read(&page->reply, &reply) ||
+        reply.generation != runtime->command.generation || reply.state != AA_PERM_CLEAN ||
+        (reply.detail & AA_PERM_DETAIL_FLAGS) != AA_PERM_DETAIL_OPT_OUT ||
+        !aa_perm_fresh(now, reply.stamp_ms, AA_PERM_PARENT_TTL_MS) ||
+        !aa_perm_fresh(now, observed.begin_ms, 120000u))
+        return 0;
+    *witness = observed;
+    return 1;
+}
+
 /* This records an actual process exit after client evidence of checked
  * cleanup and Java-bridge retirement. An unannounced exit remains fatal. */
 static void permanent_observe_exit(struct permanent_runtime *runtime, unsigned now)
@@ -1880,11 +1972,14 @@ static int permanent_recovery_tick(struct permanent_runtime *runtime,
         permanent_recovery_note(runtime, PERM_REC_ROUTE_CONFLICT, owner, token);
         return 0;
     }
+    struct permanent_replug_witness witness;
+    unsigned begin_ms = permanent_replug_source(runtime, &witness, now) && witness.binding == token
+        ? witness.begin_ms : 0;
     runtime->recovery_baseline = runtime->recovery.connection_token;
     if (!r14_recovery_replug(&runtime->recovery, owner, token)) return 0;
     runtime->recovery_old_leg = runtime->recovery.leg;
     runtime->recovery_binding = token;
-    runtime->recovery_replug_at = now;
+    runtime->recovery_replug_at = begin_ms;
     runtime->reset_attempted = 1;
     if (runtime->closed_for_recovery)
         return permanent_recovery_spawn(runtime, now);
@@ -2199,12 +2294,22 @@ static int permanent_view_ready(struct permanent_runtime *runtime,
 #if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
     if (runtime->stream.carplay_generation) {
         runtime->view_pending_epoch = reply->detail;
-        if (reply->state == AA_PERM_PAUSED) return 0;
-        if (runtime->recovery.admitted_at_ns && reply->detail != runtime->view_epoch)
-            runtime->carplay_resync = 1;
+        if (reply->state == AA_PERM_PAUSED) {
+            runtime->carplay_view_after_ns = 0;
+            return 0;
+        }
+        if (runtime->recovery.admitted_at_ns && reply->detail != runtime->view_epoch) {
+            runtime->carplay_view_after_ns = permanent_ns(runtime);
+            if (!runtime->carplay_view_after_ns) {
+                permanent_media_fault(runtime, AA_RING_REASON_INTERRUPTED, AA_PERM_FAULT_CLOCK, now);
+                return 0;
+            }
+        }
         runtime->view_epoch = reply->detail;
         return 1;
     }
+    if (reply->state == AA_PERM_PAUSED)
+        runtime->carplay_view_after_ns = 0;
 #endif
     if (reply->detail != runtime->view_pending_epoch) {
         struct aa_perm_phone phone = {0};
@@ -2304,9 +2409,69 @@ static int permanent_recovery_slate(struct permanent_runtime *runtime, unsigned 
     return 0;
 }
 
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+static int permanent_carplay_resume(struct permanent_runtime *runtime, uint32_t pid,
+                                    uint32_t generation, unsigned now)
+{
+    if (!aa_perm_stream_carplay_resume(&runtime->stream, pid, generation,
+                                       runtime->carplay_view_after_ns)) {
+        permanent_revoke(runtime, now);
+        return 0;
+    }
+    runtime->output = runtime->carplay_output;
+    runtime->initial_slate_pending = 0;
+    runtime->carplay_view_after_ns = 0;
+    runtime->carplay_handoff_at = 0;
+    runtime->carplay_hint_generation = 0; /* Request even after a recent startup hint. */
+    runtime->last_status = 0;
+    runtime->source_seen_at = now;
+    runtime->stream.carplay_selected_at_ms = now;
+    runtime->stream.carplay_start_age_ms = 0;
+    runtime->stream.carplay_first_tx_ms = UINT32_MAX;
+    permanent_carplay_hint(runtime, generation);
+    log_line("CP111_VIEW_WAIT_IDR", runtime->recovery.leg, "view", runtime->view_epoch);
+    return 1;
+}
+
+/* Only a view interruption after a committed CP block can carry this
+ * witness through the existing revoke/drain/CLEAN path. Use it at most once. */
+static enum aa_perm_gate permanent_carplay_recreate_ready(struct permanent_runtime *runtime)
+{
+    const struct permanent_cp_phone *phone = &runtime->carplay_recreate_phone;
+    if (!phone->generation) return AA_PERM_DENY;
+    if (!runtime->carplay_view_after_ns)
+        runtime->carplay_view_after_ns = permanent_ns(runtime);
+    uint64_t now = permanent_ns(runtime);
+    if (!now || now < runtime->carplay_view_after_ns) {
+        g_clock_bad = 1;
+        return AA_PERM_DENY;
+    }
+    if (now - runtime->carplay_view_after_ns >= AA_PERM_VIEW_WAIT_NS ||
+        phone->pid != runtime->carplay_pid || phone->start != runtime->carplay_start)
+        return AA_PERM_DENY;
+    enum aa_perm_gate android = permanent_android_source(runtime);
+    if (android != AA_PERM_DENY)
+        return android == AA_PERM_ALLOW ? AA_PERM_DENY : AA_PERM_RETRY;
+    enum process_identity_result owner = process_identity_check(phone->pid, phone->start);
+    if (owner != PROCESS_LIVE_SAME)
+        return owner == PROCESS_UNKNOWN ? AA_PERM_RETRY : AA_PERM_DENY;
+    return aa_perm_media_current(runtime->carplay_output.ring, g_perm_boot, phone->pid,
+                                 phone->generation, now_ms, 0);
+}
+#endif
+
 static void permanent_view_fallback(struct permanent_runtime *runtime, unsigned now)
 {
     uint32_t generation = runtime->stream.generation;
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    if (runtime->stream.carplay_view_after_ns) {
+        if (permanent_permit_final(runtime, generation, now_ms()) == AA_PERM_ALLOW) {
+            runtime->carplay_resync = 1;
+            log_line("CP111_VIEW_SLATE_FALLBACK", runtime->recovery.leg, "view", runtime->view_epoch);
+        }
+        return;
+    }
+#endif
     enum aa_perm_gate gate = permanent_permit(runtime, generation);
     if (gate == AA_PERM_RETRY) return;
     if (gate != AA_PERM_ALLOW) {
@@ -2339,7 +2504,21 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
             if (now - runtime->requested_at >= 120000u) permanent_revoke(runtime, now);
             return;
         }
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+        enum aa_perm_gate recreate = permanent_carplay_recreate_ready(runtime);
+        if (recreate == AA_PERM_RETRY) return;
+        if (g_clock_bad) {
+            permanent_media_fault(runtime, AA_RING_REASON_INTERRUPTED, AA_PERM_FAULT_CLOCK, now);
+            return;
+        }
+        if (recreate == AA_PERM_DENY) {
+            runtime->carplay_recreate_phone = (struct permanent_cp_phone){0};
+            runtime->carplay_view_after_ns = 0;
+        }
+        if (recreate != AA_PERM_ALLOW && !permanent_recovery_slate(runtime, now)) return;
+#else
         if (!permanent_recovery_slate(runtime, now)) return;
+#endif
         runtime->tx.fd = open("/dev/transport_server/spawn/isoTX", Q_WRONLY | Q_NONBLOCK);
         if (runtime->tx.fd < 0)
             log_line("permanent isoTX fallback", (unsigned)errno_get(), "leg", runtime->command.generation);
@@ -2358,8 +2537,16 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
             permanent_revoke(runtime, now);
             return;
         }
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+        if (recreate == AA_PERM_ALLOW) {
+            struct permanent_cp_phone phone = runtime->carplay_recreate_phone;
+            runtime->carplay_recreate_phone = (struct permanent_cp_phone){0};
+            (void)permanent_carplay_resume(runtime, phone.pid, phone.generation, now);
+            return;
+        }
+#endif
         /* AID can retain the previous transport program across a HU reboot.
-         * Start every newly admitted leg with a stream boundary and a slate. */
+         * Start ordinary admission with a stream boundary and a slate. */
         runtime->stream.discontinuity = 1;
         runtime->stream.resume_slate = 1;
     }
@@ -2423,7 +2610,8 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
     if (runtime->recovery_old_leg && runtime->stream.aa_frames)
         permanent_recovery_note(runtime, PERM_REC_MEDIA, runtime->recovery.connection_pid,
                                 runtime->recovery_binding);
-    if (!runtime->stream.resume_slate && !runtime->stream.view.after_ns && runtime->blocks &&
+    if (!runtime->stream.resume_slate && !runtime->stream.view.after_ns &&
+        !runtime->stream.carplay_view_after_ns && runtime->blocks &&
         (!runtime->last_status || now - runtime->last_status >= 1000u)) {
         permanent_status(runtime, "PLAYING");
         permanent_media_status(runtime, "PLAYING");
@@ -2502,6 +2690,7 @@ static int permanent_carplay_to_slate(struct permanent_runtime *runtime, unsigne
     runtime->carplay_after_ns = after;
     runtime->carplay_after_generation = previous;
     runtime->carplay_handoff_at = runtime->carplay_resync = 0;
+    runtime->carplay_view_after_ns = 0;
     runtime->focus_at = 0;
     runtime->last_status = 0;
     runtime->source_seen_at = now;
@@ -2543,9 +2732,17 @@ static int permanent_carplay_turn(struct permanent_runtime *runtime,
     if (permanent_is_carplay(runtime)) {
         int missing = *source == AA_PERM_DENY ||
             (*source == AA_PERM_RETRY && now - runtime->source_seen_at > AA_PERM_TTL_MS);
-        if (runtime->stream.offset && runtime->carplay_resync) {
+        if (runtime->stream.offset && (runtime->carplay_view_after_ns || runtime->carplay_resync)) {
+            struct permanent_cp_phone phone = {0};
+            if (!missing && runtime->carplay_view_after_ns && !runtime->carplay_resync &&
+                runtime->stream.carplay_frames && !runtime->stream.finish_carplay &&
+                runtime->stream.owner == runtime->carplay_pid)
+                phone = (struct permanent_cp_phone){runtime->carplay_start, runtime->carplay_pid,
+                                                     runtime->stream.carplay_generation};
             log_line("CP111_PARTIAL_VIEW_LOST", runtime->recovery.leg, "view", runtime->view_epoch);
             permanent_revoke(runtime, now);
+            if (phone.start)
+                runtime->carplay_recreate_phone = phone;
             return 0;
         }
         if (missing) {
@@ -2566,11 +2763,27 @@ static int permanent_carplay_turn(struct permanent_runtime *runtime,
         }
         if (!missing && !runtime->carplay_resync &&
             (permanent_android_source(runtime) != AA_PERM_ALLOW || runtime->stream.offset)) {
+            if (runtime->carplay_view_after_ns) {
+                if (*source != AA_PERM_ALLOW || !permanent_handoff_drained(runtime, now))
+                    return 0;
+                struct aa_perm_stream *stream = &runtime->stream;
+                enum aa_perm_gate gate = aa_perm_media_current(runtime->carplay_output.ring,
+                    g_perm_boot, stream->owner, stream->generation, now_ms, 0);
+                if (gate != AA_PERM_ALLOW) return 0;
+                if (!permanent_handoff_authorized(runtime,
+                        permanent_permit_final(runtime, stream->generation, now_ms()), now))
+                    return 0;
+                if (permanent_carplay_resume(runtime, stream->owner, stream->carplay_generation, now) &&
+                    runtime->carplay_resyncs != UINT32_MAX)
+                    ++runtime->carplay_resyncs;
+                return 0;
+            }
             runtime->carplay_handoff_at = 0;
             if (*source == AA_PERM_ALLOW && !runtime->stream.carplay_started &&
                 !runtime->stream.record.data &&
-                aa_ring_snapshot(runtime->carplay_output.ring, &next) == AA_RING_OK &&
-                !next.available)
+                (runtime->stream.carplay_view_after_ns ||
+                 (aa_ring_snapshot(runtime->carplay_output.ring, &next) == AA_RING_OK &&
+                  !next.available)))
                 permanent_carplay_hint(runtime, runtime->stream.carplay_generation);
             return *source == AA_PERM_ALLOW;
         }
@@ -2904,6 +3117,8 @@ static int permanent_worker(void)
                 uint32_t owner = 0, token = permanent_connection(&runtime, &owner);
                 if (in_leg && own_reply && reply.state == AA_PERM_PLAYING &&
                     !(runtime.command.state & AA_PERM_REVOKE) && token) {
+                    if (runtime.connection_owner != owner || !runtime.connection_start)
+                        runtime.connection_start = process_identity_start(owner);
                     runtime.connection_owner = owner;
                     runtime.connection_token = token;
                 }
@@ -2916,9 +3131,10 @@ static int permanent_worker(void)
                                      completed ? runtime.status_state : "wait_clean_reply");
         }
 
+        struct permanent_replug_witness replug = {0};
         if (!in_leg && !runtime.stopping && !runtime.reset_stage &&
-            !runtime.quarantined && !runtime.waiting_clean &&
-            !runtime.opted_out && permanent_route_owned()) {
+            !runtime.quarantined && !runtime.waiting_clean && permanent_route_owned() &&
+            (!runtime.opted_out || permanent_same_child_replug(&runtime, &replug, now))) {
             (void)permanent_attach(&runtime.input, AA_RING_INPUT_PATH,
                                    AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD);
             struct aa_ring_snapshot ready_source;
@@ -2936,10 +3152,22 @@ static int permanent_worker(void)
                 : permanent_first(&runtime, &ready_source)) : 0;
             if (first < 0) runtime.quarantined = 1;
             if (first == 1 && !g_clock_bad && permanent_route_owned() &&
-                live_owner_running(endpoint_client_pid)) {
+                live_owner_running(endpoint_client_pid) &&
+                (!replug.binding || permanent_same_child_replug(&runtime, &replug, now_ms()))) {
                 uint32_t leg = r14_recovery_start(&runtime.recovery, ready_source.producer_pid,
                                                   ready_source.generation, now);
                 if (leg) {
+                    if (replug.binding) {
+                        struct aa_perm_page *page = g_perm_map.page;
+                        aa_perm_put(&page->recovery_baseline, runtime.recovery.connection_token);
+                        aa_perm_put(&page->recovery_binding, replug.binding);
+                        aa_perm_put(&page->recovery_replug_ms, replug.begin_ms);
+                        aa_perm_put(&page->recovery_generation, leg);
+                        (void)r14_recovery_replug(&runtime.recovery, runtime.recovery.connection_pid,
+                                                  replug.binding);
+                        runtime.opted_out = 0;
+                        log_line("replug same client", leg, "binding", replug.binding);
+                    }
                     source = AA_PERM_ALLOW;
                     permanent_start_leg(&runtime, leg, now);
                     in_leg = 1;

@@ -211,7 +211,7 @@ int main(int argc, char **argv)
     assert(page != MAP_FAILED);
     r14_focus_init(page,core.boot,19,500);
     command_page(page, R14_FOCUS);
-    r14_source_core_setup(&core,42);
+    r14_source_core_setup(&core, 42, 0);
     pthread_t thread;
     assert(!pthread_create(&thread,NULL,supervisor,NULL));
     for (unsigned i=0;i<400 && !r14_focus_load(&core.projection_generation);++i) {

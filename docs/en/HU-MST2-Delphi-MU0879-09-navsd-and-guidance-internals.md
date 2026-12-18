@@ -57,8 +57,10 @@ protocols. [Marshaller and DSIBAP adapter](../../src/navigation/java/aidnav/NavW
 | 15, 38 | `FSG_OperationState_Status`, `InfoStates_Status` | Initial operation 3, live operation 0, and the ordinary no-information status. |
 | 39, 53 | `ActiveRgType_Status`, `FSG_Setup_Status` | Active type 0 or MOST map 3, plus advertised support for video-navigation selection. |
 | 17, 18 | `RG_Status_Status`, `DistanceToNextManeuver_Status` | Whether the phone route is active and the encoded distance to the next maneuver. |
-| 20, 23 | `TurnToInfo_Status`, `ManeuverDescriptor_Status` | Clear the factory road/signpost strings and publish the mapped maneuver element and direction. |
+| 20, 23 | `TurnToInfo_Status`, `ManeuverDescriptor_Status` | Publish the next-maneuver road or instruction as FID20 text and the mapped maneuver element and direction as FID23. |
 | 21, 22 | `DistanceToDestination_Status`, `TimeToDestination_Status` | Remaining distance and time with independent validity bits. |
+
+For FID20, Java prefers the road from the selected maneuver, then its instruction. The text is empty when neither is available or the route is inactive. The installer stores the actual video profile as the top-level `active_video_profile` field in the managed runtime configuration. Java uses this field and the active guidance source to choose the `show_street_name` setting. An older runtime configuration without the profile field defaults to showing the text. [Settings reader](../../src/navigation/java/aidnav/NavGuidanceSettings.java) · [Guidance output](../../src/navigation/java/aidnav/guidance/GuidanceOutput.java)
 
 The FunctionList stays stable across map selection and reconnect. Heartbeat
 function 4 is part of the factory capability declaration. The Java timer uses
@@ -66,11 +68,12 @@ local function 0. OEM VIP owns the built-in configuration. [Profile extension an
 serializers](../../src/navigation/java/aidnav/guidance/GuidanceOutput.java) ·
 [FunctionList and state publication](../../src/navigation/java/aidnav/NavWire.java)
 
-AA distance arrives in meters. The released bridge uses the factory metric
-format for FID 18. Below 950 m it uses unit 0 and the OEM-scaled rounded
-representation. At 950 m and above it uses unit 1 with the OEM kilometer
-scaling and accepts encoded values up to 200. For example, 465 m yields
-`(5000, 0)` and 950 m yields `(10, 1)`. The encoder also implements the tested
+AA and CarPlay next-maneuver distances arrive in meters. For FID 18, values
+below 950 m are rounded to the nearest 10 m, with halfway values rounded up,
+then scaled by ten for unit 0. For example, 89 m yields `(900, 0)`, 249 m
+yields `(2500, 0)` and 465 m yields `(4700, 0)`. At 950 m and above the
+existing unit 1 conversion, kilometer rounding and validity ceiling of 200
+remain unchanged; 950 m yields `(10, 1)`. The encoder also implements the tested
 imperial variant (unit 4, encoded ceiling 125). The attached owner currently
 supplies only the metric default. Invalid next distance uses `(-1, 255)` and a
 clear validity flag.
@@ -87,6 +90,21 @@ data arrives. [Next distance](../../src/navigation/java/aidnav/guidance/NextDist
 
 ## Guidance ingestion and route state
 
+Native maneuver and destination data follow the live phone metadata session,
+independently of the AID video tab or MOST video leg. Hiding the map does not
+clear that session. An AA producer heartbeat is paired with the current
+boot, original channel-open time and AGD2 generation. CarPlay supplies a
+separate secure-session heartbeat paired with its confirmed iAP2 route link.
+Video selection remains a separate input for video transmission and diagnostics.
+Expired, closed or superseded phone sessions cannot retain or restore guidance.
+The BAP owner and route-field freshness checks still apply to each publication.
+
+The diagnostic collector includes the optional `guidance-phone-session`
+(`aa-companion-guidance-{boot}.live`) and `carplay-phone-session`
+(`cp-route.session`) records in both basic and debug captures. These help
+separate a hidden video map from missing or stale route authority. Their
+presence alone does not establish delivery to the physical cluster.
+
 The native producer writes `AGD2` records in an eight-slot RAM ring under
 `/dev/shmem`, with an anchor carrying channel lifecycle. The Java worker reads
 the boot identity and accepts matching records after checking the serial,
@@ -102,14 +120,22 @@ format. [RAM reader](../../src/navigation/java/aidnav/guidance/GuidanceFileInput
 
 Status value 1 authorizes an active phone route. Other supported status values
 clear it. CLOSE, a GAP or a new generation retires the previous data. On the
-owner thread, the bridge expires stale fields after 12 seconds and gives
-pre-activation data a shorter 2-second window. The output rechecks the owner
+owner thread, the bridge gives pre-activation data a 2-second window.
+Ordinary active estimates expire after 12 seconds, subject to the maneuver-distance rule below. The output rechecks the owner
 epoch before each status write. When activating, it writes route fields before
 `RG_Status`. When clearing, it writes inactive status first. A new epoch or an
 uncertain output batch triggers full replay. Solicited reads use the same typed
 values. [Owner integration](../../src/navigation/java/aidnav/NavGuidance.java) ·
 [Route state](../../src/navigation/java/aidnav/guidance/AaGuidance.java) ·
 [Output ordering](../../src/navigation/java/aidnav/guidance/GuidanceOutput.java)
+
+A positive next-maneuver distance can outlive the 12-second estimate window and the route can outlive its 15-minute idle limit while the already-active AA navigation input has fresh, ordered `AAL1` continuity for the same generation. That evidence comes from the navigation input lifecycle. A generic connected phone alone is insufficient. New estimates for the current input step replace the held distance. Java identifies a step using the original maneuver type, the angle where that type uses it, and the full normalized road name within the input bound. Display of the road uses a UTF-8 prefix of up to 76 bytes. The separately drawn AID10 panel also retains distance while the navigation input remains continuous, using its own step checks. An absent modern distance submessage is no update. An explicit invalid distance, a new input step, cancellation, GAP, lease expiry or a generation change retires the held value. Heartbeat alone cannot revive retired route state. Destination estimates keep their own expiry.
+
+### Route diagnostics
+
+The optional incoming journal `aa-companion-guidance-<boot>.history` retains CRC-protected AGD2 records separately from the eight-slot live ring. Its 1 MiB cap, sequence gaps and companion `.history.status` counters define the retained interval; an absent field in a valid record differs from a missing record. It records protocol data, not a verified navigation-app identity.
+
+Java records prepared route text and local FID20 Status/Get-path attempts, returns and failures in `aa-native-guidance.history` and `.history.previous`, with a companion `aa-native-guidance.status`. Each segment is limited to 512 KiB. Records include owner/session context, step, distance, road, instruction and effective text; strings use bounded UTF-8 hex, and each line has a CRC. A prepared snapshot does not establish a BAP call, and a local return does not prove receipt by the AID. The Get path also serves the initial local clear, so `op=get` does not by itself prove a request from the AID. Filesystem work runs outside the HMI callback. [Trace writer](../../src/navigation/java/aidnav/guidance/GuidanceTrace.java) · [Collection and decoding](PROJECT-user-guide.md#diagnostics)
 
 ## Native map selection, recovery and media
 

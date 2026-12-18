@@ -38,6 +38,7 @@ INSTALLER_FILES = {
     'installer/entry.sh': ('installer/entry.sh', 0o755),
     'installer/diagnostics-default.json': ('installer/diagnostics-default.json', 0o644),
     'installer/unpack_diagnostics.py': ('tools/unpack_diagnostics.py', 0o644),
+    'installer/unpack_guidance_history.py': ('tools/unpack_guidance_history.py', 0o644),
 }
 CONFIG = (ROOT / 'installer/config.ini').read_bytes()
 
@@ -322,6 +323,15 @@ def build_entries(args):
     if includes_widget_font:
         add('docs/WIDGET_FONT_LICENSE.txt', read_verified(ROOT, 'src/video/codec/widget_font.LICENSE'), 0o644)
     config = CONFIG
+    # Keep a concrete choice for full and alternative-only packages. A custom
+    # package with different HU defaults still needs the legacy per-HU selector.
+    defaults = {value for value in video_profiles.values() if value is not None}
+    default_video = next(iter(defaults)) if len(defaults) == 1 else 'auto'
+    if default_video != 'aid-10':
+        config = config.replace(b'# aid-10: 10-inch AID (default).\n',
+                                b'# aid-10: 10-inch AID.\n', 1)
+    config = config.replace(b'video_profile=aid-10\n',
+                            f'video_profile={default_video}\n'.encode(), 1)
     if experimental_carplay111:
         config = config.replace(b'diagnostics=basic\n', b'diagnostics=debug\n', 1)
     add('config.ini', config, 0o644)

@@ -163,7 +163,7 @@ static void *poll_widgets(void *opaque)
                 dirty |= ROUTE_DIRTY;
             if (w->media_ready && aid_widget_media_poll(&w->media_reader, &w->media)) {
                 dirty |= MEDIA_DIRTY;
-                int has_cover = w->media.playing && w->media.has_cover;
+                int has_cover = w->media.track_present && w->media.has_cover;
                 if (have_cover != has_cover ||
                     (has_cover && memcmp(&artwork, &w->media_reader.art, sizeof(artwork)) != 0)) {
                     tint = aid_widget_cover_tint(&w->media);

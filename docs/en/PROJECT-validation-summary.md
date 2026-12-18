@@ -2,11 +2,104 @@
 
 These records define the evidence limits referenced by the compatibility matrix. Raw logs, working builds, factory images and private data are not included here.
 
+<a id="release-102-validation"></a>
+
+## Release 1.0.2
+
+### Component checks
+
+| Component | Result |
+|---|---|
+| Android Auto native guidance | Host tests and an isolated ARM/QNX run using the final normal JAR with OEM J9 passed. The stand retained 250 m after 905 seconds of synthetic time with continuous navigation-channel evidence. Changing the original maneuver type from 5 to 13 to 21, changing a roundabout angle used by that maneuver type, or changing the last byte of an 81-byte road name cleared the old distance. The road test retained the same 76-byte display prefix. Legacy and modern AA inputs were covered. Tests used substituted phone messages, clock and BAP receiver. |
+| Drawn Android Auto AID10 panel | Host ASan/UBSan and isolated ARM/QNX tests passed on the actual C reader. It retained 250 m after 901 seconds of synthetic time using matching AGD2 and AAL1 files. Tests also covered loss of continuity and reauthorization, step changes, and absent versus invalid distance data. |
+| CarPlay map resume | Host ASan/UBSan and isolated ARM/QNX transport tests passed for both rasters. The host decoded identical frame bytes with FFmpeg on the same connection and after a clean replacement connection. Tests covered a pause after only a stream marker, a regular STOP after the first part of the resumed keyframe, rejection of a mismatched pinned transfer, and the 2-second fallback. Android Auto transport regressions passed in the same host suite. The stand used synthetic frames, transfer permission, clock and transport replies. |
+
+All six ARM/QNX target builds passed across the three HU profiles and two video choices. The host CarPlay sanitizer suite, native Android Auto media suite and 16 build-configuration tests passed. The installer suite passed 156 tests with one conditional skip.
+
+The normal JAR was reproduced byte for byte. It and the Compass variant contain 91 classes each. The normal JAR SHA-256 is `87e25a7cdf6a88ee659d60548bf3e00de5aee3b97f2dfc98172ac4673a04c25b`. The Compass JAR SHA-256 is `d87621e9c18895f43ad82838f0935544cbed58afb55df1648ebc78b46911ec01`.
+
+### Vehicle results
+
+<a id="vehicle-102-eu0879-aid10"></a>
+
+#### EU 17263 / MU0879 / AID10
+
+Vehicle testing of 1.0.2 confirmed the following scenarios:
+
+- Android Auto and CarPlay maps, native maneuver arrows, distance, arrival time and street or instruction text. Guidance continued outside the map tab. In CarPlay, Yandex Maps, Google Maps and Apple Maps displayed maneuvers, arrival time and street or instruction text.
+- Phone reconnection and switching between Android Auto and CarPlay in both directions. The CarPlay map returned directly after switching from the map to music and back.
+- Canceling guidance and starting a new route. The AID displayed maneuver distances in 10 m increments and in kilometers. Waze on Android Auto retained the maneuver distance during a stop with the route active.
+- Track titles and artwork, media information retained on pause, and map recovery after the AID had been off for about 4–8 minutes.
+
+The checks establish the observed behavior of this configuration. A separate measurement of the full 180-second diagnostic window on 1.0.2 is outside this result. [Release changes and upgrade paths](PROJECT-release-1.0.2.md)
+
+<a id="vehicle-102-nar2eu0883"></a>
+
+#### NAR → EU 17264 / MU0883
+
+Vehicle testing of 1.0.2 confirmed comparable Android Auto and CarPlay operation and a working compass. The scope follows the overall comparison recorded for 1.0.1. [Earlier vehicle result and scope](#vehicle-101-nar2eu0883)
+
+EU 17263 / MU0883 awaits vehicle testing. The 12.3-inch AID layout remains experimental with both protocols and awaits physical testing.
+
+<a id="observed-yandex-aa-street-text"></a>
+
+### Observed maneuver text in Yandex Maps on Android Auto
+
+After route cancellation, the AID maneuver line cleared. On the new route it showed the previous street again. The incoming Android Auto step after the new route started carried the old name in both the road and instruction fields. On later steps the arrow changed and the road field was absent. The instruction still carried the previous name, so the mod selected it as the fallback.
+
+A 120,135 ms vehicle diagnostic capture contained 62 incoming records and 50 Java records, with no gaps or drops in either history. The records show the empty text sent at cancellation and the text selected from new incoming steps. They trace the displayed name to the incoming Android Auto data in this run. The capture boundary leaves open where the text originated within Yandex Maps or its Android Auto integration. [Maneuver text settings](PROJECT-projection-settings.md)
+
+<a id="development-vehicle-eu0879"></a>
+
+## Development vehicle tests · EU 17263 / MU0879 / AID10
+
+The builds numbered 1.0.2 through 1.0.5 in this section were unpublished development builds.
+
+- **Build 1.0.2.** Android Auto maps appeared on the AID. In one run the map failed to return from the waiting screen after a display switch. The log showed an encoder lease cleanup error after confirmed hardware STOP. The run did not retain the full sequence of Yandex maneuvers.
+- **Build 1.0.3.** Two later recordings, with 360- and 600-second diagnostic windows, recovered actual AA frames after the AID returned. The client process remained the same while ordinary session legs were retried. The 600-second run resumed on leg 9 after positive Java navigation acknowledgments. The initial snapshots were incomplete. The persistent recovery log reached its per-boot write budget while the RAM status continued updating. An earlier failure where a phone reconnect did not help lacked a recording, so its cause remains open.
+- **Build 1.0.4.** An iPhone check confirmed maneuvers, ETA and street text in Yandex Maps, Google Maps and Apple Maps. Guidance stopped outside the AID map tab.
+- **Build 1.0.5, 18 December 2026.** Vehicle testing with iPhone and Android confirmed guidance outside the map tab, CarPlay → Android Auto → CarPlay switching, retention of the drawn media panel on pause, and map recovery after the AID was off for approximately 4–8 minutes. The exact timing and phone/app versions were unrecorded. The test did not document specific finer distance values or a separate route stop/restart result. Two additional observations were a brief waiting screen when returning to the CarPlay map and disappearance of the AA Waze maneuver distance while stationary even though the arrow remained.
+
+The 1.0.5 SD contains one 180-second iPhone diagnostic run. All 172 SD distribution files matched the development ZIP (SHA-256 `8d4bdfb0e25947d0df45f412456e6c9216ebf1e880e4a87721cf38acf0141c25`). The install receipt showed `UPDATE_OK`. This was a file check of the SD distribution. A readback of all installed files was unavailable. The route application order is unknown, and Java history rotation retained only part of the recording. The Android/Waze observation has no matching diagnostic capture.
+
+In saved Yandex AA records from the earlier tests, some steps lacked both road and instruction. Other records kept identical text as the instruction after the road field disappeared. Output deduplication preserved that text. In the iPhone run, the selected nonempty text came from the instruction field, and the navigation app could not be established from the records. These observations apply to the retained events.
+
+## Development component checks
+
+### Build 1.0.5 · phone-session guidance, distance and paused media
+
+Build 1.0.5 separated guidance authority from video presentation. AA uses a boot/generation/open-time heartbeat from the native metadata worker; CarPlay uses a secure-session heartbeat paired with its confirmed iAP2 instance. Hiding or retiring video does not authorize another phone's route. Closed, expired or superseded metadata inputs are rejected. The existing video-transmission and resource-cleanup checks remain separate.
+
+On the host, the exact normal JAR with substituted factory interfaces exercises an initially hidden route, a minute of maneuver/street/ETA updates without video, reauthorization, disconnect and AA/CarPlay switching. The native CarPlay worker passed five deterministic ASan/UBSan scenarios: video-key change, a new BUILD, authorization changing during connection, a late Start result and overlapping instances. Its actual CPB2 records were decoded by the current Java parser. Separate checks cover periodic AA confirmation without video, expiry after producer death and preservation of the closed generation across restart; an old phone cannot become active again. QNX IPC and the phone are substituted in these host scenarios.
+
+Distance checks cover every positive metre input below 950 m and the rounding boundaries, including 89/90 m and 249/250 m. A differential comparison with the prior encoder preserves metric output from 950 through 10,000,000 m, imperial output through 10,000,000 m, and integer extrema. These checks cover encoded values, units and validity; physical rendering of the finer metre values is pending.
+
+An isolated ARM/QNX run executed the actual C iAP2 decoder/CPQ1 producer and the exact normal JAR under factory OEM J9. It covered hidden-route updates, reauthorization, AA/CarPlay switching, close, restart and old-record replay, all 1–949 m inputs and 12 kilometre boundaries. The factory NavSD serializer passed six FID18 vectors for both Status and Get, including 90 m, 250 m and the 949/950 m transition. Phone inputs and external BAP/IPC events are synthetic; this does not validate a physical AID.
+
+The media reader, renderer and threaded compositor passed ASan/UBSan and isolated ARM/QNX fixtures for paused text/artwork, resume, track change during pause, image-permission revocation and teardown. Fixtures use real JPEG/PNG input and a substituted media producer; they do not establish the appearance on a physical AID. The drawn panels apply to Android Auto AID10.
+
+<a id="aa-reconnection-checks"></a>
+
+### Build 1.0.4 · Android Auto reconnection
+
+Host ASan/UBSan checks cover the real AA owner gate, source core and ring with both AID10 speed-limit build choices. They reproduce a delayed Setup callback after owner close: the original implementation republishes a retired witness; the revised implementation withholds it. A genuinely newer binding publishes its original creation bound. Repeated configuration cannot move that bound forward. Existing same-owner video reconfiguration remains independent of the witness.
+
+Thirty cases executed against the exact normal and Compass JARs cover removal of an older withdrawal, preservation of a simultaneous or later display selection, invalid/replayed evidence and marker ordering. Selected production controller functions are exercised with substituted process, route and client observations. This verifies guarded admission after clean opt-out; it does not execute a complete physical reconnect or prove recovery from unconfirmed outstanding transfers.
+
+### Build 1.0.3 · maneuver text, diagnostics and encoder cleanup
+
+Host checks cover the shared priority of next-maneuver road, then the same maneuver's instruction, then an empty line; identical Status/Get output; and independent Android Auto/CarPlay `show_street_name` settings on both AID profiles. They use synthetic messages, the OEM BAP serializer and a substituted cluster output. CarPlay ASan/UBSan checks cover both rasters, route parsing, UTF-8, session changes and frame reception. Android Auto and media checks cover source recovery, protocol negotiation and artwork changes.
+
+An isolated ARM/QNX stand with OEM J9 checks normalized settings from the C serializer, route records from the C parser, text selection/clearing and earlier first-step, start-marker, roundabout and distance scenarios. Inputs and cluster transport are substituted. This does not execute the complete HU or establish behavior of a real navigation app.
+
+The software-cleanup recovery checks exercise temporary failures, an absent lease, a replaced or foreign lease, generation changes and fresh-session IDR. Host tests use sanitizers; isolated ARM/QNX tests use real file and process operations with substituted hardware replies. Confirmed STOP permits software cleanup retries, while unconfirmed hardware completion still blocks a new encoder. These tests do not establish physical camera-to-map recovery.
+
+
 <a id="carplay-validation"></a>
 
-## CarPlay 1.0.1 candidate
+## CarPlay 1.0.1 validation
 
-Identify the issued candidate by its accompanying SHA-256 file and `MANIFEST.json`. Vehicle testing confirmed Android Auto and CarPlay operation on EU 17263 / MU0879 / AID10. [Vehicle scope and app results](#vehicle-101-eu0879-aid10).
+Identify the tested package by its accompanying SHA-256 file and `MANIFEST.json`. Vehicle testing confirmed Android Auto and CarPlay operation on EU 17263 / MU0879 / AID10. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass in 1.0.1. [EU0879 app results and scope](#vehicle-101-eu0879-aid10) · [NAR → EU test](#vehicle-101-nar2eu0883).
 
 | Scope | Evidence |
 |---|---|
@@ -17,7 +110,7 @@ Identify the issued candidate by its accompanying SHA-256 file and `MANIFEST.jso
 | Exact-archive host lifecycle | 12 HU/AID/PATH combinations, 216 shell actions and 48 byte/hash-verified diagnostic captures. All 14 upgrade combinations from the exact published earlier package and the last settings test package passed, including rollback and removal by the earlier installer. Five fault scenarios passed with 26 engine calls. Restricted PATH omitted printf. |
 | Exact-archive ARM/QNX | Direct upgrades from published 0.0.6 on NAR→EU MU0883/AID12 and from 0.0.22-r25 on EU MU0879/AID10 passed with exact ARM helpers. A separate NAR→EU/AID12 run exercised the real entry script, automatic debug, manual basic/debug and two-stage removal. Three nonempty raw index/bundle pairs were exported and hash-checked. Identity, device root and reboot markers were fixtures; the complete HU, phone and physical MOST/AID were not executed. |
 | Diagnostic timing | ARM/QNX basic/debug collectors used short fixtures. The full 180-second observation window was not executed; the shipped configuration remains unchanged. |
-| Candidate in a vehicle | EU 17263 / MU0879 / AID10: Android Auto, CarPlay, phone reconnection, track text and artwork work. CarPlay app results and remaining limits are recorded below. Both MU0883 configurations await vehicle validation. |
+| Candidate in a vehicle | EU 17263 / MU0879 / AID10: Android Auto, CarPlay, phone reconnection, track text and artwork work. CarPlay app results and remaining limits are recorded below. Vehicle testing confirmed comparable operation and a working compass with 1.0.1 on NAR → EU 17264 / MU0883. EU 17263 / MU0883 awaits vehicle validation. |
 
 > EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 
@@ -27,7 +120,7 @@ Identify the issued candidate by its accompanying SHA-256 file and `MANIFEST.jso
 
 Vehicle testing confirmed Android Auto and CarPlay map operation, phone reconnection, track titles and artwork with both projection protocols. Android Auto operation remained unchanged, with the navigation app's upper turn card hidden on the map.
 
-| CarPlay app | Map | Native maneuvers | Street name | ETA |
+| CarPlay app | Map | Native maneuvers | Next-maneuver street / instruction | ETA |
 | --- | --- | --- | --- | --- |
 | Yandex Maps | Working | Working | Not displayed | Working |
 | Google Maps | Working | Working | Displayed | Working |
@@ -35,6 +128,14 @@ Vehicle testing confirmed Android Auto and CarPlay map operation, phone reconnec
 | Waze | Working | Not displayed | Not recorded | Not recorded |
 
 Yandex street names and Waze maneuver data need separate investigation; these observations do not establish whether the app omitted the data or the integration failed to present them. Phone, OS and app versions were not recorded for this test. No new diagnostic logs, device hash readback, quantitative FPS or complete scenario timing accompanied the result. The issued ZIP remains the stand-verified candidate; a version report is separate from a byte-for-byte device comparison. This result does not validate MU0883 or AID12, nor every possible source-switch or failure scenario.
+
+<a id="vehicle-101-nar2eu0883"></a>
+
+## 1.0.1 vehicle test · NAR → EU 17264 / MU0883
+
+Vehicle testing on 17 December 2026 confirmed that 1.0.1 on factory Variant `17264` with EU software `MST2_EU_VW_P0883D` / MU `0883` behaved like the EU0879 setup in the preceding report. This covers Android Auto and CarPlay map operation, reconnection, track titles and artwork at the level of the overall comparison. The compass also worked.
+
+A separate app-by-app matrix, reconnection sequence, phone/OS/app versions, exact AID model/SW/HW and selected video profile were unrecorded in this test. No new SD logs, installed-file hash readback or FPS measurements accompanied the result. AID12 remains experimental without physical AA or CarPlay confirmation. The tested board was factory Variant `17264`, while EU `17263` / MU0883 awaits vehicle testing.
 
 <a id="compat-0015"></a>
 

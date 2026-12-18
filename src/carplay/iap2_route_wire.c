@@ -37,6 +37,9 @@ void cp_iap2_route_encode(uint8_t out[CP_IAP2_ROUTE_SIZE],
 {
     int active = identity->started && route->active;
     int roundabout = active && route->roundabout_junction;
+    size_t turn = active && route->index >= 0 && route->state != CP_ROUTE_STATE_ARRIVED
+        ? text_size(route->turn_text) : 0;
+    int instruction = turn && route->turn_text_source == CP_ROUTE_TEXT_INSTRUCTION;
     int fields[] = {
         active ? route->state : 0,
         active ? route->index : -1,
@@ -50,7 +53,7 @@ void cp_iap2_route_encode(uint8_t out[CP_IAP2_ROUTE_SIZE],
     };
     memset(out, 0, CP_IAP2_ROUTE_SIZE);
     memcpy(out, "CPQ1", 4);
-    put(out + 4, 2, roundabout ? 2 : 1);
+    put(out + 4, 2, CP_IAP2_ROUTE_VERSION);
     put(out + 6, 2, CP_IAP2_ROUTE_SIZE);
     put(out + 8, 8, identity->boot);
     put(out + 16, 8, identity->process_start_ns);
@@ -62,16 +65,16 @@ void cp_iap2_route_encode(uint8_t out[CP_IAP2_ROUTE_SIZE],
     put(out + 64, 4, identity->pid);
     put(out + 68, 4, (identity->started ? CP_IAP2_ROUTE_STARTED : 0) |
                     (active ? CP_IAP2_ROUTE_ACTIVE : 0) |
-                    (roundabout ? CP_IAP2_ROUTE_ROUNDABOUT_JUNCTION : 0));
+                    (roundabout ? CP_IAP2_ROUTE_ROUNDABOUT_JUNCTION : 0) |
+                    (instruction ? CP_IAP2_ROUTE_INSTRUCTION_FALLBACK : 0));
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         put(out + 72 + 4 * i, 4, (uint32_t)fields[i]);
     if (active) {
         size_t current = text_size(route->current_road);
-        size_t next = text_size(route->next_road);
         put(out + 108, 2, current);
-        put(out + 110, 2, next);
+        put(out + 110, 2, turn);
         memcpy(out + 112, route->current_road, current);
-        memcpy(out + 368, route->next_road, next);
+        memcpy(out + 368, route->turn_text, turn);
     }
     put(out + 624, 8, identity->authenticated_ms);
     put(out + 632, 4, crc32_bytes(out, 632));

@@ -906,10 +906,14 @@ static int navsd_session(void){
   else if(ns_lease.state==NAV_OWNED){
    outcome=22;
    if(nr_enabled&&(!perm_enabled||(!late&&!ns_leg_abort()))){
-    nr_owned_reference_floor=nr_state.sequence+1u;
-    navram_replug();
-    nav_native_lease(&nr_state,ns_lease.token,ns_lease.label,ns_lease.width);
-    nr_emitted=0;navram_poll();if(!(nr_state.flags&1))ns_abort=1;
+    if(!navram_replug()){
+     slog("RAM_RECOVERY_BINDING_BLOCKED",perm_generation,0,0);
+     perm_session_abort=1;
+    }else{
+     nr_owned_reference_floor=nr_state.sequence+1u;
+     nav_native_lease(&nr_state,ns_lease.token,ns_lease.label,ns_lease.width);
+     nr_emitted=0;navram_poll();if(!(nr_state.flags&1))ns_abort=1;
+    }
    }
    NAV_PROGRESS("LEASE_OWNED",ns_lease.state);
    slog("navsd alloc status",ns_lease.status,"handle",ns_lease.handle);

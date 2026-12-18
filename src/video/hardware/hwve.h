@@ -9,11 +9,23 @@
  * encoding and keeps ownership guards; caller never silently switches codec.
  */
 struct hwve;
+enum hwve_lease_operation {
+    HWVE_LEASE_NONE, HWVE_LEASE_OPEN, HWVE_LEASE_FSTAT, HWVE_LEASE_LSTAT,
+    HWVE_LEASE_TYPE, HWVE_LEASE_IDENTITY, HWVE_LEASE_UNLINK, HWVE_LEASE_CLOEXEC
+};
+struct hwve_lease_result {
+    uint64_t expected_dev, expected_ino, observed_dev, observed_ino;
+    unsigned operation, result, observed_mode;
+    int error;
+};
 /* Owner-thread only. A copy can be published after the call returns.
  * Keep the first operation failure separate from its teardown result. */
 struct hwve_fault {
     uint32_t op, sequence, stage, status, late, result, safe_release;
     uint32_t stop_sent, stop_result, stop_safe, lease_released, lease_busy;
+    int clock_error, stop_clock_error;
+    unsigned lease_pending, lease_attempts, lease_recovered;
+    struct hwve_lease_result lease_first, lease_last;
 };
 enum hwve_tuning {
     HWVE_TUNE_DEFAULT = 0, /* Open defaults (intra 5). */
@@ -38,6 +50,9 @@ struct hwve_config {
     uint32_t tuned_intra; /* enum hwve_tuning */
     struct hwve_fault *fault; /* Optional. Must outlive this encoder. */
     struct hwve_intra_result *intra_result; /* Optional output for hwve_create only. */
+    /* Optional empty slot for safe START rollback with unresolved lease cleanup.
+     * On failed create this can receive an inert object; release it as below. */
+    struct hwve **pending_cleanup;
 };
 struct hwve_packet {
     const unsigned char *data;
@@ -74,4 +89,10 @@ int hwve_encode_timed(struct hwve *encoder, int force_idr, struct hwve_packet *p
  * close consumes encoder even on error. Caller must not reuse it.
  */
 int hwve_close(struct hwve *encoder);
+/* A positive return retains only software lease cleanup in *encoder. On
+ * subsequent calls retry the file operation once, without another STOP.
+ * Zero or a negative (unsafe) return clears the pointer. To stop retrying at
+ * shutdown, ordinary hwve_close consumes the inert object in one attempt. */
+enum { HWVE_CLOSE_PENDING = 1 };
+int hwve_close_retryable(struct hwve **encoder);
 #endif

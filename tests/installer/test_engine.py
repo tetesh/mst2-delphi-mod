@@ -401,7 +401,8 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(result["state_sha256"], "")
         if settings is not None:
             keys.add("projection_settings_sha256")
-            self.assertEqual(result["projection_settings_sha256"], digest(settings.read_bytes()))
+            content = settings if isinstance(settings, bytes) else settings.read_bytes()
+            self.assertEqual(result["projection_settings_sha256"], digest(content))
         self.assertEqual(set(result), keys)
         self.assertEqual(result["action"], action)
         self.assertEqual(result["status"], expected, result)
@@ -512,6 +513,20 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual((self.root / path.lstrip('/')).read_bytes(), f'alternate {path}'.encode())
         self.invoke('status', candidate, 'INSTALLED')
         self.diagnostic('DIAGNOSTIC_STATE_ONLY', package=candidate)
+        # Auto must bind the already selected alternate, not the package default
+        # or a value supplied in the normalized input document.
+        settings = self.normalize('selected-aid12',
+                                  '[android-auto.aid-10]\nshow_street_name=false\n'
+                                  '[android-auto.aid-12]\nshow_street_name=true\n'
+                                  '[carplay.aid-10]\nshow_street_name=true\n'
+                                  '[carplay.aid-12]\nshow_street_name=false\n')
+        bound = b'active_video_profile=aid-12\n\n' + settings.read_bytes()
+        self.invoke('install', candidate, 'UPDATE_OK',
+                    extra=('--settings', str(settings)), settings=bound)
+        self.assertEqual((self.root / SETTINGS).read_bytes(), bound)
+        self.invoke('install', candidate, 'ALREADY_INSTALLED',
+                    extra=('--settings', str(settings)), settings=bound)
+        self.invoke('status', candidate, 'INSTALLED', settings=bound)
         self.invoke('uninstall', candidate, 'UNINSTALL_PENDING_REBOOT', extra=('--defer-uninstall', 'true'))
         self.assertTrue((self.root / guard.lstrip('/')).is_file())
         for path in launchers:
@@ -681,6 +696,27 @@ class TransactionTests(unittest.TestCase):
                        capture_output=True, check=True, timeout=5)
         return output
 
+    def test_default_raster_receipt_is_bound_and_transaction_managed(self):
+        declaration = self.v1 / 'profile.json'
+        profile = json.loads(declaration.read_text())
+        profile['video_profile'] = 'aid-10'
+        declaration.write_text(json.dumps(profile))
+        settings = self.normalize('native-text',
+                                  '[android-auto.aid-10]\nshow_street_name=false\n'
+                                  '[android-auto.aid-12]\nshow_street_name=true\n')
+        # The engine overwrites a caller's internal receipt with its real choice.
+        settings.write_bytes(b'active_video_profile=aid-12\n\n' + settings.read_bytes())
+        canonical = settings.read_bytes().split(b'\n\n', 1)[1]
+        bound = b'active_video_profile=aid-10\n\n' + canonical
+        args = ('--settings', str(settings))
+        self.invoke('install', expected='INSTALL_OK', extra=args, settings=bound)
+        self.assertEqual((self.root / SETTINGS).read_bytes(), bound)
+        self.invoke('install', expected='ALREADY_INSTALLED', extra=args, settings=bound)
+        self.invoke('diagnostic-state', expected='DIAGNOSTIC_STATE_ONLY', extra=args,
+                    with_identity=False, settings=bound)
+        self.invoke('uninstall', expected='UNINSTALL_OK')
+        self.assertFalse((self.root / SETTINGS).exists())
+
     def test_settings_update_same_version_and_restore_original(self):
         target = self.root / SETTINGS
         target.parent.mkdir()
@@ -846,7 +882,8 @@ class TransactionTests(unittest.TestCase):
         older, new_section = current.read_text().split("\n[carplay.aid-12]\n", 1)
         self.assertEqual(new_section,
                          "scene=map-only\nmaneuver_layout=topAligned\nshow_speed_limit=false\n"
-                         "safe_area_left=127\nsafe_area_right=127\nsafe_area_top=52\nsafe_area_bottom=82\n")
+                         "safe_area_left=127\nsafe_area_right=127\nsafe_area_top=52\nsafe_area_bottom=82\n"
+                         "show_street_name=true\n")
         source.write_text(older + "\n[carplay.aid-12]\n")
         args = ("--settings", str(source))
         self.invoke("install", expected="ERROR", error="INVALID_SETTINGS", extra=args)
@@ -867,6 +904,7 @@ class TransactionTests(unittest.TestCase):
         self.assertTrue(target.read_text().endswith(
             "[carplay.aid-12]\nscene=app-ui\nmaneuver_layout=rightAligned\nshow_speed_limit=true\n"
             "safe_area_left=799\nsafe_area_right=0\nsafe_area_top=479\nsafe_area_bottom=0\n"
+            "show_street_name=true\n"
         ))
 
     def test_invalid_engine_settings_fail_before_device_write(self):

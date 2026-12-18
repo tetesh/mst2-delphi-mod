@@ -88,6 +88,7 @@ typedef struct {
     const char *status, *error, *settings_path;
     char error_path[PATH_FIELD], profile[LABEL], version[LABEL], state_sha256[65];
     char settings_data[PROJECTION_SETTINGS_SERIALIZED_SIZE], settings_sha256[65];
+    struct projection_settings settings;
     size_t settings_length;
     int metadata_only;
 } Run;
@@ -692,6 +693,8 @@ static int apply_video_assets(const Json *json, int object, const char *id, Pack
     return !aid12 || seen == (1u << path_count) - 1;
 }
 
+static int bind_settings_video(Run *run, Package *package, int profile);
+
 static int select_video(Run *run, Package *package, const Snapshot *installed, const char *request)
 {
     const char *selected = !request || !strcmp(request, "auto")
@@ -699,7 +702,7 @@ static int select_video(Run *run, Package *package, const Snapshot *installed, c
     Json *json = malloc(sizeof(*json));
     char *buffer = malloc(JSON_LIMIT), path[PATH_MAX];
     const char *fallback, *canonical, *failure = "INVALID_VIDEO_PROFILE";
-    int default_token, canonical_token, variants, variant;
+    int default_token, canonical_token, variants, variant, active_profile = 0;
     if (!json || !buffer) {
         failure = "OUT_OF_MEMORY";
         goto done;
@@ -717,6 +720,8 @@ static int select_video(Run *run, Package *package, const Snapshot *installed, c
                           json_get(json, variants, fallback) >= 0)))
         goto done;
     if (!*selected || (fallback && !strcmp(selected, fallback))) {
+        active_profile = fallback && !strcmp(fallback, "aid-10") ? 1 :
+                         fallback && !strcmp(fallback, "aid-12") ? 2 : 0;
         if (fallback && ((canonical && strcmp(fallback, canonical)) ||
                          (installed && !strcmp(fallback, installed->alternate_video))))
             strcpy(package->alternate_video, fallback);
@@ -730,12 +735,14 @@ static int select_video(Run *run, Package *package, const Snapshot *installed, c
     }
     if (apply_video_assets(json, variant, selected, package)) {
         strcpy(package->alternate_video, selected);
+        active_profile = !strcmp(selected, "aid-10") ? 1 : !strcmp(selected, "aid-12") ? 2 : 0;
         failure = NULL;
     }
 done:
     free(buffer);
     free(json);
-    return !failure || error(run, failure, "video_profile");
+    return failure ? error(run, failure, "video_profile") :
+                     bind_settings_video(run, package, active_profile);
 }
 
 static int load_package(Run *run, Package *package)
@@ -1152,6 +1159,30 @@ static void hash_bytes(const void *buffer, size_t length, unsigned char output[3
     sha256_final(&sha, output);
 }
 
+/* Bind only after auto/default/alternate selection is known under the normal
+ * transaction lock. The initial preflight uses a private candidate copy; its
+ * receipt is rebound when the lock resolves the actual installed variant. */
+static int bind_settings_video(Run *run, Package *package, int profile)
+{
+    size_t i;
+    int n;
+    if (!run->settings_path)
+        return 1;
+    run->settings.active_video_profile = profile;
+    n = projection_settings_serialize(&run->settings, run->settings_data, sizeof(run->settings_data));
+    if (n < 0)
+        return error(run, "SETTINGS_LIMIT", PROJECTION_SETTINGS_PATH);
+    for (i = 0; i < package->count; ++i) {
+        Payload *entry = &package->files[i];
+        if (!*entry->source && !strcmp(entry->file.path, PROJECTION_SETTINGS_PATH)) {
+            run->settings_length = (size_t)n;
+            hash_bytes(run->settings_data, run->settings_length, entry->file.hash);
+            return 1;
+        }
+    }
+    return error(run, "SETTINGS_PATH_CONFLICT", PROJECTION_SETTINGS_PATH);
+}
+
 /* Insert canonical settings into the ordinary journal as a regular file. */
 static int load_settings(Run *run, Package *package)
 {
@@ -1166,6 +1197,9 @@ static int load_settings(Run *run, Package *package)
         fprintf(stderr, "projection settings: %s\n", reason);
         return error(run, "INVALID_SETTINGS", PROJECTION_SETTINGS_PATH);
     }
+    /* A caller cannot select a raster by injecting runtime metadata. */
+    settings.active_video_profile = 0;
+    run->settings = settings;
     n = projection_settings_serialize(&settings, run->settings_data, sizeof(run->settings_data));
     if (n < 0 || package->count == MAX_FILES)
         return error(run, "SETTINGS_LIMIT", PROJECTION_SETTINGS_PATH);

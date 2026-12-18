@@ -65,7 +65,7 @@ static void setup(unsigned slots)
     r14_focus_init(&page, source.boot, OWNER, 500);
     r14_source_core_tick(&source, now);
     assert(source.generation == 0);
-    r14_source_core_setup(&source, BINDING);
+    r14_source_core_setup(&source, BINDING, 0);
     r14_source_core_tick(&source, ++now);
     begin(1, SESSION);
 }
@@ -340,7 +340,7 @@ static void repeated_rejection(void)
             assert(!source.generation && "Repeated codec failure must back off");
         }
         if (i == 7) {
-            r14_source_core_setup(&source, BINDING + 1);
+            r14_source_core_setup(&source, BINDING + 1, 0);
             r14_source_core_tick(&source, now);
             assert(source.generation == i + 2 && "New receiver must not inherit a cooldown");
             return;
@@ -534,7 +534,7 @@ static void failed_first_projection(void)
     source.ring = aligned_alloc(64, (size + 63) & ~(size_t)63);
     assert(source.ring && aa_ring_init(source.ring, size, source.boot, PID, 8, 64, now) == AA_RING_OK);
     r14_focus_init(&page, source.boot, OWNER, 500);
-    r14_source_core_setup(&source, BINDING);
+    r14_source_core_setup(&source, BINDING, 0);
     r14_source_core_tick(&source, ++now);
     request(1, R14_FOCUS);
     reject_projection = 1;

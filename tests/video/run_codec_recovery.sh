@@ -38,14 +38,21 @@ fi
     "$@" -pthread $(pkg-config --libs libavcodec libavutil) -o "$output/test_codec_recovery"
 "$output/test_codec_recovery" "$output/phone-1.h264" \
     "$output/phone-2.h264" "$output/phone-3.h264" "$output/phone-4.h264"
-"$output/test_codec_recovery" "$output/phone-1.h264" \
-    "$output/phone-2.h264" "$output/phone-3.h264" "$output/phone-4.h264" reject-stop
+for mode in reject-stop recover-lease unsafe-stop; do
+    "$output/test_codec_recovery" "$output/phone-1.h264" \
+        "$output/phone-2.h264" "$output/phone-3.h264" "$output/phone-4.h264" "$mode"
+done
 
-# Real process, supervisor, pipes and lease. Only worker replies are scripted.
+# Real supervisor, worker subprocess, pipes and lease with targeted fault injection.
+"${CC:-cc}" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -DHWVE_WORKER_DIAGNOSTICS=1 -Dfstat=hwve_test_fstat -Dlstat=hwve_test_lstat -Dunlink=hwve_test_unlink \
+    -Dve_now_ms=hwve_test_now_ms -I"$hardware" -I"$codec" \
+    -c "$hardware/hwve.c" -o "$output/test_hwve.o"
 "${CC:-cc}" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
     -DHWVE_WORKER_DIAGNOSTICS=1 -I"$hardware" -I"$codec" \
-    "$root/tests/video/test_hwve_late.c" "$hardware/hwve.c" "$hardware/ve_trace.c" \
+    "$root/tests/video/test_hwve_late.c" "$output/test_hwve.o" "$hardware/ve_trace.c" \
     "$hardware/annexb.c" -o "$output/test_hwve_late"
-for mode in normal frame stop start clean wrong unsafe badstop busy peer9 peer16; do
+for mode in normal frame stop start clean wrong unsafe badstop busy peer9 peer16 clock \
+    lease-retry lease-start lease-fstat lease-missing lease-unlink-missing lease-foreign lease-replaced-path; do
     "$output/test_hwve_late" "$output/test_hwve_late" "$output/$mode.lease" "$mode"
 done

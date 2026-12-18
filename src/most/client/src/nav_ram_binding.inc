@@ -117,28 +117,37 @@ static void navram_init(void){
  nr_owned_reference_floor=0;
  nr_enabled=1;
 }
-/* The new child derives this observation from its validated parent page,
- * immediately before publishing the matching fresh owned-lease token. */
-static void navram_replug(void){
+/* Publish recovery evidence before the corresponding owned lease. With
+ * no explicit witness the ordinary negotiation has no replug authority. */
+static int navram_replug(void)
+{
 #ifdef AIDNAV_NATIVE_AGE
- if(!perm_enabled||!nr_enabled)return;
+ if(!perm_enabled||!nr_enabled)return 1;
  struct aa_perm_page *page=perm_control.page;
- uint32_t before=aa_perm_get(&page->recovery_baseline), after=aa_perm_get(&page->recovery_binding);
  uint32_t low_ms=aa_perm_get(&page->recovery_replug_ms);
+ if(!low_ms||aa_perm_get(&page->recovery_generation)!=perm_generation)return 1;
+ uint32_t before=aa_perm_get(&page->recovery_baseline), after=aa_perm_get(&page->recovery_binding);
+ if(!before||after<=before||!perm_wait_forward())return 0;
  uint64_t now=monotonic_ms();
  uint32_t age=(uint32_t)now-low_ms;
- if(!before||after<=before||!low_ms||!now||age>120000u||age>=now||
+ if(!now||age>120000u||age>=now||
     !aa_perm_matches(page,perm_boot,perm_parent)||aa_perm_get(&page->child_pid)!=perm_self||
     aa_perm_get(&page->recovery_generation)!=perm_generation||
-    perm_leg_command()!=AA_PERM_ALLOW)return;
+    aa_perm_get(&page->recovery_replug_ms)!=low_ms||
+    aa_perm_get(&page->recovery_baseline)!=before||
+    aa_perm_get(&page->recovery_binding)!=after)return 0;
  unsigned char record[NAV_RAM_REPLUG_BYTES];
  nav_ram_replug_record(record,nr_state.nonce,perm_boot,perm_parent,perm_self,perm_generation,
                        before,after,now-age);
- if(nav_ram_write(nr_replug_path,record,sizeof record))
-  slog("RAM_RECOVERY_BINDING",after,"leg",perm_generation);
- else slog("RAM_RECOVERY_BINDING_WRITE_FAIL",(unsigned)errno_get(),"leg",perm_generation);
+ if(!nav_ram_write(nr_replug_path,record,sizeof record)){
+  slog("RAM_RECOVERY_BINDING_WRITE_FAIL",(unsigned)errno_get(),"leg",perm_generation);
+  return 0;
+ }
+ slog("RAM_RECOVERY_BINDING",after,"leg",perm_generation);
 #endif
+ return 1;
 }
+
 /* b2-review R1: explicit batch end for the Java transport. The ANV2
  * record is NOT a lease record — it only tells a batch-mode consumer
  * that no further profile will publish, so it may close and clean slots

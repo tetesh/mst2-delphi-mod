@@ -57,7 +57,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "eebe026b5436b588f88ac30f165aab85dec78d35384d78012b9b517b502b364d"
+      "sha256_at_inventory": "8850fe93ed26a9be7edf35536ce780efd9af9240df3d5d3b204874bcafdf2d72"
     },
     {
       "path": ".gitignore",
@@ -922,7 +922,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
-      "sha256_at_inventory": "fabdc3c989a2aef9e04455bc5946f4748d75e196b808c7591f980d7990f8b44a"
+      "sha256_at_inventory": "1028ddd5ba5bf1b58ea8be33d5692b2e891e20935171f0484efb65fcc14f8a42"
     },
     {
       "path": "research/std2nav/PROVENANCE.json",
@@ -936,21 +936,35 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
-      "sha256_at_inventory": "96f148895f63743c00778f9b86ca9a9aad9b6a97326fd5e997593ef34ff83881"
+      "sha256_at_inventory": "68ccc03485d21694c95589905c5dc6c08a98fd0ede56ecf04f0e6b51c0a28681"
     },
     {
       "path": "research/std2nav/README.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
-      "sha256_at_inventory": "7bc97046d94baacd08e9ecfd7cbec9c25a0c0f685bca78d6254d3a0d48d8ecee"
+      "sha256_at_inventory": "e96c38c9a056cfd339f67aac6257eeb579cd6e48d1982f70f6517538b94fcb9a"
     },
     {
       "path": "research/std2nav/README.ru.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
-      "sha256_at_inventory": "7926f9426fd95682c7a223b3bef5f3ea61ec8fb1b0c733446acd0b8fad57b822"
+      "sha256_at_inventory": "0ec3bad95a15bc3e1a08155cd1df5f3b2241002dd95e733cec90219f08323324"
+    },
+    {
+      "path": "research/std2nav/SETUP.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "d459eab021954758f828ea4fd5b547fda358cd311c23df15636d3392fc2e3144"
+    },
+    {
+      "path": "research/std2nav/SETUP.ru.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "d3460110104e9658331fea1800c45bd15f1e8cbfd8df086b62e518d57dee99ad"
     },
     {
       "path": "research/std2nav/TODO.md",
@@ -1063,6 +1077,27 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
       "sha256_at_inventory": "c01e57c369178b77f0e6c7fbc3c2307e8ba5e996ff55c938bff14ad86af6c15c"
+    },
+    {
+      "path": "research/std2nav/dev.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "9797ab3ba719feb04c945d0b2ea70dbbebddc45903923442ad0767f8f7892ff5"
+    },
+    {
+      "path": "research/std2nav/input-manifest.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "2b3bee37b960171cadb0b37917087c81af68e8f610b6b4bb9f1426ddc2f50287"
+    },
+    {
+      "path": "research/std2nav/input_archive.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "f7c5534047f8a7eb57fd7267231a5d7bded840fdbe567740682a3ac77fa367cb"
     },
     {
       "path": "research/std2nav/isotx/README.md",
@@ -1252,6 +1287,20 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored research implementation, tests and documentation only; interface facts and expected instruction witnesses grant no rights over OEM firmware or SDK inputs.",
       "sha256_at_inventory": "32466b10b48a4df449a9d8e4819305c98e353449d49d0ca5b794a42f56bc19e1"
+    },
+    {
+      "path": "research/std2nav/test_dev.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "23f23dfc73fd595be60140186b183020182288dcc6e1134279ef413e1094eb91"
+    },
+    {
+      "path": "research/std2nav/test_input_archive.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Project-authored research tooling, synthetic tests and documentation; input identities grant no rights over SDK or OEM material.",
+      "sha256_at_inventory": "f09683392aa3ff86525b3ef3309b4cb4d77a04d213e5645ab9c9373b40e51bba"
     },
     {
       "path": "src/android-auto/common/ring_posix.c",

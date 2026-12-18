@@ -22,7 +22,7 @@ jobs:
       - name: Install host check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg zlib1g-dev shellcheck
+          sudo apt-get install -y --no-install-recommends ffmpeg zlib1g-dev shellcheck 7zip
           GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       - name: Validate workflow and shell scripts
@@ -46,4 +46,4 @@ jobs:
           python3 -B -m unittest discover -s tests/aa_media
           python3 -B tests/carplay/run_host.py
           sh tests/video/run_transport.sh "$RUNNER_TEMP/mst2-transport-test"
-          python3 -B research/std2nav/run_host_tests.py
+          python3 -B research/std2nav/dev.py test

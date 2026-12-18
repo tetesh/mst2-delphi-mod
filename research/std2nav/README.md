@@ -9,6 +9,18 @@ The P0891D unit and AID in [issue #17](https://github.com/tetesh/mst2-delphi-mod
 
 [Remaining work](TODO.md) · [Historical evidence and limits](EVIDENCE.md) · [Source provenance](PROVENANCE.md) · [Русский](README.ru.md)
 
+## Start here
+
+Follow the [setup and build guide](SETUP.md). The common entry point is:
+
+```sh
+python3 -B research/std2nav/dev.py test
+python3 -B research/std2nav/dev.py prepare --sdk /path/to/qnx6
+python3 -B research/std2nav/dev.py build
+```
+
+Host tests need no external inputs. ARM/QNX module builds need the local SDK and ARM GCC. An optional local firmware archive is prepared with `prepare --firmware /path/to/MST2_EU_VW_P0867D.7z`; it supplies pinned native-analysis inputs and is not required for module compilation. [Check requirements and expected outputs](SETUP.md).
+
 ## Sources
 
 | Directory | Purpose | Current boundary |

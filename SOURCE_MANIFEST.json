@@ -23,8 +23,8 @@
       "bytes": 2661
     },
     ".github/workflows/ci.yml": {
-      "sha256": "eebe026b5436b588f88ac30f165aab85dec78d35384d78012b9b517b502b364d",
-      "bytes": 1655
+      "sha256": "8850fe93ed26a9be7edf35536ce780efd9af9240df3d5d3b204874bcafdf2d72",
+      "bytes": 1654
     },
     ".gitignore": {
       "sha256": "07dbb406f288c9672f3800756629e00da5598ed50453ff8051d4dddf8c0b42ae",
@@ -75,8 +75,8 @@
       "bytes": 2633
     },
     "LICENSING.json": {
-      "sha256": "64d24c3f0ec8b1fedbbc0a742c6027649c46eae2d78ff6372af94202918b0699",
-      "bytes": 294748
+      "sha256": "d10224f01c4779e13d219455ccc822da71c32bb5bc0b63711e7e4f70e82332a4",
+      "bytes": 297647
     },
     "README.md": {
       "sha256": "b2a2e27e8ee0cfd4acb639707d720438d7676506155693b76a99b42a188bb479",
@@ -515,24 +515,32 @@
       "bytes": 13382
     },
     "research/std2nav/EVIDENCE.md": {
-      "sha256": "fabdc3c989a2aef9e04455bc5946f4748d75e196b808c7591f980d7990f8b44a",
-      "bytes": 4958
+      "sha256": "1028ddd5ba5bf1b58ea8be33d5692b2e891e20935171f0484efb65fcc14f8a42",
+      "bytes": 6297
     },
     "research/std2nav/PROVENANCE.json": {
       "sha256": "d88cfed2c7c32eecf65a2f6a71b24ef33f58f9e52be14be3ea35ded98dd42c4f",
       "bytes": 10750
     },
     "research/std2nav/PROVENANCE.md": {
-      "sha256": "96f148895f63743c00778f9b86ca9a9aad9b6a97326fd5e997593ef34ff83881",
-      "bytes": 1566
+      "sha256": "68ccc03485d21694c95589905c5dc6c08a98fd0ede56ecf04f0e6b51c0a28681",
+      "bytes": 1894
     },
     "research/std2nav/README.md": {
-      "sha256": "7bc97046d94baacd08e9ecfd7cbec9c25a0c0f685bca78d6254d3a0d48d8ecee",
-      "bytes": 4297
+      "sha256": "e96c38c9a056cfd339f67aac6257eeb579cd6e48d1982f70f6517538b94fcb9a",
+      "bytes": 4875
     },
     "research/std2nav/README.ru.md": {
-      "sha256": "7926f9426fd95682c7a223b3bef5f3ea61ec8fb1b0c733446acd0b8fad57b822",
-      "bytes": 4282
+      "sha256": "0ec3bad95a15bc3e1a08155cd1df5f3b2241002dd95e733cec90219f08323324",
+      "bytes": 5093
+    },
+    "research/std2nav/SETUP.md": {
+      "sha256": "d459eab021954758f828ea4fd5b547fda358cd311c23df15636d3392fc2e3144",
+      "bytes": 6483
+    },
+    "research/std2nav/SETUP.ru.md": {
+      "sha256": "d3460110104e9658331fea1800c45bd15f1e8cbfd8df086b62e518d57dee99ad",
+      "bytes": 9343
     },
     "research/std2nav/TODO.md": {
       "sha256": "538f24840c58d56139f07a63a3f678c41a5500a73c4c0b75be18e39cd8dc1a39",
@@ -597,6 +605,18 @@
     "research/std2nav/cm-control/test_inic_scm.c": {
       "sha256": "c01e57c369178b77f0e6c7fbc3c2307e8ba5e996ff55c938bff14ad86af6c15c",
       "bytes": 7967
+    },
+    "research/std2nav/dev.py": {
+      "sha256": "9797ab3ba719feb04c945d0b2ea70dbbebddc45903923442ad0767f8f7892ff5",
+      "bytes": 17906
+    },
+    "research/std2nav/input-manifest.json": {
+      "sha256": "2b3bee37b960171cadb0b37917087c81af68e8f610b6b4bb9f1426ddc2f50287",
+      "bytes": 4471
+    },
+    "research/std2nav/input_archive.py": {
+      "sha256": "f7c5534047f8a7eb57fd7267231a5d7bded840fdbe567740682a3ac77fa367cb",
+      "bytes": 19174
     },
     "research/std2nav/isotx/README.md": {
       "sha256": "63665b11fdb9b7b4398254201bf9805d1f8ee16d7b4242c778ba7a13b2128cfe",
@@ -705,6 +725,14 @@
     "research/std2nav/run_host_tests.py": {
       "sha256": "32466b10b48a4df449a9d8e4819305c98e353449d49d0ca5b794a42f56bc19e1",
       "bytes": 2731
+    },
+    "research/std2nav/test_dev.py": {
+      "sha256": "23f23dfc73fd595be60140186b183020182288dcc6e1134279ef413e1094eb91",
+      "bytes": 9201
+    },
+    "research/std2nav/test_input_archive.py": {
+      "sha256": "f09683392aa3ff86525b3ef3309b4cb4d77a04d213e5645ab9c9373b40e51bba",
+      "bytes": 11853
     },
     "src/android-auto/common/ring_posix.c": {
       "sha256": "1b6718aa19b9a59511f88cc5a70d918bcd1b88fc6dcc22752b191fb7db364f4f",

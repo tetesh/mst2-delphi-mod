@@ -9,3 +9,5 @@ Some modules contain short scalar instruction witnesses, expected call-site addr
 The historical live fixture is a single-requester QNX experiment. Its build/run scripts depended on private laboratory layout and outputs and are not published as a reproducible vehicle installer. Its source is retained to make the earlier experiment and outstanding adapter work inspectable. The exact support status is recorded in [EVIDENCE.md](EVIDENCE.md) and [TODO.md](TODO.md).
 
 No additional firmware variant is admitted by this branch.
+
+The later developer workflow (`dev.py`, `input_archive.py`, their synthetic tests and the setup guides) is new project-authored tooling. Its input manifest contains identities only, not the SDK/OEM files. It prepares locally supplied inputs and builds the preserved modules; it does not add a NAV runtime adapter or installer.

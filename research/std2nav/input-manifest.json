@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "target": {
+    "firmware_train": "MST2_EU_VW_P0867D",
+    "variant_class": "STD2Nav",
+    "factory_variant_id": "17268",
+    "scope": "Historical research inputs only, not an installable profile"
+  },
+  "oem": {
+    "AndroidAuto": {
+      "bytes": 482967,
+      "sha256": "4fe64be44fc16a486f88d2a280e1b8b992a322ee32f6a4a34148cfc98676bde8"
+    },
+    "libautoreceiver.so.1": {
+      "bytes": 1621327,
+      "sha256": "e14aa58d7867955d968d291fd43b941223fb5072ca7184d8885ef40f2323c92d"
+    },
+    "Most": {
+      "bytes": 1346199,
+      "sha256": "a10085b9d545a8fa43b70713d93a1e8ace408261d9bd27c3d0810a48878eb359"
+    },
+    "NavigationServer": {
+      "bytes": 4901364,
+      "sha256": "2c54b8cd68e419e6b6710bbcd0e2a3f23d04ce854fd342d6ba74450e5d535472"
+    },
+    "ClusterServices": {
+      "bytes": 694751,
+      "sha256": "73679b61062e9704a16949bd8632602595a0aaa414c11e79bd29c30806cf5a5e"
+    },
+    "TransportServer": {
+      "bytes": 89131,
+      "sha256": "4d1ee3bc342f1ed55bf358ed87fcb7d47f65f798e92b612b40c02411cde059cd"
+    },
+    "libTSAPIL.so": {
+      "bytes": 17411,
+      "sha256": "b1defd3f3d376e8724efcf62afd29bbbd36fb1a39780a87ee8f068d1003dcc2a"
+    }
+  },
+  "sdk": {
+    "usr/include/sys/neutrino.h": {
+      "sha256": "27db4663c94dba0a9bc579b011687e5a2a9c6485e4eb0e3bdc93934268123139",
+      "bytes": 26934
+    },
+    "usr/include/sys/mman.h": {
+      "sha256": "d6d45ad424fb9e01d26c05c396696f21fbd313b804bcd826134b7ebe7e444b5a",
+      "bytes": 13703
+    },
+    "usr/include/sys/stat.h": {
+      "sha256": "a4ec8dc4f9a62ca6b1c4b192413043bc102cc3f7889cc2f61369a0579b1bc95a",
+      "bytes": 11915
+    },
+    "usr/include/sys/types.h": {
+      "sha256": "1b464449bb862ce392824ec8fe3a14021dcee1dffaaf692b715bb34432f3f34f",
+      "bytes": 6802
+    },
+    "usr/include/pthread.h": {
+      "sha256": "c414db788d094135dde9d2c1c88f0456691db33a3623704b27dbf469f07ce08d",
+      "bytes": 23760
+    },
+    "usr/include/fcntl.h": {
+      "sha256": "62d2547595dbd2dd8f468647bc7cc5c169327c014c2345ddc4f3cc83c50b1ebb",
+      "bytes": 11438
+    },
+    "usr/include/unistd.h": {
+      "sha256": "0bd97a4a6f74f305d148cdab66d47f3fb2a447614bf6cc2ae78d33e0000f24ca",
+      "bytes": 19105
+    },
+    "usr/include/dlfcn.h": {
+      "sha256": "aa996858fbb0417615a6f9b4d19169a21abf842d7ca0319a62aa6f1d12a479cf",
+      "bytes": 2069
+    },
+    "usr/include/stdint.h": {
+      "sha256": "248fb98aa0707f6ddab8cf3a6b10e1898511bf1ce277b040f2dc09a135352121",
+      "bytes": 8818
+    },
+    "usr/include/stdio.h": {
+      "sha256": "f5c25dabd800874fd6c2f080488c0e72fba525762b09b06247428bdb3b119d21",
+      "bytes": 15079
+    },
+    "usr/include/stdlib.h": {
+      "sha256": "723b1dafc260a8466f0c2fdbb2754b81605224a14de2be6daafc35b9a0f57491",
+      "bytes": 9631
+    },
+    "usr/include/errno.h": {
+      "sha256": "c15d72b80ec0e6fc9b1b38b964e815dc5d998f17d15c4141e31a79abd22d6108",
+      "bytes": 12810
+    },
+    "usr/include/string.h": {
+      "sha256": "774e1032f912463126438e0769d4e6303bdaea5496bcd753a2f178cc42468dbb",
+      "bytes": 6908
+    },
+    "usr/include/time.h": {
+      "sha256": "d820a7b2181d46912f64ed06be020b04612ca6b585fed41b13081fbee5bc6ec2",
+      "bytes": 8182
+    },
+    "usr/include/limits.h": {
+      "sha256": "c39e771e38e470dff00dddc88d456585de3d3aabe2e944bbd4f2cba8063391f9",
+      "bytes": 12729
+    },
+    "usr/include/signal.h": {
+      "sha256": "f8210c1e2d220104ef05cca36a3f9132d4c7f301cbb65accb71f591e88dd9cf3",
+      "bytes": 8653
+    },
+    "armle-v7/lib/crt1.o": {
+      "sha256": "e5e663aaa5512242b00124464a1964b46745d39038071e6e1d430882b5b0ca92",
+      "bytes": 1836
+    },
+    "armle-v7/lib/crti.o": {
+      "sha256": "3ea6c9c7bbd770ec63e52cec47b38e8f92f129cdc1b55d5028b1c4cc3acf6250",
+      "bytes": 941
+    },
+    "armle-v7/lib/crtbegin.o": {
+      "sha256": "e064d0c2de9a60cfa1065c4382be0ea88aa5f3b447bb1a4cb68494c58bd5d960",
+      "bytes": 2184
+    },
+    "armle-v7/lib/crtend.o": {
+      "sha256": "ad0902168f8de6e46312a610e533ef8913daa9482c4e2cbf1bd384a53a709288",
+      "bytes": 839
+    },
+    "armle-v7/lib/crtn.o": {
+      "sha256": "657c83c695258b8af6c8e4c15f19d5c3b7d978de406931ee9274db2084b98c32",
+      "bytes": 1004
+    },
+    "armle-v7/lib/libc.so.3": {
+      "sha256": "3ea952170deb54ee7916ff8a6d35d0cd056af3b27c13f92f319f069562d40e00",
+      "bytes": 667874
+    },
+    "usr/include/sys/uio.h": {
+      "sha256": "c078c2a1a67207c33da72aa26a4153a59757f15c74421908f757866fdc16dfc6",
+      "bytes": 2092
+    }
+  }
+}

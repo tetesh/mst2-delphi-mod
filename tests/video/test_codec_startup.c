@@ -96,6 +96,11 @@ int hwve_close(struct hwve *encoder)
     abort();
 }
 
+int hwve_close_retryable(struct hwve **encoder)
+{
+    return hwve_close(*encoder);
+}
+
 static void tick(void)
 {
     const struct timespec interval = {0, 1000000};
@@ -150,7 +155,7 @@ static void check_late_worker(void)
 
 static void check_status(const char *state, const char *stage)
 {
-    char line[384];
+    char line[4096];
     FILE *status = fopen(R14_BOOTSTRAP_STATUS, "r");
     assert(status && fgets(line, sizeof(line), status));
     assert(strstr(line, state) && strstr(line, stage) && strstr(line, "complete=1"));

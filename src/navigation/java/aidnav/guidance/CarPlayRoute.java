@@ -10,7 +10,7 @@ final class CarPlayRoute {
     private static final int GUIDING = 1, ARRIVED = 2, OBSERVED_STATE_6 = 6;
     private static final long LEASE_MS = 3000, ACTIVE_MS = 120000, ARRIVAL_MS = 5000;
     private static final int UNKNOWN_ANGLE = 1000, MAX_ROAD_BYTES = 76;
-    private static final int ROUNDABOUT_JUNCTION = 4;
+    private static final int ROUNDABOUT_JUNCTION = 4, INSTRUCTION_FALLBACK = 8;
     private static final int AHEAD = 0, LEFT = 64, RIGHT = 192, BACK = 128;
     private static final int SLIGHT_LEFT = 32, SLIGHT_RIGHT = 224;
     private static final int SHARP_LEFT = 96, SHARP_RIGHT = 160;
@@ -20,7 +20,7 @@ final class CarPlayRoute {
     private final int state;
     private final GuidanceSnapshot guidance;
 
-    private CarPlayRoute(byte[] bytes, int flags, int state, String nextRoad) {
+    private CarPlayRoute(byte[] bytes, int flags, int state, String turnText) {
         boot = u64(bytes, 8);
         processStart = u64(bytes, 16);
         generation = u64(bytes, 24);
@@ -41,13 +41,14 @@ final class CarPlayRoute {
         long distance = u32(bytes, 80);
         boolean guiding = active && (state == GUIDING || state == OBSERVED_STATE_6);
         boolean step = guiding && index >= 0;
+        boolean instruction = (flags & INSTRUCTION_FALLBACK) != 0;
         int meters = step && distance <= Integer.MAX_VALUE ?
                 (int)distance : -1;
         // CPQ1 stores signed 32-bit metres and seconds, with -1 for an unknown field.
         Destination destination = guiding ?
                 Destination.encode((int)u32(bytes, 84), (int)u32(bytes, 88)) : Destination.UNKNOWN;
         guidance = new GuidanceSnapshot(generation, serial, epoch, active, meters,
-                step ? nextRoad : "",
+                step && !instruction ? turnText : "", step && instruction ? turnText : "",
                 active ? arrow >>> 8 : 0, active ? arrow & 255 : 0, destination);
     }
 
@@ -63,8 +64,11 @@ final class CarPlayRoute {
         int side = (int)u32(bytes, 100), exit = (int)u32(bytes, 104);
         boolean live = (flags & 1) != 0, active = (flags & 2) != 0;
         int version = u16(bytes, 4);
+        boolean selectedStep = active && index >= 0 && state != ARRIVED;
         if (!(version == 1 && flags >= 0 && flags <= 3 ||
-                version == 2 && flags == (3 | ROUNDABOUT_JUNCTION) && index >= 0 && state != ARRIVED) ||
+                version == 2 && flags == (3 | ROUNDABOUT_JUNCTION) && selectedStep ||
+                version == 3 && flags >= 0 && flags <= 15 &&
+                        ((flags & (ROUNDABOUT_JUNCTION | INSTRUCTION_FALLBACK)) == 0 || selectedStep)) ||
                 u32(bytes, 64) == 0 || start <= 0 || u64(bytes, 40) <= 0 || pub <= 0 ||
                 generation < 0 || epoch < 0 || status < 0 || status > pub ||
                 opened < 0 || opened > pub || (generation == 0) != (opened == 0) ||
@@ -80,7 +84,10 @@ final class CarPlayRoute {
 
         int currentLength = u16(bytes, 108), nextLength = u16(bytes, 110);
         if (!padded(bytes, 112, currentLength) || !padded(bytes, 368, nextLength)) return null;
-        return new CarPlayRoute(bytes, flags, state, road(bytes, 368, nextLength));
+        String turnText = road(bytes, 368, nextLength);
+        if (version == 3 && (nextLength != 0 && (!selectedStep || turnText.length() == 0) ||
+                (flags & INSTRUCTION_FALLBACK) != 0 && nextLength == 0)) return null;
+        return new CarPlayRoute(bytes, flags, state, turnText);
     }
 
     boolean fresh(long now) {

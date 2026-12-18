@@ -11,7 +11,8 @@ enum {
     CP_ROUTE_INDEX_LIMIT = 32,
     CP_ROUTE_SILENCE_MS = 120000,
     CP_ROUTE_ARRIVAL_MS = 5000,
-    CP_ROUTE_FIELD_COUNT = 14
+    CP_ROUTE_FIELD_COUNT = 14,
+    CP_ROUTE_STATE_ARRIVED = 2
 };
 
 enum cp_route_result {
@@ -53,6 +54,12 @@ enum cp_route_clear {
     CP_ROUTE_CLEAR_SUPPRESSED_STATE = 1u << 10
 };
 
+enum cp_route_text_source {
+    CP_ROUTE_TEXT_NONE = 0,
+    CP_ROUTE_TEXT_AFTER_ROAD = 1,
+    CP_ROUTE_TEXT_INSTRUCTION = 2
+};
+
 /* Numeric observation only. A mask bit identifies a TLV ID, never its text.
  * Width counts payload bytes. index_count is the wire count in status TLV 13.
  * indexes holds its first min(index_count, CP_ROUTE_INDEX_LIMIT) entries in order.
@@ -71,6 +78,7 @@ struct cp_route_step {
     int index, type, angle, left_hand_traffic, junction, initial_meters;
     uint32_t addressed_fields;
     char next_road[CP_ROUTE_TEXT_BYTES];
+    char instruction_text[CP_ROUTE_TEXT_BYTES];
 };
 
 /* One ordered input stream on its worker. Publish copies of the output snapshot. */
@@ -90,8 +98,9 @@ struct cp_route_snapshot {
     int active, state, index, meters, destination_meters, remaining_seconds;
     int maneuver_type, angle, left_hand_traffic, exit_number;
     int roundabout_junction;
+    enum cp_route_text_source turn_text_source;
     char current_road[CP_ROUTE_TEXT_BYTES];
-    char next_road[CP_ROUTE_TEXT_BYTES];
+    char turn_text[CP_ROUTE_TEXT_BYTES];
 };
 
 void cp_route_init(struct cp_route_guidance *route);

@@ -9,6 +9,7 @@
 - [Compatibility matrix by head unit, AID and mod version](PROJECT-compatibility-matrix.md)
 - [CarPlay on Delphi MST2](PROJECT-carplay.md)
 - [Installation, updates, removal and diagnostics](PROJECT-user-guide.md)
+- [Release 1.0.2](PROJECT-release-1.0.2.md)
 - [Release notes for 0.0.7](PROJECT-release-0.0.7.md)
 - [0.0.6 release notes](PROJECT-release-0.0.6.md)
 - [0.0.4 release notes](PROJECT-release-0.0.4.md)

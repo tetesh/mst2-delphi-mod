@@ -16,6 +16,8 @@ enum {
     JUNCTION_ROUNDABOUT = 1,
     START_ROUTE_TYPE = 11,
     START_MARKER_METERS = 30,
+    MANEUVER_INSTRUCTION = 2,
+    MANEUVER_AFTER_ROAD = 4,
     SOURCE_SUPPORTS_GUIDANCE = 20,
     FIELD_COUNT = CP_ROUTE_FIELD_COUNT
 };
@@ -76,7 +78,7 @@ static size_t unicode_bytes(const uint8_t *p, size_t size)
     return count;
 }
 
-static void copy_road(char out[CP_ROUTE_TEXT_BYTES], const struct field *field)
+static void copy_text(char out[CP_ROUTE_TEXT_BYTES], const struct field *field)
 {
     const uint8_t *p = field->bytes;
     size_t in = 0, used = 0;
@@ -97,6 +99,15 @@ static void copy_road(char out[CP_ROUTE_TEXT_BYTES], const struct field *field)
         in += count;
         used += count;
     }
+}
+
+static int has_turn_text(const char *text)
+{
+    /* copy_text normalizes ASCII controls to spaces. A blank road must not
+     * suppress a useful instruction from the same maneuver. */
+    while (*text == ' ')
+        ++text;
+    return *text != '\0';
 }
 
 static void clear_route(struct cp_route_guidance *r)
@@ -120,7 +131,7 @@ static void clear_route(struct cp_route_guidance *r)
 static int cache_expired(const struct cp_route_guidance *r, uint64_t now_ms)
 {
     uint64_t since = r->state ? r->status_ms : r->received_ms;
-    unsigned limit = r->state == 2 ? CP_ROUTE_ARRIVAL_MS : CP_ROUTE_SILENCE_MS;
+    unsigned limit = r->state == CP_ROUTE_STATE_ARRIVED ? CP_ROUTE_ARRIVAL_MS : CP_ROUTE_SILENCE_MS;
     return (r->state || r->cache_used) && now_ms >= since && now_ms - since >= limit;
 }
 
@@ -286,9 +297,9 @@ static void status_update(struct cp_route_guidance *r, const struct field *f, in
         }
         return;
     }
-    if (state != r->state && (state == 2 || r->state == 2 ||
-                             ((state == 3 || state == 5) && r->state))) {
-        o->clear |= state == 2 || r->state == 2 ? CP_ROUTE_CLEAR_ARRIVAL : CP_ROUTE_CLEAR_REROUTE;
+    int arrival_transition = state == CP_ROUTE_STATE_ARRIVED || r->state == CP_ROUTE_STATE_ARRIVED;
+    if (state != r->state && (arrival_transition || ((state == 3 || state == 5) && r->state))) {
+        o->clear |= arrival_transition ? CP_ROUTE_CLEAR_ARRIVAL : CP_ROUTE_CLEAR_REROUTE;
         clear_route(r);
     } else if (state == 4 && r->state == 6) {
         o->clear |= CP_ROUTE_CLEAR_SUPPRESSED_STATE;
@@ -324,7 +335,7 @@ static void status_update(struct cp_route_guidance *r, const struct field *f, in
     if (f[7].bytes)
         r->destination_meters = nonnegative(&f[7]);
     if (f[3].bytes)
-        copy_road(r->current_road, &f[3]);
+        copy_text(r->current_road, &f[3]);
 }
 
 static void maneuver_update(struct cp_route_guidance *r, const struct field *f, int index,
@@ -342,7 +353,8 @@ static void maneuver_update(struct cp_route_guidance *r, const struct field *f, 
     struct cp_route_step *step = &r->steps[slot];
     /* A broadcast can fill previously unaddressed fields. Its optional
      * deltas cannot overwrite or undo provenance of explicitly targeted data. */
-    const uint32_t stored_fields = (1u << 3) | (1u << 4) | (1u << 5) |
+    const uint32_t stored_fields = (1u << MANEUVER_INSTRUCTION) | (1u << 3) |
+                                   (1u << MANEUVER_AFTER_ROAD) | (1u << 5) |
                                    (1u << 8) | (1u << 9) | (1u << 11);
     uint32_t changes = o->mask & stored_fields;
     if (o->selected)
@@ -351,8 +363,10 @@ static void maneuver_update(struct cp_route_guidance *r, const struct field *f, 
         changes &= ~step->addressed_fields;
     if (changes & (1u << 3))
         step->type = f[3].bytes[0] <= 53 ? f[3].bytes[0] : -1;
-    if (changes & (1u << 4))
-        copy_road(step->next_road, &f[4]);
+    if (changes & (1u << MANEUVER_INSTRUCTION))
+        copy_text(step->instruction_text, &f[MANEUVER_INSTRUCTION]);
+    if (changes & (1u << MANEUVER_AFTER_ROAD))
+        copy_text(step->next_road, &f[MANEUVER_AFTER_ROAD]);
     if (changes & (1u << 5)) {
         uint64_t meters = number(&f[5]);
         step->initial_meters = meters > 0 && meters <= INT_MAX ? (int)meters : -1;
@@ -375,7 +389,8 @@ static enum cp_route_result update(struct cp_route_guidance *r, uint64_t generat
         [1] = 1, [3] = -1, [6] = 8, [7] = 4, [10] = 4, [13] = -2
     };
     static const int16_t maneuver_widths[FIELD_COUNT] = {
-        [1] = 2, [3] = 1, [4] = -1, [5] = 4, [8] = 1, [9] = 1, [11] = 2
+        [1] = 2, [MANEUVER_INSTRUCTION] = -1, [3] = 1, [MANEUVER_AFTER_ROAD] = -1,
+        [5] = 4, [8] = 1, [9] = 1, [11] = 2
     };
     struct field fields[FIELD_COUNT] = {{0}};
     int old = !r->opened || generation != r->generation || now_ms < r->received_ms;
@@ -403,7 +418,8 @@ static enum cp_route_result update(struct cp_route_guidance *r, uint64_t generat
             return report(o, CP_ROUTE_IGNORED, o->note ? o->note : CP_ROUTE_NOTE_EMPTY);
         /* Arrival is a single five-second indication. Repeated state 2 and
          * progress deltas from the finished route cannot restart the timer. */
-        if (r->state == 2 && (!fields[1].bytes || o->raw_state == 2))
+        if (r->state == CP_ROUTE_STATE_ARRIVED &&
+            (!fields[1].bytes || o->raw_state == CP_ROUTE_STATE_ARRIVED))
             return report(o, CP_ROUTE_IGNORED, CP_ROUTE_NOTE_ARRIVAL);
         if (cache_expired(r, now_ms) && cp_route_gap(r, generation, now_ms))
             o->clear |= CP_ROUTE_CLEAR_EXPIRED;
@@ -414,8 +430,9 @@ static enum cp_route_result update(struct cp_route_guidance *r, uint64_t generat
     } else {
         if (o->raw_index < 0 || o->raw_index == NO_INDEX)
             return report(o, CP_ROUTE_INVALID, CP_ROUTE_NOTE_INDEX);
-        if (!fields[3].bytes && !fields[4].bytes && !fields[5].bytes && !fields[8].bytes &&
-            !fields[9].bytes && !fields[11].bytes)
+        if (!fields[MANEUVER_INSTRUCTION].bytes && !fields[3].bytes &&
+            !fields[MANEUVER_AFTER_ROAD].bytes && !fields[5].bytes &&
+            !fields[8].bytes && !fields[9].bytes && !fields[11].bytes)
             return report(o, CP_ROUTE_IGNORED, o->note ? o->note : CP_ROUTE_NOTE_EMPTY);
         if (cache_expired(r, now_ms) && cp_route_gap(r, generation, now_ms))
             o->clear |= CP_ROUTE_CLEAR_EXPIRED;
@@ -490,7 +507,7 @@ void cp_route_get(const struct cp_route_guidance *r, uint64_t now_ms,
             r->steps[slot].type < 0 || now_ms - r->distance_ms >= CP_ROUTE_SILENCE_MS)
             return;
         out->status_ms = r->distance_ms;
-    } else if (r->state != 1 && r->state != 2) {
+    } else if (r->state != 1 && r->state != CP_ROUTE_STATE_ARRIVED) {
         return;
     }
     out->active = 1;
@@ -498,7 +515,7 @@ void cp_route_get(const struct cp_route_guidance *r, uint64_t now_ms,
     out->destination_meters = r->destination_meters;
     out->remaining_seconds = r->remaining_seconds;
     memcpy(out->current_road, r->current_road, sizeof(out->current_road));
-    if (r->state == 2) {
+    if (r->state == CP_ROUTE_STATE_ARRIVED) {
         out->maneuver_type = 10;
         return;
     }
@@ -526,6 +543,11 @@ void cp_route_get(const struct cp_route_guidance *r, uint64_t now_ms,
         out->roundabout_junction = step->junction == JUNCTION_ROUNDABOUT;
     if (step->type >= 28 && step->type <= 46)
         out->exit_number = step->type - 27;
-    if (fields & (1u << 4))
-        memcpy(out->next_road, step->next_road, sizeof(out->next_road));
+    if ((fields & (1u << MANEUVER_AFTER_ROAD)) && has_turn_text(step->next_road)) {
+        out->turn_text_source = CP_ROUTE_TEXT_AFTER_ROAD;
+        memcpy(out->turn_text, step->next_road, sizeof(out->turn_text));
+    } else if ((fields & (1u << MANEUVER_INSTRUCTION)) && has_turn_text(step->instruction_text)) {
+        out->turn_text_source = CP_ROUTE_TEXT_INSTRUCTION;
+        memcpy(out->turn_text, step->instruction_text, sizeof(out->turn_text));
+    }
 }

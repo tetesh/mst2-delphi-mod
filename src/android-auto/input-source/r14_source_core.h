@@ -74,6 +74,8 @@ struct r14_source_core {
     uint32_t focus_coherent, stale_age_ms;
     struct r14_focus_request focus_request;
     uint32_t setup_binding, live_binding, generation, cancelled, cancel_reason, disabled;
+    uint32_t setup_sequence, setup_witness_binding, setup_begin_ms;
+    uint32_t setup_witness_closed;
     uint32_t projection_generation, projection_binding, projection_epoch, projection_owner_epoch;
     uint32_t projection_owner_sample, focus_sample;
     uint32_t dispatching, release_attempted, release_queued, phone_stop;
@@ -113,7 +115,7 @@ void r14_source_core_controller(struct r14_source_core *, const struct r14_focus
 int r14_source_core_verified_controller(struct r14_source_core *, const struct r14_focus_page *,
                                         uint32_t pid, uint64_t start, uint32_t now);
 void r14_source_core_tick(struct r14_source_core *, uint32_t now);
-void r14_source_core_setup(struct r14_source_core *, uint32_t binding);
+void r14_source_core_setup(struct r14_source_core *, uint32_t binding, uint32_t begin_ms);
 void r14_source_core_lost(struct r14_source_core *, uint32_t binding);
 void r14_source_core_disable(struct r14_source_core *);
 int r14_source_core_main_focus(struct r14_source_core *, uint32_t binding, unsigned mode);

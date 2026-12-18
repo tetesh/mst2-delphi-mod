@@ -28,11 +28,11 @@ Passing the source stream with SPS cropping alone is not yet a physically valida
 
 ## Guidance
 
-The runtime uses AA 1.7. This is a negotiated protocol version, not a second Android Auto instance. The phone's navigation application decides which structured data to send; a turn card visible inside video does not automatically supply those fields to the bridge.
+The secondary-display configuration offers AA 4.3 by default for both AID profiles. The discovery request includes `hasClusterTurnCard` when the negotiated version supports it. Setting `hide_app_turn_card=false` offers legacy AA 1.7. The phone's navigation app decides which structured data to send. A turn card visible inside the map video is drawn independently.
 
 Java maps incoming data to factory BAP NavSD functions: `RG_Status` (fn17), maneuver distance (fn18), turn information (fn20), destination distance/time (fn21/fn22) and maneuver description (fn23). FunctionList announces availability. The cluster HMI chooses its display according to available data and viewing mode.
 
-Data completeness depends on the navigator. Google Maps guidance and route information were visible in the vehicle on the tested combination. This does not establish equivalent fields from Yandex or Waze. Image parsing/OCR is not used as a substitute for structured input. The profile does not publish a separate factory street-name line, avoiding overlap with the map video's guidance.
+For active guidance, FID20 (`TurnToInfo`) carries the road for the next maneuver or the instruction from the same step when the road is absent. If the step supplies neither value, the text is empty. The app supplies both values through structured data. Java retains the instruction from the modern route-step message and uses the road field from supported legacy turn messages. The projection settings can suppress the whole native text line with `show_street_name=false`. The option controls only the native text line. [Projection settings](PROJECT-projection-settings.md)
 
 Additional route-summary integration for Yandex Maps is deliberately omitted because Yandex already draws the remaining time and distance on the map. This avoids adding duplicate information in factory widgets. It does not remove maneuver arrows or distance to the next turn, and does not imply that equivalent structured route-summary fields have been verified from Yandex.
 
@@ -45,6 +45,8 @@ It does not replace every vehicle service. Factory AndroidAuto, GAL, ClusterServ
 ## Side panels in the map video
 
 For `aid-10`, the compositor also reads structured guidance and media data for the full-screen map view’s side panels. The left panel shows the next maneuver and available distance, street name or roundabout exit number supplied by the app. A maneuver can still be shown when distance is unavailable. The right panel shows track information and artwork, if supplied. Both panels have their own inactive state. They are drawn into the map video independently of the factory BAP widgets. [Widget layout](AID-5NA920790D-04-video-and-aa-layout.md)
+
+The left panel can retain the last positive distance while an accepted route and the same maneuver have continuous navigation-channel evidence. Its C reader binds a fresh `AAL1` record to the same boot, generation and original `AGD2` OPEN. It uses a 3-second freshness bound. New distance applies immediately. An omitted modern Distance submessage leaves the prior value in place. Invalid distance, a changed step, cancellation or loss of channel continuity clears the retained value. Legacy inputs without the live record keep the 12-second timeout. [Panel route reader](../../src/video/codec/widget_route.c)
 
 ## Pause, power and diagnostics
 

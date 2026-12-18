@@ -1,6 +1,6 @@
 package aidnav.guidance;
 
-/** Pure MU0879 next-maneuver unit conversion and display validity. */
+/** Next-maneuver distance with 10-metre steps and OEM kilometre/imperial conversion. */
 final class NextDistance {
     static final int METRIC = 0;
     static final int IMPERIAL = 1;
@@ -28,8 +28,10 @@ final class NextDistance {
     }
 
     private static int metric(int meters) {
-        if (meters < 90) return (meters + 10) / 20 * 200;
-        if (meters < 950) return (meters + 50) / 100 * 1000;
+        // Unit 0 stores tenths of a metre. Round to the nearest 10 metres,
+        // with ties upwards, before applying that scale. Keep the existing
+        // 950-metre unit transition and all kilometre conversions below.
+        if (meters < 950) return (meters + 5) / 10 * 100;
         if (meters < 9950) return (meters + 50) / 100;
         if (meters <= 9999449) return (meters + 500) / 1000 * 10;
         return 99990;

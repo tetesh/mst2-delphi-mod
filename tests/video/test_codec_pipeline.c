@@ -186,6 +186,13 @@ int hwve_close(struct hwve *encoder)
     return 0;
 }
 
+int hwve_close_retryable(struct hwve **encoder)
+{
+    int rc = hwve_close(*encoder);
+    *encoder = NULL;
+    return rc;
+}
+
 static void wait_job(unsigned count, unsigned source_frame, int forced)
 {
     struct timespec deadline;

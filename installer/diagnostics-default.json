@@ -196,6 +196,16 @@
       "fault_trigger": false
     },
     {
+      "id": "carplay-phone-session",
+      "group": "navigation",
+      "path": "/dev/shmem/cp-route.session",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 100,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
       "id": "carplay-route-offer",
       "group": "navigation",
       "path": "/dev/shmem/cp-route.offer",
@@ -526,12 +536,75 @@
       "fault_trigger": false
     },
     {
+      "id": "guidance-phone-session",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-companion-guidance-{boot}.live",
+      "level": "basic",
+      "batch": "status",
+      "max_bytes": 40,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
       "id": "guidance-data",
       "group": "guidance",
       "path": "/dev/shmem/aa-companion-guidance-{boot}.bin",
       "level": "basic",
       "batch": "event",
-      "max_bytes": 65536,
+      "max_bytes": 65920,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "guidance-history",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-companion-guidance-{boot}.history",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 1048576,
+      "required": false,
+      "fault_trigger": false,
+      "final_only": true
+    },
+    {
+      "id": "guidance-history-status",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-companion-guidance-{boot}.history.status",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 1024,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "java-guidance-history",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-native-guidance.history",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 524288,
+      "required": false,
+      "fault_trigger": false,
+      "final_only": true
+    },
+    {
+      "id": "java-guidance-history-previous",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-native-guidance.history.previous",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 524288,
+      "required": false,
+      "fault_trigger": false,
+      "final_only": true
+    },
+    {
+      "id": "java-guidance-history-status",
+      "group": "guidance",
+      "path": "/dev/shmem/aa-native-guidance.status",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 4096,
       "required": false,
       "fault_trigger": false
     },

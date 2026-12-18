@@ -924,7 +924,7 @@ int cp111_live_init(const struct cp111_backend *backend, const struct cp_cf *cf,
     receiver.initialized = ready = 1;
 #if defined(CP111_WITH_ROUTE)
     if (receiver.owner)
-        cp_route_binding_security(receiver.boot, receiver.session, receiver.security_ms,
+        cp_route_binding_security(receiver.boot, receiver.session, receiver.auth_epoch, receiver.security_ms,
                                   receiver.provider_ms);
 #endif
     runtime_status("ready", 0, 0);
@@ -962,6 +962,13 @@ int cp111_live_security(void *session, const uint8_t *authorized_key)
         memcpy(receiver.key, authorized_key, sizeof(receiver.key));
         receiver.id_count = 0;
         ++receiver.auth_epoch;
+        /* Rekey fences video work, but the accepted phone owner is unchanged.
+         * Keep its original open time for route-source arbitration. */
+#if defined(CP111_WITH_ROUTE)
+        cp_route_binding_security(receiver.initialized ? receiver.boot : 0,
+                                  receiver.session, receiver.auth_epoch, receiver.security_ms,
+                                  receiver.provider_ms);
+#endif
         switched_locked();
         result = 2;
     } else {
@@ -977,7 +984,8 @@ int cp111_live_security(void *session, const uint8_t *authorized_key)
         receiver.id_count = 0;
 #if defined(CP111_WITH_ROUTE)
         cp_route_binding_security(receiver.initialized ? receiver.boot : 0,
-                                  receiver.session, receiver.security_ms, receiver.provider_ms);
+                                  receiver.session, receiver.auth_epoch, receiver.security_ms,
+                                  receiver.provider_ms);
 #endif
         result = 1;
     }

@@ -59,9 +59,14 @@ int main(void)
     r14_source_core_tick(&source, ++now_ms);
     r14_source_core_dispatch(&source, 100u, now_ms, focus);
     assert(!source.generation && !projected && "late display requires a phone binding");
-    r14_source_core_setup(&source, 100u);
+    r14_source_core_setup(&source, 100u, now_ms);
+    const uint32_t first_setup = now_ms;
+    uint32_t binding, begin;
+    assert(!aa_ring_connection_witness_read(source.ring, &binding, &begin));
     r14_source_core_tick(&source, ++now_ms);
     assert(source.generation == 1u);
+    assert(aa_ring_connection_witness_read(source.ring, &binding, &begin));
+    assert(binding == 100u && begin == first_setup);
     command(old, 20u, 1u, 9u, R14_FOCUS);
     r14_source_core_dispatch(&source, 100u, now_ms, focus);
     assert(projected == 1u && source.projection_generation == 1u);
@@ -108,9 +113,33 @@ int main(void)
     r14_source_core_lost(&source, 100u);
     r14_source_core_tick(&source, ++now_ms);
     assert(!source.generation && !source.setup_binding);
-    r14_source_core_setup(&source, 101u); /* explicit replug */
+    assert(!aa_ring_connection_witness_read(source.ring, &binding, &begin));
+    r14_source_core_setup(&source, 101u, now_ms);
+    const uint32_t second_setup = now_ms;
+    assert(!aa_ring_connection_witness_read(source.ring, &binding, &begin));
     r14_source_core_tick(&source, ++now_ms);
     assert(source.generation == 4u && source.setup_binding == 101u);
+    assert(aa_ring_connection_witness_read(source.ring, &binding, &begin));
+    assert(binding == 101u && begin == second_setup);
+
+    /* A repeated CONFIG cannot move the lower bound forward. A stale
+     * close for token 100 cannot retire the new witness for token 101. */
+    r14_source_core_setup(&source, 101u, ++now_ms);
+    r14_source_core_lost(&source, 100u);
+    r14_source_core_tick(&source, ++now_ms);
+    assert(aa_ring_connection_witness_read(source.ring, &binding, &begin));
+    assert(binding == 101u && begin == second_setup);
+
+    /* Model a Setup callback delayed across the close of its own token. */
+    r14_source_core_lost(&source, 101u);
+    struct aa_ring_snapshot closed;
+    assert(aa_ring_snapshot(source.ring, &closed) == AA_RING_OK && closed.state == AA_RING_REVOKED);
+    r14_source_core_setup(&source, 101u, ++now_ms);
+    r14_source_core_tick(&source, ++now_ms);
+    assert(!aa_ring_connection_witness_read(source.ring, &binding, &begin));
+    r14_source_core_tick(&source, ++now_ms);
+    assert(source.generation == 5u && !aa_ring_connection_witness_read(source.ring, &binding, &begin));
+
     r14_source_core_disable(&source);
     r14_source_core_tick(&source, ++now_ms);
     assert(!source.generation);

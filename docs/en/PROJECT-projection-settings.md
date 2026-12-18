@@ -2,7 +2,15 @@
 
 The installer reads `config.ini` from the SD root. Edit the appropriate section, keep `action=install`, disconnect the phone and repeat installation with the same complete package. Settings changes also work with the same package version. After successful installation and any reboot requested by the installer, reconnect the phone. Active sessions keep their original settings. The SD is not required afterwards.
 
-The new installer accepts old flat configurations and supplies the defaults below. Older installers reject the new sections with `CONFIG_INVALID`. Keep scripts and helpers from one complete package together. Resume an interrupted operation with its original package. When returning to an older ZIP, use its original configuration.
+The current installer accepts older flat, three-section and four-section configurations. Missing `show_street_name` defaults to `true`. An explicit `hide_app_turn_card=false` remains in effect, including in an older AID12 configuration. Older installers reject unsupported keys such as `show_street_name` with `CONFIG_INVALID`. Use the original configuration for the older ZIP and transfer only settings it supports. Keep scripts and helpers from one complete package together. Resume an interrupted operation with its original package.
+
+## Native maneuver text
+
+The AID’s native text line uses structured navigation data from the phone. During guidance it displays the road for the next maneuver, or the instruction for that same maneuver when the road is missing. The line is cleared when both are missing or guidance ends. The separate current-road field (FID19) is outside this feature.
+
+All four sections accept `show_street_name=true` or `false`. The default is `true`. Set it to `false` to hide the entire native text line for that phone protocol and AID profile, including the instruction fallback. Native arrows, maneuver distances and arrival information continue to use their existing paths. Text drawn by the app inside the map and the mod’s Android Auto full-screen side panel are independent of this setting.
+
+In a vehicle test with Yandex Maps on Android Auto, the previous street appeared again after canceling and starting a new route. The new steps carried it in the instruction when the road field was absent. The native line displayed that instruction. [Observed behavior](PROJECT-validation-summary.md#observed-yandex-aa-street-text)
 
 ## Android Auto
 
@@ -10,14 +18,15 @@ The new installer accepts old flat configurations and supplies the defaults belo
 
 | Setting | AID10 | AID12 | Meaning |
 | --- | --- | --- | --- |
-| `hide_app_turn_card` | `true` | `false` | Ask the navigation app to hide its turn card on the AID map because the vehicle provides guidance. Our guidance stays enabled. |
+| `show_street_name` | `true` | `true` | Show native maneuver text. |
+| `hide_app_turn_card` | `true` | `true` | Ask the navigation app to hide its turn card on the AID map because the vehicle provides guidance. Our guidance stays enabled. |
 | `dpi` | `130` | `134` | Secondary display UI density, allowed 80–320. Higher values make UI elements larger. |
 | `safe_area_left` | `222` | `127` | Left UI inset inside the map viewport, pixels. |
 | `safe_area_right` | `222` | `127` | Right inset. |
 | `safe_area_top` | `0` | `52` | Top inset. |
 | `safe_area_bottom` | `0` | `82` | Bottom inset. |
 
-`hide_app_turn_card=true` offers AA4.3 and advertises `hasClusterTurnCard` only when the negotiated version supports it. `false` offers legacy AA1.7 without the flag. A compatible older negotiated response automatically omits unsupported capabilities. A phone rejecting the AA4.3 offer itself can reconnect with `false`. Application versions may handle the request differently.
+`hide_app_turn_card=true` offers AA 4.3 and advertises `hasClusterTurnCard` only when the negotiated version supports it. `false` offers legacy AA 1.7 without the flag. A compatible older negotiated response automatically omits unsupported capabilities. If a phone rejects the AA 4.3 offer itself, apply `false` using the installation steps above and reconnect. Application versions may handle the request differently.
 
 AID10 uses a704×298 viewport at(48,91) in800×480 input; default insets leave260×298. AID12 uses the full800×480 viewport and leaves546×346. Content and stable insets are identical. Insets must be nonnegative and leave positive width and height.
 
@@ -27,6 +36,7 @@ AID10 uses a704×298 viewport at(48,91) in800×480 input; default insets leave26
 
 | Setting | Default AID10 / AID12 | Values and meaning |
 | --- | --- | --- |
+| `show_street_name` | `true` | Show native maneuver text. |
 | `scene` | `map-only` | `map-only`: map without a turn card; `app-ui`: request application UI with a card and ETA; `map-only-legacy`: the previous bare `/map` URL. |
 | `maneuver_layout` | `topAligned` | `topAligned`: top; `leftAligned`: left column; `rightAligned`: right column; `auto`: omit the `maneuverLayout` parameter and let iOS choose. |
 | `show_speed_limit` | `false` | Request a separate speed-limit sign, `true` or `false`. The INI accepts only `true` / `false`; the CarPlay URL uses `yes` / `no`. Support varies by navigation app and region. |
@@ -58,4 +68,4 @@ For comparisons, change one setting, reconnect the phone and test each app on th
 
 The published analysis of Waze5.23.0.1 and5.24.0.1 found that these builds do not opt in to CarPlay semantic navigation metadata. The map may work without native AID arrows. This is version-specific evidence; other installed versions require separate verification. [Reference](https://github.com/luka-dev/mib2q-carplay-rgi/blob/5de7216b60e952a8d38e627970c34af9d401e7c2/docs/cluster-and-rgi/THIRD_PARTY_NAV_APPS.md).
 
-The new runtime accepts the previous complete three-section format and defaults only the absent CarPlay AID12 section. The new installer writes four sections. Repeat installation applies the SD configuration; it does not automatically merge earlier custom settings. Copy any Yandex compensation into the new SD configuration before installing.
+Repeat installation applies the values on the SD. Copy any custom values into the new SD configuration before updating, including the 490/260/38/40 Yandex safe area if you use it.

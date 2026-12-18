@@ -1,5 +1,6 @@
 package aidnav.guidance;
 
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -18,6 +19,8 @@ public final class GuidanceFileInput implements Runnable {
     private final byte[] receipt = new byte[17];
     private final byte[] before = new byte[HEADER], after = new byte[HEADER];
     private final CRC32 check = new CRC32();
+    private static final long LIVE_MS = 3000;
+    private volatile Live live;
     private volatile boolean stopped;
     private long boot, serial, generation;
     private int channel;
@@ -45,7 +48,38 @@ public final class GuidanceFileInput implements Runnable {
 
     public void close() {
         stopped = true;
+        live = null;
         try { thread.interrupt(); } catch (SecurityException ignored) {}
+    }
+
+    /** First observed heartbeat of the current uninterrupted lease, or zero when unavailable. */
+    public long continuitySince(long generation, long opened, long now) {
+        Live current = live;
+        if (stopped || current == null || !current.open || current.generation != generation ||
+                generation <= 0 || current.opened != opened) return 0;
+        long evidence = current.heartbeat <= now ? current.heartbeat : current.previous;
+        if (evidence <= 0 || evidence > now || now - evidence >= LIVE_MS) return 0;
+        return current.heartbeat <= now ? current.continuousSince : current.previousContinuousSince;
+    }
+
+    public long observedOpen(long now) {
+        Live current = live;
+        return !stopped && current != null && current.opened <= now ? current.opened : 0;
+    }
+
+    private static final class Live {
+        final long generation, opened, heartbeat, previous, continuousSince, previousContinuousSince;
+        final boolean open;
+        Live(long generation, long opened, long heartbeat, Live previous, boolean open) {
+            this.generation = generation;
+            this.opened = opened;
+            this.heartbeat = heartbeat;
+            this.previous = previous == null ? 0 : previous.heartbeat;
+            this.previousContinuousSince = previous == null ? 0 : previous.continuousSince;
+            this.continuousSince = previous != null && heartbeat - previous.heartbeat < LIVE_MS
+                    ? previous.continuousSince : heartbeat;
+            this.open = open;
+        }
     }
 
     public void run() {
@@ -90,11 +124,13 @@ public final class GuidanceFileInput implements Runnable {
         if (boot != 0 && boot != selectedBoot) {
             if (generation > 0) GuidanceIngress.offer(generation, channel, GuidanceIngress.CLOSE, null);
             stopped = true;
+            live = null;
             return;
         }
         boot = selectedBoot;
         String base = name.toString();
         applyAnchor(new File(directory, base + ".anchor"));
+        readLive(new File(directory, base + ".live"));
         RandomAccessFile file = new RandomAccessFile(new File(directory, base + ".bin"), "r");
         try {
             if (file.length() != SLOTS * STRIDE) return;
@@ -114,6 +150,33 @@ public final class GuidanceFileInput implements Runnable {
             }
         } finally {
             file.close();
+        }
+    }
+
+    private void readLive(File path) {
+        byte[] record = new byte[40];
+        try {
+            DataInputStream input = new DataInputStream(new FileInputStream(path));
+            try {
+                input.readFully(record);
+                if (input.read() != -1) return;
+            } finally { input.close(); }
+        } catch (IOException unavailable) { return; }
+        long magic = u32(record, 0);
+        if (stopped || magic != 0x41414c31L && magic != 0x41414c30L || u64(record, 4) != boot) return;
+        boolean open = magic == 0x41414c31L;
+        check.reset();
+        check.update(record, 0, 36);
+        if (u32(record, 36) != check.getValue()) return;
+        long observed = u64(record, 12), opened = u64(record, 20), heartbeat = u64(record, 28);
+        if (observed <= 0 || opened <= 0 || heartbeat < opened) return;
+        Live prior = live;
+        if (prior == null || heartbeat >= prior.heartbeat &&
+                (observed > prior.generation && opened >= prior.opened || observed == prior.generation &&
+                 opened == prior.opened && prior.open && (!open || heartbeat > prior.heartbeat))) {
+            Live previous = prior != null && prior.open && open && observed == prior.generation
+                    ? prior : null;
+            live = new Live(observed, opened, heartbeat, previous, open);
         }
     }
 
@@ -138,8 +201,9 @@ public final class GuidanceFileInput implements Runnable {
 
     private void apply(Record next) {
         serial = next.serial;
-        if (GuidanceIngress.offerAt(next.generation, next.channel, next.kind, next.payload, next.at)
-                && GuidanceIngress.isOpen(next.kind)) {
+        boolean accepted = GuidanceIngress.offerAt(next.generation, next.channel, next.kind, next.payload, next.at);
+        if (GuidanceIngress.isOpen(next.kind) && (accepted ||
+                GuidanceIngress.sameOpen(next.generation, next.channel, next.at))) {
             generation = next.generation;
             channel = next.channel;
         }

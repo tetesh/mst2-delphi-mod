@@ -1,6 +1,6 @@
-# mst2-delphi-mod
+# Delphi MST2 (MST2D) — CarPlay and Android Auto on AID
 
-**Android Auto and Apple CarPlay maps on the Volkswagen Active Info Display through Delphi MST2 head units.**
+**Maps, route guidance, track information and artwork from Android Auto and Apple CarPlay on the Volkswagen Active Info Display through Delphi MST2 head units.**
 
 **English** · [Русский](README.ru.md)
 
@@ -18,9 +18,9 @@ The phone sends a separate video stream for AID while the main projection screen
 ## ✨ Features
 
 - **Android Auto and Apple CarPlay on AID.** The phone sends a separate map to the cluster while the main projection screen stays on the HU. Android Auto supports Google Maps, Yandex Maps and Waze; CarPlay also offers Apple Maps. App availability depends on the phone and its software.
-- **Native route guidance.** The next maneuver and its distance appear in factory AID widgets. Remaining time and distance appear when supplied by the app and supported by the selected cluster view.
+- **Native route guidance.** Factory AID widgets can show the next maneuver, its distance and road or instruction, including outside the map tab. Route and arrival fields depend on the navigation app and the selected cluster view.
 - **Music and artwork from both sources.** Track title, artist and artwork appear in factory media widgets when those data are available.
-- **Android Auto side panels.** In AID10 (`aid-10`) full-screen view on every supported HU, the left panel shows the maneuver, distance, street and roundabout exit number; the right panel shows the track, artist and artwork. Fields depend on navigation and player data. Other views use the factory layout; these drawn panels are not added to CarPlay.
+- **Android Auto side panels.** In AID10 (`aid-10`) full-screen view on every supported HU, the left panel shows the maneuver, distance, street and roundabout exit number; the right panel shows the track, artist and artwork, including during pause. Fields depend on navigation and player data. Other views use the factory layout; these drawn panels are not added to CarPlay.
 - **Speed limits.** Android Auto reads the visible Yandex Maps speed widget on the main HU screen and shows the sign on AID10. CarPlay can request a separate sign through its settings; display support depends on the app and region.
 - **Settings for each cluster.** `config.ini` configures Android Auto and CarPlay separately for AID10 and AID12. [Settings reference](docs/en/PROJECT-projection-settings.md)
 - **Waiting and reconnection.** “Connect your phone” appears when phone video is unavailable. Reconnecting the phone restores the map.
@@ -58,7 +58,7 @@ The phone sends a separate video stream for AID while the main projection screen
 | Yandex Maps | Vehicle-tested | On the map |
 | Waze | Vehicle-tested | Unconfirmed |
 
-Widget availability depends on the app and selected AID view. The separate factory street-name line is omitted to keep the map and its guidance visible.
+Widget availability depends on the app and selected AID view. The native AID line can show the road for the next maneuver or its instruction. Its visibility is controlled by `show_street_name`. [Projection settings](docs/en/PROJECT-projection-settings.md)
 
 Speed signs are read from the visible Yandex Maps widget on the main Android Auto screen, in full or split view. The Android Auto feed available to the mod contains no separate speed-limit value.
 
@@ -75,14 +75,14 @@ Speed signs are read from the visible Yandex Maps widget on the main Android Aut
 |---|---|
 | ![CarPlay Google Maps with track artwork, street name and right-turn guidance](docs/images/aid-carplay-google-gauges.jpg) | ![CarPlay Apple Maps with native left-turn guidance and ETA](docs/images/aid-carplay-apple-gauges.jpg) |
 
-| Navigation app | Map | Native maneuver | Street name | ETA |
+| Navigation app | Map | Native maneuver | Next-maneuver street / instruction | ETA |
 |---|---|---|---|---|
-| Yandex Maps | Vehicle-tested | Vehicle-tested | Not displayed in the test | Vehicle-tested |
+| Yandex Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
 | Google Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
 | Apple Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
 | Waze | Vehicle-tested | Not displayed in the test | Not recorded | Not recorded |
 
-Vehicle results apply to EU 17263 / MU0879 / AID10. Reconnection, track titles and artwork worked with both projection protocols. Yandex street names and Waze maneuver data need separate investigation; other HU/AID combinations retain their documented validation status. [Results and limits](docs/en/PROJECT-validation-summary.md#vehicle-101-eu0879-aid10)
+The table summarizes CarPlay app behavior observed on EU 17263 / MU0879 / AID10. Reconnection, track titles and artwork worked with both phone protocols on this hardware. [Vehicle results by build](docs/en/PROJECT-validation-summary.md#vehicle-102-eu0879-aid10)
 
 </details>
 
@@ -92,13 +92,15 @@ Vehicle results apply to EU 17263 / MU0879 / AID10. Reconnection, track titles a
 
 The mod supports **Delphi MST2 STD2 Plus** for the three combinations of factory Variant and installed software listed in the matrix. Use an SD release that includes your projection protocol.
 
+**Firmware versions:** only MU0879 and MU0883 are supported for the listed configurations. We recommend MU0879 as the most stable version. MU0883 is the latest, but has some issues. [Release order and recommendation](docs/en/PROJECT-hu-identification.md#firmware-versions)
+
 | Head unit | Status |
 |---|---|
 | **STD2 Plus** | Supported profiles and tested AID combinations are listed in the matrix |
 | **STD2** Standard | Unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support |
 | **STD2** Nav | Currently unsupported; support may be added later |
 
-**Apple CarPlay** is available in CarPlay-enabled builds for all three listed head-unit profiles. Vehicle testing confirmed Android Auto and CarPlay on EU 17263 / MU0879 with AID10, including reconnection, track titles and artwork. CarPlay vehicle validation of both MU0883 configurations is pending. [CarPlay supported hardware and app limits](docs/en/PROJECT-carplay.md)
+**Apple CarPlay** is available in CarPlay-enabled builds for all three listed head-unit profiles. Vehicle testing confirmed Android Auto and CarPlay on EU 17263 / MU0879 with AID10, including reconnection, track titles and artwork. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 vehicle validation is pending. [CarPlay supported hardware and app limits](docs/en/PROJECT-carplay.md)
 
 > EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 

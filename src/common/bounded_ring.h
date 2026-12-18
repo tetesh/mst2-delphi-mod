@@ -80,6 +80,10 @@ int aa_ring_validate(const void *memory, size_t length, uint64_t boot,
  * Callers must separately validate ring boot/owner/liveness. Zero means absent. */
 uint32_t aa_ring_connection_read(const struct aa_ring *ring);
 int aa_ring_connection_publish(struct aa_ring *ring, uint32_t connection);
+/* The AA lifecycle is the sole writer. The timestamp precedes the matching
+ * accepted Setup. A zero pair withdraws the witness without rewinding the token. */
+void aa_ring_connection_witness_publish(struct aa_ring *ring, uint32_t connection, uint32_t begin_ms);
+int aa_ring_connection_witness_read(const struct aa_ring *ring, uint32_t *connection, uint32_t *begin_ms);
 
 /* The output consumer requests a fresh IDR for its current producer and phone.
  * This request carries no transmission authority. Read returns zero for a

@@ -4,6 +4,7 @@ extern void *memcpy(void *, const void *, size_t);
 
 #define AA_RING_MAGIC UINT32_C(0x31475241)
 #define AA_RING_ALIGN 64u
+#define AA_RING_CONNECTION_WITNESS UINT32_C(0x43574231)
 #define AA_RING_CONTROL_READS 4u
 #define AA_RING_MAX_SLOTS UINT32_C(0x40000000)
 
@@ -18,7 +19,10 @@ struct aa_ring {
 #if AID10_SPEED_LIMIT
     /* Fits the existing producer cache line. Other builds keep the same ABI. */
     uint32_t speed_sequence, speed_generation, speed_kmh, speed_time_lo, speed_time_hi;
+#else
+    uint32_t speed_reserved[5];
 #endif
+    uint32_t connection_witness, connection_sequence, connection_setup, connection_begin_ms;
     _Alignas(AA_RING_ALIGN) uint32_t tail;
     uint32_t completion_sequence;
     struct aa_ring_completion completions[AA_RING_COMPLETION_DEPTH];
@@ -44,6 +48,9 @@ _Static_assert(offsetof(struct aa_ring, recovery_sequence) == 72,
 _Static_assert(offsetof(struct aa_ring, speed_sequence) == 92,
                "speed metadata must not overlap the recovery mailbox");
 #endif
+_Static_assert(offsetof(struct aa_ring, connection_witness) == 112 &&
+               offsetof(struct aa_ring, connection_begin_ms) == 124,
+               "setup witness fits previous producer padding");
 _Static_assert(offsetof(struct aa_ring, completion_sequence) == 132,
                "completion belongs in the consumer cache line");
 _Static_assert(__atomic_always_lock_free(sizeof(uint32_t), 0),
@@ -96,6 +103,10 @@ int aa_ring_init(void *memory, size_t length, uint64_t boot, uint32_t producer_p
     __atomic_store_n(&ring->speed_time_lo, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->speed_time_hi, 0u, __ATOMIC_RELAXED);
 #endif
+    __atomic_store_n(&ring->connection_witness, AA_RING_CONNECTION_WITNESS, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->connection_sequence, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->connection_setup, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->connection_begin_ms, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->tail, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->progress_ticket, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->progress_blocks, 0u, __ATOMIC_RELAXED);
@@ -216,6 +227,46 @@ int aa_ring_connection_publish(struct aa_ring *ring, uint32_t connection)
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
             return AA_RING_OK;
     }
+}
+
+void aa_ring_connection_witness_publish(struct aa_ring *ring, uint32_t connection, uint32_t begin_ms)
+{
+    if (!ring || __atomic_load_n(&ring->connection_witness, __ATOMIC_ACQUIRE) != AA_RING_CONNECTION_WITNESS)
+        return;
+    if (!begin_ms || aa_ring_connection_read(ring) != connection)
+        connection = begin_ms = 0;
+    if (__atomic_load_n(&ring->connection_setup, __ATOMIC_RELAXED) == connection &&
+        __atomic_load_n(&ring->connection_begin_ms, __ATOMIC_RELAXED) == begin_ms)
+        return;
+    uint32_t sequence = __atomic_load_n(&ring->connection_sequence, __ATOMIC_RELAXED);
+    if (sequence >= UINT32_MAX - 1u) {
+        __atomic_store_n(&ring->connection_witness, 0u, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_store_n(&ring->connection_sequence, sequence + 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->connection_setup, connection, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->connection_begin_ms, begin_ms, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&ring->connection_sequence, sequence + 2u, __ATOMIC_SEQ_CST);
+}
+
+int aa_ring_connection_witness_read(const struct aa_ring *ring, uint32_t *connection, uint32_t *begin_ms)
+{
+    uint32_t binding = aa_ring_connection_read(ring);
+    if (!binding || !connection || !begin_ms ||
+        __atomic_load_n(&ring->connection_witness, __ATOMIC_ACQUIRE) != AA_RING_CONNECTION_WITNESS)
+        return 0;
+    uint32_t sequence = __atomic_load_n(&ring->connection_sequence, __ATOMIC_SEQ_CST);
+    if (!sequence || sequence & 1u)
+        return 0;
+    uint32_t confirmed = __atomic_load_n(&ring->connection_setup, __ATOMIC_SEQ_CST);
+    uint32_t time = __atomic_load_n(&ring->connection_begin_ms, __ATOMIC_SEQ_CST);
+    if (confirmed != binding || !time ||
+        sequence != __atomic_load_n(&ring->connection_sequence, __ATOMIC_SEQ_CST) ||
+        binding != aa_ring_connection_read(ring))
+        return 0;
+    *connection = binding;
+    *begin_ms = time;
+    return 1;
 }
 
 int aa_ring_request_recovery(struct aa_ring *ring, uint32_t output_generation,

@@ -72,7 +72,7 @@ struct decoder_state {
 };
 
 struct encoder_state {
-    struct hwve *encoder;
+    struct hwve *encoder, *pending_cleanup;
     struct hwve_fault fault;
     struct hwve_intra_result intra;
     uint64_t retry_ns;
@@ -431,8 +431,11 @@ static void record_hw_state(struct r18_transcode *worker, int finished)
 
 static int encoder_close(struct encoder_state *codec)
 {
-    int rc = codec->encoder ? hwve_close(codec->encoder) : 0;
-    codec->encoder = NULL;
+    int rc = codec->encoder ? hwve_close_retryable(&codec->encoder) : 0;
+    if (rc == HWVE_CLOSE_PENDING) {
+        codec->pending_cleanup = codec->encoder;
+        codec->encoder = NULL;
+    }
     codec->intra = (struct hwve_intra_result){0};
     memset(&codec->headers, 0, sizeof(codec->headers));
     codec->encoded = 0;
@@ -631,7 +634,8 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
 #if AID10_WIDGETS
             .tuned_intra = HWVE_TUNE_INTRA10,
 #endif
-            .log = log, .fault = &codec->fault, .intra_result = &codec->intra
+            .log = log, .fault = &codec->fault, .intra_result = &codec->intra,
+            .pending_cleanup = &codec->pending_cleanup
         };
         *stage = "ve_create";
         uint64_t started = timing_start(timing);
@@ -641,6 +645,8 @@ static int encode_picture(struct r18_transcode *worker, struct transcode_epoch e
             /* EEXIST before claim did not touch hardware. Leave this
              * lease alone and try O_EXCL again after a bounded pause.
              * An unresolved exchange never enters this retry path. */
+            if (codec->pending_cleanup)
+                return rc;
             if (!codec->fault.lease_busy && ((codec->fault.op && !codec->fault.lease_released) ||
                 !access(HWVE_LEASE, F_OK) || errno != ENOENT))
                 *scope = FAIL_UNSAFE;
@@ -1023,7 +1029,6 @@ static struct encode_frame *oldest_pending(struct r18_transcode *worker, uint64_
     return NULL;
 }
 
-#if !AID_VIDEO_800X480
 static int wait_for_slot(struct r18_transcode *worker, uint64_t now, uint64_t slot)
 {
 #ifdef __APPLE__
@@ -1041,12 +1046,12 @@ static int wait_for_slot(struct r18_transcode *worker, uint64_t now, uint64_t sl
     return pthread_cond_timedwait(&worker->encode_wake, &worker->lock, &deadline);
 #endif
 }
-#endif
 
 static void *run_encoder(void *opaque)
 {
     struct r18_transcode *worker = opaque;
     struct transcode_epoch epoch = {0};
+    uint64_t cleanup_due = 0;
 #if !AID_VIDEO_800X480
     uint64_t next_slot = 0;
 #endif
@@ -1077,9 +1082,34 @@ static void *run_encoder(void *opaque)
 #endif
                 pthread_mutex_lock(&worker->lock);
                 record_hw_state(worker, 1);
-                if (rc)
+                if (rc < 0)
                     quarantine(worker, "ve_close", rc);
             }
+            continue;
+        }
+        if (worker->codec.pending_cleanup) {
+            /* The old session has proven safe. Keep decoding while the VE
+             * owner retries only software cleanup, even with no phone data. */
+            uint64_t now = aa_debug_timing_now_ns();
+            if (now && !cleanup_due)
+                cleanup_due = now + UINT64_C(1000000000);
+            if (now && now < cleanup_due) {
+                int wait = wait_for_slot(worker, now, cleanup_due);
+                if (!wait || wait == ETIMEDOUT)
+                    continue;
+            }
+            pthread_mutex_unlock(&worker->lock);
+            if (!now || now < cleanup_due) {
+                /* Clock or condvar error. Preserve the retry pause. */
+                struct timespec pause = {1, 0};
+                while (nanosleep(&pause, &pause) && errno == EINTR) {}
+            }
+            int rc = hwve_close_retryable(&worker->codec.pending_cleanup);
+            pthread_mutex_lock(&worker->lock);
+            cleanup_due = 0;
+            record_hw_state(worker, 1);
+            if (rc < 0)
+                quarantine(worker, "ve_close", rc);
             continue;
         }
         int output_blocked = worker->output_count == OUTPUT_SLOTS ||
@@ -1183,6 +1213,10 @@ static void *run_encoder(void *opaque)
     }
     pthread_mutex_unlock(&worker->lock);
     int rc = encoder_close(&worker->codec);
+    if (worker->codec.pending_cleanup) {
+        rc = hwve_close(worker->codec.pending_cleanup);
+        worker->codec.pending_cleanup = NULL;
+    }
     pthread_mutex_lock(&worker->lock);
     record_hw_state(worker, 1);
     if (rc && !worker->quarantine_stage) {

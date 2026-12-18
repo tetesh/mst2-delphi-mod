@@ -4,6 +4,8 @@ Find your profile by factory Variant and region, installed software class and ve
 
 ## Supported head-unit configurations
 
+Only **MU0879 and MU0883** are supported in the configurations listed below. **We recommend MU0879 as the most stable version.** MU0883 is the latest in the software branch covered here, but has some issues. MU numbers do not indicate chronological release order. [Firmware release order](PROJECT-hu-identification.md#firmware-versions)
+
 The listed **Delphi MST2 STD2 Plus** configurations support Android Auto and can be built with Apple CarPlay. STD2 Standard and STD2 Nav remain outside the supported configurations. [CarPlay availability and tests](PROJECT-carplay.md)
 
 | HU profile | Factory Variant | Factory region | Software class | Software region | Installed train / MU |
@@ -20,19 +22,24 @@ All listed fields must match when selecting a profile. The installer also checks
 
 | HU profile | Build video choices | CarPlay vehicle evidence |
 |---|---|---|
-| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [Vehicle-tested on AID10](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) |
+| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [1.0.2: vehicle-tested on AID10](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) |
 | EU 17263 · MU0883 | `aid-10`, `aid-12` | Pending. |
-| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | Pending. |
+| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | ✅ [1.0.2: AA, CarPlay and compass](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) |
 
 Check the specific package for `experimental_carplay111` in `MANIFEST.json`. [CarPlay validation](PROJECT-validation-summary.md#carplay-validation)
 
-## Android Auto results by mod version
+<a id="android-auto-results-by-mod-version"></a>
 
-| HU profile | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA and CarPlay on `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Vehicle-tested with `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0012) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Builds/host checks; vehicle test pending](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0013) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Builds/host checks; vehicle test pending](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0014) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
+## Vehicle and component results by mod version
+
+**1.0.2** includes the three listed HU profiles and both video choices. Each column links to the results for that version. [Release evidence](PROJECT-validation-summary.md#release-102-validation)
+
+| HU profile | `1.0.2` | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA and CarPlay on `aid-10`](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) | ✅ [AA and CarPlay on `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Vehicle-tested with `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0012) | ✅ [Vehicle-tested with `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Installation, automatic diagnostics and startup with `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Build and component tests passed. Vehicle test pending](PROJECT-validation-summary.md#release-102-validation) | 🧪 [Builds/host checks; vehicle test pending](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | 🧪 [Host and stand checks](PROJECT-validation-summary.md#compat-0013) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0010) | 🧪 [Bench checks](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | ✅ [AA, CarPlay and compass](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) | ✅ [AA, CarPlay and compass](PROJECT-validation-summary.md#vehicle-101-nar2eu0883) | 🧪 [Host checks and target build](PROJECT-validation-summary.md#compat-0015)<br>🚗 Vehicle test pending | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0014) | 🧪 [Host checks](PROJECT-validation-summary.md#compat-0011) | ✅ [Vehicle-tested](PROJECT-validation-summary.md#compat-0005) |
+
 
 - **✅** — tested in a vehicle on this version. The cell states what was tested.
 - **🧪** — host checks, a target build or bench tests are available. The linked report identifies the level of verification.

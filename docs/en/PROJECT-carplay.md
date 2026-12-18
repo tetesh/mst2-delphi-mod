@@ -46,7 +46,7 @@ Session keys and picture slices are not logged. [Troubleshooting](PROJECT-user-g
 
 ## App and device validation
 
-Vehicle testing confirmed maps, maneuvers and ETA in Yandex Maps, Google Maps and Apple Maps on EU 17263 / MU0879 / AID10. Street names were displayed by Google and Apple Maps; Yandex street names were not displayed. Waze displayed a map without native maneuver guidance. Phone reconnection, track titles and artwork worked; Android Auto also worked on this combination. Both MU0883 configurations and AID12 await physical validation. [Vehicle results and limits](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10)
+Vehicle testing of 1.0.2 on EU 17263 / MU0879 / AID10 confirmed maps, native maneuvers, arrival time and street or instruction text in Yandex Maps, Google Maps and Apple Maps. Reconnection, track titles and artwork worked with both phone protocols, and CarPlay returned directly to the map after switching to music and back. Waze displayed a map without native maneuver guidance in the recorded CarPlay test. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 and AID12 await physical testing. [EU0879 vehicle results](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) · [NAR → EU vehicle results](PROJECT-validation-summary.md#vehicle-102-nar2eu0883)
 
 Navigation arrows depend on the app sending structured maneuver data. Waze 5.23.0.1 and 5.24.0.1 did not opt in to those data in the analyzed builds. The map can be available while the native AID arrow is absent. Check the installed version before applying that finding. Playback text and artwork depend on the data supplied by the active app. [App evidence and settings](PROJECT-projection-settings.md)
 

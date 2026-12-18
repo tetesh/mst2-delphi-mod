@@ -463,6 +463,84 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertTrue(data.endswith(b"frames=1\n"))
         self.assertTrue(any(r["status"] == "run_limit" for r in index["records"]))
 
+    def test_packaged_guidance_sources_keep_complete_ring_and_debug_histories(self):
+        sys.path.insert(0, str(PROJECT / "tools"))
+        try:
+            from package_sd import diagnostics_manifest
+        finally:
+            sys.path.pop(0)
+        defaults = json.loads((PROJECT / "installer/diagnostics-default.json").read_text())
+        boot = "aab76749ad23a6e4"
+        fixture = {
+            "guidance-phone-session": b"AAL1" + bytes(range(36)),
+            "carplay-phone-session": b"CPB2" + bytes(range(96)),
+            "guidance-data": b"S" * 384 + b"R" * (65920 - 384),
+            "guidance-history": b"AGD2" + b"H" * (MIB - 4),
+            "guidance-history-status": b"AGDH1 records=1234\n",
+            "java-guidance-history": b"J" * (MIB // 2),
+            "java-guidance-history-previous": b"P" * (MIB // 2),
+            "java-guidance-history-status": b"records=1234\n",
+        }
+        for item in defaults["sources"]:
+            filename = item["path"].replace("{boot}", boot).removeprefix("/dev/shmem/")
+            if item["id"] in fixture:
+                body = fixture[item["id"]]
+            elif item["id"] == "boot":
+                body = boot.encode() + b"\n"
+            elif item["id"] == "media":
+                body = b"aa_frames=2\n"
+            elif item["required"]:
+                body = b"state=READY\n"
+            else:
+                continue
+            (self.shm / filename).write_bytes(body)
+        for profile in sorted((PROJECT / "profiles").glob("delphi-*")):
+            with self.subTest(profile=profile.name):
+                manifest = diagnostics_manifest(profile.name, profile, defaults)
+                self.assertEqual(len(json.loads(manifest)["sources"]), 62)
+                self.manifest.write_bytes(manifest)
+                result = self.run_collector(0, mode="basic")
+                _, index, bundle = self.bundle(result)
+                self.assertEqual(index["profile_id"], profile.name)
+                basic = [r for r in index["records"] if r["id"] in fixture]
+                self.assertEqual({(r["id"], r["phase"]) for r in basic}, {
+                    ("guidance-data", "snapshot"), ("guidance-phone-session", "snapshot"),
+                    ("carplay-phone-session", "snapshot")})
+                for row in basic:
+                    self.assertEqual(row["source_offset"], 0)
+                    self.assertEqual(bundle[row["offset"]:row["offset"] + row["bytes"]],
+                                     fixture[row["id"]])
+                self.result.unlink()
+                run, index, bundle = self.bundle(self.run_collector(0, mode="debug"))
+                for id_, payload in fixture.items():
+                    rows = [r for r in index["records"] if r["id"] == id_]
+                    phases = (["initial"] if id_.endswith("phone-session") else
+                              ["final"] if id_.endswith(("history", "previous")) else ["initial", "final"])
+                    self.assertEqual([r["phase"] for r in rows], phases)
+                    for row in rows:
+                        self.assertEqual(row["status"], "ok")
+                        self.assertEqual(row["source_offset"], 0)
+                        self.assertEqual(bundle[row["offset"]:row["offset"] + row["bytes"]], payload)
+                self.assertLessEqual(len(bundle), 15 * MIB)
+                self.assertLessEqual(sum(p.stat().st_size for p in run.iterdir()), 16 * MIB)
+                self.result.unlink()
+
+    def test_final_only_validates_budget_and_reports_unavailable_without_tail(self):
+        (self.shm / "media").write_text("frames=1\n")
+        (self.shm / "oversize").write_bytes(b"x" * 9)
+        (self.shm / "fault").write_bytes(b"trigger")
+        final = dict(batch="event", level="debug", required=False, final_only=True)
+        self.profile([source("media"), source("fault", fault_trigger=True, batch="event"),
+                      source("oversize", max_bytes=8, **final), source("absent", **final)])
+        _, index, _ = self.bundle(self.run_collector(2, mode="debug"))
+        self.assertIn("fault", {r["phase"] for r in index["records"]})
+        rows = [r for r in index["records"] if r["id"] in {"oversize", "absent"}]
+        self.assertEqual([(r["id"], r["phase"], r["status"], r["bytes"]) for r in rows],
+                         [("oversize", "final", "oversize", 0), ("absent", "final", "missing", 0)])
+        self.result.unlink()
+        self.profile([source("media"), *[source(f"huge-{i}", max_bytes=MIB, **final) for i in range(16)]])
+        self.assertEqual(self.run_collector(1, mode="debug")["reason"], "manifest_invalid")
+
     def test_owned_rotation_preserves_foreign_files(self):
         self.check_rotation_preserves_foreign_file("foreign")
 

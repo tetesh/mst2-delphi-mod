@@ -23,10 +23,13 @@
 #include <process.h>
 #endif
 enum { START_LIMIT = 6, WORKER_START_LIMIT = 2 };
-struct request { uint64_t boot, session, security_ms, provider_ms; uint32_t video; };
+struct request {
+    uint64_t boot, session, auth_epoch, security_ms, provider_ms, video_ms;
+    uint32_t video, initial_video;
+};
 struct start_attempt {
-    uint64_t session, begin, returned, terminal;
-    unsigned baseline, scoid, calls, driver_sequence;
+    uint64_t session, auth_epoch, begin, returned, terminal;
+    unsigned baseline, scoid, calls, driver_sequence, video;
     int result, error, confirmed;
 };
 static pthread_mutex_t control = PTHREAD_MUTEX_INITIALIZER;
@@ -168,6 +171,39 @@ static int publish(const struct request *r, const unsigned char *offer, unsigned
     cpp32(b + 64, serial); cpp64(b + 72, now); cpp32(b + 84, cpw_crc(b, 84));
     return write_record(CP_ROUTE_BIND_PATH, b, sizeof b, 0);
 }
+
+static int publish_session(const struct request *r, const unsigned char *offer, unsigned serial,
+                           unsigned pid, uint64_t start, uint64_t now)
+{
+    if (!r->boot || !r->auth_epoch || !r->security_ms || r->security_ms > now || !start)
+        return EINVAL;
+    unsigned char b[CP_ROUTE_SESSION_SIZE] = {0};
+    memcpy(b, "CPB2", 4);
+    cpp32(b + 4, sizeof b); cpp64(b + 8, r->boot); cpp64(b + 16, now);
+    cpp64(b + 24, start); cpp64(b + 32, r->auth_epoch); cpp64(b + 40, r->security_ms);
+    cpp32(b + 72, pid); cpp32(b + 80, serial);
+    unsigned flags = r->session ? CP_ROUTE_PHONE_LIVE : 0;
+    if (r->session && offer && cpw_fresh(now, cpw64(offer + 40), OFFER_LEASE_MS)) {
+        flags |= CP_ROUTE_LINK_BOUND;
+        cpp64(b + 48, cpw64(offer + 16)); cpp64(b + 56, cpw64(offer + 24));
+        cpp64(b + 64, cpw64(offer + 32)); cpp32(b + 76, cpw32(offer + 48));
+        cpp64(b + 88, cpw64(offer + 40));
+    }
+    cpp32(b + 84, flags); cpp32(b + 96, cpw_crc(b, 96));
+    int oflags = O_WRONLY | O_NONBLOCK | O_CREAT;
+#ifdef O_NOFOLLOW
+    oflags |= O_NOFOLLOW;
+#endif
+    int fd = open(CP_ROUTE_SESSION_PATH, oflags, 0600);
+    if (fd < 0) return errno;
+    struct stat s;
+    int good = !fstat(fd, &s) && S_ISREG(s.st_mode) && s.st_uid == geteuid() &&
+        (s.st_mode & 0777) == 0600 && s.st_size >= 0 && s.st_size <= (off_t)sizeof b &&
+        write(fd, b, sizeof b) == (ssize_t)sizeof b;
+    int error = good ? 0 : EIO;
+    if (close(fd) && !error) error = errno;
+    return error;
+}
 static int deadline(void)
 {
 #ifdef __QNXNTO__
@@ -227,7 +263,7 @@ static int publish_intent(const struct request *r, void *client, const unsigned 
     cpp32(b + 64, (unsigned)info.pid); cpp32(b + 68, (unsigned)getpid());
     cpp32(b + 72, (unsigned)info.chid); cpp32(b + 76, (unsigned)fd);
     cpp32(b + 80, (unsigned)info.scoid); cpp32(b + 84, (unsigned)gettid());
-    cpp32(b + 88, attempt); cpp32(b + 92, r->video); cpp32(b + 96, auth_serial);
+    cpp32(b + 88, attempt); cpp32(b + 92, r->initial_video); cpp32(b + 96, auth_serial);
     cpp32(b + 100, cpw_crc(b, 100));
     return write_record(CP_ROUTE_INTENT_PATH, b, sizeof b, O_TRUNC);
 #else
@@ -240,10 +276,41 @@ static int same_process(const unsigned char *a, const unsigned char *b)
     return !memcmp(a + 8, b + 8, 16) && cpw32(a + 48) == cpw32(b + 48);
 }
 
+static int same_build(const unsigned char *a, const unsigned char *b)
+{
+    return same_process(a, b) && cpw64(a + 24) == cpw64(b + 24);
+}
+
+static int may_start_route(const struct request *r, const unsigned char *offer,
+                           const unsigned char *confirmed, unsigned confirmed_video)
+{
+    if (!r->session || !r->initial_video) return 0;
+    if (!cpw64(confirmed + 8)) return r->video != 0;
+    /* A new BUILD can belong to the next phone while the old secure
+     * session is still tearing down. Hidden retry needs the known device. */
+    return same_build(offer, confirmed) ||
+        (r->video > confirmed_video && r->video_ms > cpw64(offer + 32));
+}
+
+static int may_confirm_overlap(const struct request *r, const unsigned char *offer,
+                               const unsigned char *used, unsigned start_video)
+{
+    return same_build(offer, used) ||
+        (r->video > start_video && r->video_ms > cpw64(offer + 32));
+}
+
 static int same_driver(const unsigned char *a, const unsigned char *b)
 {
     return !memcmp(a + 8, b + 8, 32) && cpw32(a + 48) == cpw32(b + 48) &&
         (cpw32(a + 52) >> 4) == (cpw32(b + 52) >> 4);
+}
+
+static int confirmed_peer(const unsigned char *offer, const unsigned char *confirmed,
+                          const struct start_attempt *attempt, unsigned pid, uint64_t start)
+{
+    return attempt->confirmed && cpw64(confirmed + 8) && same_driver(offer, confirmed) &&
+        (cpw32(offer + 52) & CP_ROUTE_START_SENT) && cpw32(offer + 68) > attempt->baseline &&
+        cpw32(offer + 56) == pid && cpw64(offer + 60) == start && cpw32(offer + 72) == attempt->scoid;
 }
 
 struct start_result { uint64_t at; unsigned sequence, outcome; };
@@ -324,7 +391,7 @@ static void trace_binding(const struct request *r, uint64_t now, unsigned driver
 
 static int current_request(const struct request *r)
 {
-    return r->boot == wanted.boot && r->session == wanted.session && r->video == wanted.video;
+    return r->boot == wanted.boot && r->session == wanted.session && r->auth_epoch == wanted.auth_epoch;
 }
 
 static void close_client(int (*disconnect_client)(void *), void *client)
@@ -346,15 +413,17 @@ static void *binding_worker(void *unused)
     int (*disconnect_client)(void *) = NULL;
     int (*raw_send)(void *, const void *, unsigned) = NULL;
     const unsigned pid = (unsigned)getpid();
-    uint64_t start = process_identity_start(pid), active_session = 0, last_write = 0, last_attempt = 0;
-    unsigned serial = 0, attempts = 0, previous_video = 0, held_video = 0;
+    uint64_t start = process_identity_start(pid), active_session = 0, active_auth_epoch = 0;
+    uint64_t last_write = 0, last_attempt = 0;
+    unsigned serial = 0, attempts = 0, previous_video = 0, confirmed_video = 0, held_video = 0;
     int error = 0, last_status_error = 0, last_bind_error = 0, fenced = 0;
-    int previous_retained = 0;
+    int previous_retained = 0, held_valid = 0, last_session_error = 0;
     enum offer_result previous_read = OFFER_NO_SESSION;
     struct start_attempt attempt = {0};
     unsigned char observed[CP_ROUTE_OFFER_SIZE] = {0}, used[CP_ROUTE_OFFER_SIZE] = {0};
     unsigned char retired[CP_ROUTE_OFFER_SIZE] = {0};
     unsigned char held[CP_ROUTE_OFFER_SIZE] = {0};
+    unsigned char confirmed[CP_ROUTE_OFFER_SIZE] = {0};
     const char *attempt_phase = "waiting-start", *previous_phase = "";
     for (;;) {
         pthread_mutex_lock(&control);
@@ -366,15 +435,41 @@ static void *binding_worker(void *unused)
         uint64_t now = reading.now;
 
         int new_session = r.session != active_session;
+        int rekey = !new_session && r.auth_epoch != active_auth_epoch;
         if (new_session) {
             /* Retire the private IPC on session change. Keep the last attempt's
              * facts to fence a driver authorization that overlapped its send. */
             if (cpw64(used + 8)) memcpy(retired, used, sizeof retired);
             memset(observed, 0, sizeof observed);
-            held_video = 0;
+            memset(confirmed, 0, sizeof confirmed);
+            confirmed_video = 0;
+            held_valid = 0;
             close_client(disconnect_client, client);
             client = NULL;
             active_session = r.session;
+            active_auth_epoch = r.auth_epoch;
+        } else if (rekey) {
+            /* The same AirPlay owner can rotate its video key without an
+             * iAP2 reauthorization. Carry only an already-confirmed exact
+             * live peer; a pending old Start never earns the new epoch. */
+            unsigned scoid = 0;
+            const unsigned char *proof = reading.result == OFFER_OK ? offer :
+                offer_transient(reading.result) && held_valid &&
+                cpw_fresh(now, cpw64(held + 40), OFFER_LEASE_MS) ? held : NULL;
+            int keep = r.boot && r.session && client && attempt.session == r.session &&
+                attempt.auth_epoch == active_auth_epoch && proof &&
+                confirmed_peer(proof, confirmed, &attempt, pid, start) &&
+                server_matches(client, proof, &scoid) && scoid == attempt.scoid;
+            if (keep) {
+                attempt.auth_epoch = r.auth_epoch;
+            } else {
+                held_valid = 0;
+                close_client(disconnect_client, client);
+                client = NULL;
+                fenced = attempt.returned != 0;
+                attempt_phase = "rekey-peer-unconfirmed";
+            }
+            active_auth_epoch = r.auth_epoch;
         }
         if (reading.result == OFFER_OK && same_driver(offer, retired))
             reading.result = OFFER_PREVIOUS_SESSION;
@@ -396,7 +491,7 @@ static void *binding_worker(void *unused)
             if (overlap) {
                 /* The same OEM call may already have reached this authorization.
                  * Keep only the original session's IPC and proof window. */
-                fenced = !client || attempt.session != r.session;
+                fenced = !client || attempt.session != r.session || attempt.auth_epoch != r.auth_epoch;
                 attempt_phase = fenced ? "start-auth-overlap-unknown" : "waiting-auth-overlap";
             } else {
                 close_client(disconnect_client, client);
@@ -411,7 +506,8 @@ static void *binding_worker(void *unused)
         }
 
         int tried = 0;
-        if (r.session && r.video && reading.result == OFFER_OK && start && !client && !fenced && !intent_is_failed() &&
+        if (reading.result == OFFER_OK && may_start_route(&r, offer, confirmed, confirmed_video) &&
+            start && !client && !fenced && !intent_is_failed() &&
             attempts < START_LIMIT && (!attempts || now - last_attempt >= 1000)) {
             tried = 1;
             ++attempts;
@@ -446,7 +542,7 @@ static void *binding_worker(void *unused)
                     reading = read_offer(offer, r.boot);
                     now = reading.now;
                     pthread_mutex_lock(&control);
-                    int current = current_request(&r);
+                    int current = current_request(&r) && may_start_route(&wanted, offer, confirmed, confirmed_video);
                     pthread_mutex_unlock(&control);
                     if (!current || reading.result != OFFER_OK || !same_driver(offer, observed)) {
                         attempt_phase = "offer-changed-before-start";
@@ -456,9 +552,20 @@ static void *binding_worker(void *unused)
                         const unsigned char message[12] = {0x40,0x40,0,12,0x52,0,0,6,0,0,0,16};
                         unsigned calls = attempt.calls;
                         attempt = (struct start_attempt){.baseline = cpw32(offer + 68), .scoid = scoid,
-                            .calls = calls, .session = r.session, .begin = now_ms(), .result = -1};
+                            .calls = calls, .session = r.session, .auth_epoch = r.auth_epoch,
+                            .video = r.video, .begin = now_ms(), .result = -1};
                         pthread_mutex_lock(&control);
-                        int intent_error = current_request(&r) && !intent_is_failed() ? publish_intent(&r, client, offer,
+                        if (current_request(&r)) {
+                            /* Admission below can consume a newly accepted peer
+                             * while connect was blocked. Record that exact
+                             * witness in both the attempt and its intent. */
+                            r.video = wanted.video;
+                            r.video_ms = wanted.video_ms;
+                            r.initial_video = wanted.initial_video;
+                            attempt.video = wanted.video;
+                        }
+                        int intent_error = current_request(&r) && !intent_is_failed() &&
+                            may_start_route(&wanted, offer, confirmed, confirmed_video) ? publish_intent(&r, client, offer,
                             start, attempt.begin, calls + 1) : ECANCELED;
                         pthread_mutex_unlock(&control);
                         /* Lack of optional fallback evidence must not prevent the
@@ -492,7 +599,7 @@ static void *binding_worker(void *unused)
         }
 
         int ack = 0;
-        if (client && attempt.returned) {
+        if (client && attempt.returned && attempt.session == r.session && attempt.auth_epoch == r.auth_epoch) {
             int overlap = !same_driver(observed, used);
             ack = reading.result == OFFER_OK && same_driver(offer, observed) &&
                 cpw32(offer + 68) > attempt.baseline && (cpw32(offer + 52) & CP_ROUTE_START_SENT) &&
@@ -505,13 +612,17 @@ static void *binding_worker(void *unused)
                     remember_terminal(&attempt, result.at);
                     if (result.sequence) attempt.driver_sequence = result.sequence;
                 }
-                int current_execution = ack && result.outcome == CP_ROUTE_START_EXECUTED &&
+                int current_execution = ack && may_confirm_overlap(&r, offer, used, attempt.video) &&
+                    result.outcome == CP_ROUTE_START_EXECUTED &&
                     result.sequence == cpw32(offer + 68);
                 if (ack && in_window && (!overlap || current_execution)) {
                     attempt.confirmed = 1;
                     attempt.driver_sequence = cpw32(offer + 68);
                     remember_terminal(&attempt, now);
                     if (overlap) memcpy(used, offer, sizeof used);
+                    memcpy(confirmed, offer, sizeof confirmed);
+                    if (confirmed_video < attempt.video) confirmed_video = attempt.video;
+                    if (overlap && r.video > confirmed_video) confirmed_video = r.video;
                 } else {
                     struct start_result previous = {0};
                     if (overlap) previous = read_start_result(used, pid, start, &attempt, now);
@@ -543,12 +654,12 @@ static void *binding_worker(void *unused)
                 }
             }
         }
-        int bound = r.video && ack && attempt.confirmed;
+        int bound = r.initial_video && ack && attempt.confirmed;
         int held_peer = 0, retained = 0;
         /* Retain only a previously confirmed binding after an inconclusive
          * file read. This offer is never an input to Start or to its proof. */
         if (offer_transient(reading.result) && client && attempt.confirmed &&
-            r.video && held_video == r.video && cpw64(held + 8) == r.boot &&
+            r.initial_video && held_valid && cpw64(held + 8) == r.boot &&
             same_driver(held, observed)) {
             reading.published = cpw64(held + 40);
             unsigned scoid = 0;
@@ -559,23 +670,29 @@ static void *binding_worker(void *unused)
         /* Publish under the request lock so a retired generation cannot reappear
          * after teardown. No stock client calls run under this lock. */
         int status_error = last_status_error, bind_error = last_bind_error, trace = 0;
+        int session_error = last_session_error;
         pthread_mutex_lock(&control);
         if (held_peer) {
             now = now_ms();
             retained = cpw_fresh(now, reading.published, OFFER_LEASE_MS);
         }
-        const char *phase = !r.session ? "waiting-session" : !r.video ? "waiting-video" :
+        const char *phase = !r.session ? "waiting-session" : !r.initial_video ? "waiting-video" :
             bound || retained ? "bound" : intent_is_failed() ? "intent-revoke-failed" : fenced ? attempt_phase :
             reading.result != OFFER_OK ? "waiting-authenticated-offer" : !start ? "process-identity-unavailable" :
+            !client && !may_start_route(&r, offer, confirmed, confirmed_video) ? "waiting-video-for-driver" :
             attempt.confirmed ? "peer-mismatch-after-confirmation" : attempt_phase;
         if (current_request(&r) && serial != UINT32_MAX) {
-            trace = tried || strcmp(phase, previous_phase) || previous_video != r.video;
+            /* CPB1 remains a diagnostic for the current video generation. */
+            r.video = wanted.video;
+            trace = new_session || rekey || tried || strcmp(phase, previous_phase) || previous_video != r.video;
             if (trace || !last_write || now - last_write >= 800) {
                 const unsigned char *binding = bound ? offer : retained ? held : NULL;
                 /* Most checks its lease against CPB1. Carry the original offer
                  * timestamp through so a bound heartbeat cannot extend it. */
                 uint64_t published = binding ? cpw64(binding + 40) : now;
-                bind_error = publish(&r, binding, ++serial, pid, start, published);
+                const unsigned char *video_binding = retained && held_video != r.video ? NULL : binding;
+                bind_error = publish(&r, video_binding, ++serial, pid, start, video_binding ? published : now);
+                session_error = publish_session(&r, binding, serial, pid, start, now);
                 status_error = publish_status(&r, serial, pid, phase,
                     retained ? "retained" : offer_reason(reading.result), attempts, error, bind_error,
                     bound || retained, fenced || (!client && attempts >= START_LIMIT));
@@ -588,14 +705,18 @@ static void *binding_worker(void *unused)
             previous_retained = retained;
             if (bound && !bind_error) {
                 memcpy(held, offer, sizeof held);
+                held_valid = 1;
                 held_video = r.video;
             } else if (!retained) {
-                held_video = 0;
+                held_valid = 0;
             }
         } else {
-            held_video = 0;
+            held_valid = 0;
         }
         pthread_mutex_unlock(&control);
+        if (session_error && session_error != last_session_error)
+            fprintf(stderr, "carplay route session write failed pid=%u errno=%d\n", pid, session_error);
+        last_session_error = session_error;
         if (trace || bind_error != last_bind_error || status_error != last_status_error)
             trace_binding(&r, now, cpw32(observed + 48), cpw64(observed + 16),
                           cpw64(observed + 24), cpw64(observed + 32), &attempt, phase,
@@ -642,15 +763,21 @@ static void start_worker(void)
     }
 }
 
-void cp_route_binding_security(uint64_t boot, uint64_t session, uint64_t security_ms, uint64_t provider_ms)
+void cp_route_binding_security(uint64_t boot, uint64_t session, uint64_t auth_epoch,
+                               uint64_t security_ms, uint64_t provider_ms)
 {
-    if (!session) return;
+    if (!session || !auth_epoch) return;
     pthread_mutex_lock(&control);
-    if (session > last_session || (boot && session == wanted.session && !wanted.boot)) {
+    if (session > last_session || (session == wanted.session &&
+        (auth_epoch > wanted.auth_epoch || (boot && !wanted.boot && auth_epoch == wanted.auth_epoch)))) {
         revoke_intent();
+        const int same_phone = session == wanted.session;
+        const uint32_t initial_video = same_phone ? wanted.initial_video : 0;
+        const uint64_t opened = same_phone ? wanted.security_ms : security_ms;
         last_session = session;
-        wanted = (struct request){.boot = boot, .session = session,
-                                  .security_ms = security_ms, .provider_ms = provider_ms};
+        wanted = (struct request){.boot = boot, .session = session, .auth_epoch = auth_epoch,
+                                  .security_ms = opened, .provider_ms = provider_ms,
+                                  .initial_video = initial_video};
         worker_attempts = 0;
         if (boot) {
             start_worker();
@@ -667,8 +794,11 @@ void cp_route_binding_video(uint64_t session, uint32_t generation)
 {
     pthread_mutex_lock(&control);
     if (session && wanted.session == session && wanted.video != generation) {
-        revoke_intent();
+        /* First authenticated type111 peer authorizes initial Start for this
+         * secure session. Closing the video stream does not close iAP2. */
+        if (generation && !wanted.initial_video) wanted.initial_video = generation;
         wanted.video = generation;
+        wanted.video_ms = generation ? now_ms() : 0;
         if (wanted.boot && generation) start_worker();
     }
     pthread_mutex_unlock(&control);

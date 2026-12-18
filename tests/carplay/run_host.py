@@ -60,7 +60,8 @@ def main():
                     run(binary)
         if args.suite in {"all", "route"}:
             binary = work / "component"
-            run(compiler, *flags, HERE / "route_component_test.c", CP / "route_component.c", "-o", binary)
+            run(compiler, *flags, HERE / "route_component_test.c", CP / "route_component.c",
+                CP / "route_guidance.c", CP / "iap2_route_wire.c", "-o", binary)
             run(binary)
             for symbol in (False, True):
                 binary = work / f"registration-{symbol}"

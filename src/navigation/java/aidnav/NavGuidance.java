@@ -6,6 +6,7 @@ import aidnav.guidance.GuidanceIngress;
 import aidnav.guidance.GuidanceFileInput;
 import aidnav.guidance.GuidanceOutput;
 import aidnav.guidance.GuidanceSnapshot;
+import aidnav.guidance.GuidanceTrace;
 
 /** Owner-thread glue for the pre-existing NavSD dispatcher and its one marshaller. */
 final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTransport {
@@ -20,29 +21,45 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
     private final GuidanceOutput output;
     private final GuidanceFileInput input;
     private final CarPlayGuidanceInput carPlay;
+    private final NavGuidanceSettings settings;
+    private final GuidanceTrace trace;
     private long generation, epoch, eventTime;
-    private long revision, publicationTime;
+    private long revision, publicationTime, aaOpened;
     private int channel;
-    private boolean running, cycling, clearedInitialRoad, fullProfileSeen;
+    private boolean ownsGuidance, phaseRunning, running, cycling, clearedInitialRoad, fullProfileSeen;
+    private boolean aaOpen;
+    private long aaLease, lastAaLease;
     private CarPlayGuidanceInput.Choice selected;
     private GuidanceSnapshot inputSnapshot, presentation;
+    private GuidanceSnapshot aaCleared = GuidanceSnapshot.cleared(0);
+    private volatile String authorityDiagnostic = "initial";
+    private volatile String textDiagnostic =
+            "turnToInfo[phone=none source=empty active=false reason=initial roadChars=0 instructionChars=0 effectiveChars=0]";
 
     NavGuidance(NavHmiUnit owner, NavSource source, NavWire wire) {
         this.owner = owner;
         this.source = source;
         api = new AaGuidance(this, STALE_MS, ROUTE_IDLE_MS);
+        trace = GuidanceTrace.configured();
         output = new GuidanceOutput(GuidanceOutput.Profile.NATIVE_GUIDANCE,
-                                    wire.guidanceMarshaller(), this);
+                                    wire.guidanceMarshaller(), this, trace);
         input = GuidanceFileInput.configured();
         carPlay = CarPlayGuidanceInput.configured();
+        settings = NavGuidanceSettings.configured();
     }
 
     void closeInput() {
         if (input != null) input.close();
         if (carPlay != null) carPlay.close();
+        if (trace != null) trace.close();
     }
 
-    String diagnostic() { return api.diagnostic(); }
+    String diagnostic() {
+        StringBuffer value = new StringBuffer(api.diagnostic()).append(' ').append(settings.diagnostic)
+                .append(' ').append(textDiagnostic).append(" routeAuthority=").append(authorityDiagnostic);
+        if (trace != null) value.append(" fid20Trace[").append(trace.diagnostic()).append(']');
+        return value.toString();
+    }
 
     public boolean start(long openedGeneration, int service, int openedChannel) {
         // Here StartTransport acknowledges the prior native queue witness only.
@@ -50,7 +67,9 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
     }
 
     void observeOwner() {
-        boolean ready = owner.ownsGuidance() && "RUNNING".equals(source.phase());
+        ownsGuidance = owner.ownsGuidance();
+        phaseRunning = "RUNNING".equals(source.phase());
+        boolean ready = ownsGuidance && phaseRunning;
         if (ready && !running) {
             ++epoch;
             clearedInitialRoad = false;
@@ -61,11 +80,14 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
     public long runningEpoch(long inputGeneration) {
         if (presentation == null || inputGeneration != presentation.generation ||
                 !owner.ownsGuidance() || !"RUNNING".equals(source.phase())) return 0;
+        long lease = aaAuthority(publicationTime);
+        boolean aaLive = lease != 0;
         if (carPlay != null) {
-            CarPlayGuidanceInput.Choice latest = carPlay.choose(publicationTime);
+            CarPlayGuidanceInput.Choice latest = carPlay.choose(publicationTime, aaBoundary(publicationTime), aaLive);
             if (!latest.sameContext(selected) || selected.source == CarPlayGuidanceInput.CARPLAY &&
                     latest.snapshot != selected.snapshot) return 0;
         }
+        if (isAa(selected) && presentation.active && (!aaLive || lease != aaLease)) return 0;
         return isAa(selected) && !GuidanceIngress.current(inputGeneration, presentation.active) ? 0 : epoch;
     }
 
@@ -73,23 +95,56 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
         return choice == null || choice.source == CarPlayGuidanceInput.AA;
     }
 
+    private long aaAuthority(long now) {
+        if (!aaOpen || !GuidanceIngress.current(generation, true)) return 0;
+        return input == null ? -1 : input.continuitySince(generation, aaOpened, now);
+    }
+
+    private long aaBoundary(long now) {
+        return input == null ? aaOpened : Math.max(aaOpened, input.observedOpen(now));
+    }
+
     void tick(long now) {
         if (cycling) return;
         cycling = true;
         try {
             observeOwner();
-            consume(GuidanceIngress.drainAt(now), now);
-            api.expire(now);
+            GuidanceIngress.Batch batch = GuidanceIngress.drainAt(now);
+            updateChannel(batch, now);
+            long lease = aaAuthority(now);
+            if (aaOpen && (aaLease > 0 && lease == 0 ||
+                    lease > 0 && lastAaLease > 0 && lease != lastAaLease)) {
+                api.gap();
+                // Ignore packets recorded before a broken lease was restored.
+                eventTime = Math.max(eventTime, lease == 0 ? now : lease);
+            }
+            aaLease = lease;
+            if (lease > 0) lastAaLease = lease;
+            boolean aaLive = lease != 0;
+            long continuousGeneration = lease > 0 ? generation : 0;
+            consume(batch, now, continuousGeneration);
+            api.expire(now, continuousGeneration);
             publicationTime = now;
-            CarPlayGuidanceInput.Choice next = carPlay == null ? null : carPlay.choose(now);
+            CarPlayGuidanceInput.Choice next = carPlay == null ? null : carPlay.choose(now, aaBoundary(now), aaLive);
             GuidanceSnapshot snapshot = isAa(next) ? api.snapshot() : next.snapshot;
+            if (isAa(next) && generation != 0 && !aaLive) snapshot = aaCleared;
             boolean newContext = next != null && !next.sameContext(selected);
             if (newContext) ++epoch;
             selected = next;
+            authorityDiagnostic = next != null ? next.reason : aaLive ? "aa-direct" : "aa-unavailable";
+            int phone = next == null ? CarPlayGuidanceInput.AA : next.source;
             if (newContext || inputSnapshot != snapshot) {
                 inputSnapshot = snapshot;
-                presentation = snapshot.revised(++revision);
+                GuidanceSnapshot rendered = snapshot.presented(++revision, settings.showStreetName(phone));
+                if (newContext || !rendered.sameTextDiagnostic(presentation)) {
+                    String phoneName = phone == CarPlayGuidanceInput.AA ? "aa" :
+                            phone == CarPlayGuidanceInput.CARPLAY ? "carplay" : "none";
+                    textDiagnostic = rendered.textDiagnostic(phoneName);
+                }
+                presentation = rendered;
             }
+            if (trace != null) trace.prepared(now, phone, epoch, ownsGuidance, phaseRunning, presentation,
+                    isAa(next) ? api.diagnostic() : null);
             if (running) {
                 if (isAa(next) && generation == 0 && !fullProfileSeen) {
                     if (!clearedInitialRoad) clearedInitialRoad = output.get(20, presentation);
@@ -113,21 +168,28 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
         output.get(fid, presentation);
     }
 
-    private void consume(GuidanceIngress.Batch batch, long now) {
+    private void updateChannel(GuidanceIngress.Batch batch, long now) {
         if (batch == null || batch.generation == 0) return;
         if (batch.generation != generation) {
             generation = batch.generation;
+            aaLease = lastAaLease = 0;
+            aaCleared = GuidanceSnapshot.cleared(generation);
             channel = batch.channel;
-            long openedAt = batch.openedAt < 0 ? now : batch.openedAt;
-            if (openedAt <= now && openedAt > eventTime) eventTime = openedAt;
+            aaOpened = batch.openedAt < 0 ? now : batch.openedAt;
+            if (aaOpened <= now && aaOpened > eventTime) eventTime = aaOpened;
             api.begin(generation, channel, batch.modern, eventTime);
             if (batch.open) api.opened(generation, 16, channel, eventTime);
         }
-        if (!batch.open) {
-            api.end(generation, eventTime);
-            return;
-        }
+        aaOpen = batch.open;
+        if (!batch.open) api.end(generation, eventTime);
+    }
+
+    private void consume(GuidanceIngress.Batch batch, long now, long continuousGeneration) {
+        if (batch == null || !batch.open || batch.generation != generation) return;
         if (batch.gap) api.gap();
+        // Keep initial events while OPEN and the first heartbeat are being
+        // read. After authority has expired, wait for a current lease.
+        if (aaLease == 0 && lastAaLease > 0) return;
         for (int i = 0; i < batch.packets.length; ++i) {
             GuidanceIngress.Packet packet = batch.packets[i];
             long at = packet.at < 0 ? now : packet.at;
@@ -136,7 +198,7 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
                 continue;
             }
             if (at > eventTime) eventTime = at;
-            if (api.message(generation, channel, packet.kind, packet.body, eventTime) ==
+            if (api.message(generation, channel, packet.kind, packet.body, eventTime, continuousGeneration) ==
                     AaGuidance.Result.BAD_CLOCK) api.gap();
         }
     }

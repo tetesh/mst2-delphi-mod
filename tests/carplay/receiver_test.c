@@ -331,9 +331,10 @@ void cp_nowplaying_session_close(const void *owner)
     atomic_fetch_add(&media_close, 1);
 }
 
-void cp_route_binding_security(uint64_t boot, uint64_t session, uint64_t security_ms, uint64_t provider_ms)
+void cp_route_binding_security(uint64_t boot, uint64_t session, uint64_t auth_epoch,
+                               uint64_t security_ms, uint64_t provider_ms)
 {
-    assert(session && security_ms && ((!boot && !provider_ms) || (boot == boot_id && provider_ms)));
+    assert(session && auth_epoch && security_ms && ((!boot && !provider_ms) || (boot == boot_id && provider_ms)));
     atomic_store(&route_id, session);
 }
 

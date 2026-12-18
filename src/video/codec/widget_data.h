@@ -16,6 +16,7 @@ struct aid_widget_route {
 };
 
 struct aid_widget_media {
+    int track_present;
     int playing;
     int has_cover;
     char title[AID_WIDGET_TEXT_MAX + 1];

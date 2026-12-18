@@ -143,4 +143,8 @@ public final class GuidanceIngress {
     public static synchronized boolean current(long observed, boolean active) {
         return generation == observed && (!active || open && !gap);
     }
+
+    static synchronized boolean sameOpen(long observed, int wire, long at) {
+        return generation == observed && channel == wire && open && openedAt == at;
+    }
 }

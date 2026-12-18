@@ -5,6 +5,7 @@ import aidnav.guidance.AaPayload.Reader;
 
 /** Bounded AA NavigationNotification and NavigationCurrentPosition wire decoders. */
 final class AaNavigation17 {
+    static final int DISTANCE_UNCHANGED = Integer.MIN_VALUE;
     private static final int[] EVENT = {
         0, 1, 2, 9, 9, 3, 3, 4, 4, 5, 5, 6, 6, 3, 3, 4, 4,
         5, 5, 6, 6, 3, 3, 4, 4, 9, 9, 10, 10, 10, 0, 0, 13, 13, 13, 13,
@@ -62,7 +63,7 @@ final class AaNavigation17 {
 
     private static AaPayload.Turn step(Reader reader) throws Malformed {
         int[] maneuver = {-1, -1, -1};
-        String road = "";
+        String roadIdentity = "", road = "", instruction = "";
         while (reader.next()) {
             switch (reader.field) {
                 case 1:
@@ -72,14 +73,19 @@ final class AaNavigation17 {
                         else turn.skip();
                     }
                     break;
-                case 2: readText(reader.sub(false)); break; // Instruction is distinct from the road.
+                case 2: instruction = stepInstruction(reader.sub(false)); break;
                 case 3: lane(reader.sub(true)); break;
                 case 4:
                     Reader names = reader.sub(false);
                     while (names.next()) {
                         if (names.field != 1) { names.skip(); continue; }
-                        String name = names.text(true, AaGuidance.MAX_ROAD_BYTES, true);
-                        if (road.length() == 0) road = name;
+                        String name = names.road(true);
+                        if (road.length() == 0) {
+                            road = AaPayload.roadPrefix(name);
+                            // Preserve the first displayable name. If none are visible,
+                            // keep the first nonempty input name for identity.
+                            if (road.length() != 0 || roadIdentity.length() == 0) roadIdentity = name;
+                        }
                     }
                     break;
                 default: reader.skip();
@@ -89,7 +95,7 @@ final class AaNavigation17 {
         int index = type > 0 && type < EVENT.length ? type : 0;
         // Distinct clock directions are explicit in modern enums. No angle without an angle-bearing type.
         int angle = type == 33 || type == 35 ? maneuver[2] : -1;
-        return new AaPayload.Turn(road, SIDE[index], EVENT[index], maneuver[1], angle);
+        return new AaPayload.Turn(roadIdentity, road, instruction, type, SIDE[index], EVENT[index], maneuver[1], angle);
     }
 
     private static void lane(Reader reader) throws Malformed {
@@ -101,6 +107,15 @@ final class AaNavigation17 {
                 else directions.skip();
             }
         }
+    }
+
+    private static String stepInstruction(Reader reader) throws Malformed {
+        String instruction = "";
+        while (reader.next()) {
+            if (reader.field == 1) instruction = reader.instruction();
+            else reader.skip();
+        }
+        return instruction;
     }
 
     private static void readText(Reader reader) throws Malformed {
@@ -133,7 +148,7 @@ final class AaNavigation17 {
 
     static Position position(byte[] body) throws Malformed {
         Reader reader = new Reader(body);
-        int nextMeters = -1, destinations = 0;
+        int nextMeters = DISTANCE_UNCHANGED, destinations = 0;
         Destination destination = Destination.UNKNOWN;
         while (reader.next()) {
             switch (reader.field) {
@@ -150,7 +165,8 @@ final class AaNavigation17 {
     }
 
     private static int next(Reader reader) throws Malformed {
-        int meters = -1;
+        // A position without a distance field carries no new estimate.
+        int meters = DISTANCE_UNCHANGED;
         while (reader.next()) {
             switch (reader.field) {
                 case 1: meters = meters(reader.sub(false)); break;

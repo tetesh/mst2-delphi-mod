@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "hwve.h"
+#include "core/ve_client.h"
 #include "r18_transcode.h"
 #include "r16_slate.h"
 #include "r22_layout.h"
@@ -16,8 +17,17 @@
 #define MS UINT64_C(1000000)
 
 static unsigned created, encoded, forced, closed;
-static int reject_stop;
+static int reject_stop, lease_scenario;
+static unsigned session_frames;
+static uint64_t last_cleanup_ns;
 static struct hwve_fault *failure;
+
+static uint64_t monotonic_ns(void)
+{
+    struct timespec now;
+    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    return (uint64_t)now.tv_sec * 1000 * MS + now.tv_nsec;
+}
 
 #if AID10_SPEED_LIMIT
 static unsigned speed_reads;
@@ -25,6 +35,8 @@ static unsigned speed_reads;
 unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
                                   uint64_t now_ms, struct aa_ring_speed_cache *cache)
 {
+    if (lease_scenario)
+        return 0;
     assert(ring == (const struct aa_ring *)&speed_reads && generation == 7 && now_ms && cache);
     ++speed_reads;
     return speed_reads == 2 ? 80 : 0;
@@ -43,6 +55,7 @@ int hwve_create(struct hwve **encoder, const struct hwve_config *config)
     assert(config->tuned_intra == HWVE_TUNE_DEFAULT);
 #endif
     failure = config->fault;
+    session_frames = 0;
     ++created;
     *encoder = (struct hwve *)&created;
     return 0;
@@ -68,20 +81,60 @@ int hwve_encode(struct hwve *encoder, int force_idr, struct hwve_packet *packet)
     assert(input_nv12[1023] == 16);
     assert(input_nv12[sizeof input_nv12 - 1] == 128);
 #if AID10_SPEED_LIMIT
-    const uint8_t *y = input_nv12, *uv = y + ENCODER_STRIDE * OUTPUT_HEIGHT;
-    if (encoded == 1) {
-        assert(y[291 * ENCODER_STRIDE + 646] > 220);
-        assert(uv[143 * ENCODER_STRIDE + 647] > 185);
-    } else {
-        assert(y[291 * ENCODER_STRIDE + 646] < 25);
-        assert(uv[143 * ENCODER_STRIDE + 647] == 128);
+    if (!lease_scenario) {
+        const uint8_t *y = input_nv12, *uv = y + ENCODER_STRIDE * OUTPUT_HEIGHT;
+        if (encoded == 1) {
+            assert(y[291 * ENCODER_STRIDE + 646] > 220);
+            assert(uv[143 * ENCODER_STRIDE + 647] > 185);
+        } else {
+            assert(y[291 * ENCODER_STRIDE + 646] < 25);
+            assert(uv[143 * ENCODER_STRIDE + 647] == 128);
+        }
+        assert(y[291 * ENCODER_STRIDE + 625] < 25 && y[291 * ENCODER_STRIDE + 666] < 25);
     }
-    assert(y[291 * ENCODER_STRIDE + 625] < 25 && y[291 * ENCODER_STRIDE + 666] < 25);
 #endif
+    if (lease_scenario && created == 1 && session_frames == 1) {
+        *failure = (struct hwve_fault){.op = 2, .sequence = 3970, .result = VE_E_TIMEOUT, .late = 1};
+        return -VE_E_TIMEOUT;
+    }
     forced += force_idr != 0;
     *packet = (struct hwve_packet){.data = r16_slate_au, .bytes = sizeof(r16_slate_au),
-                                 .frame = encoded++};
+                                 .frame = session_frames++};
+    ++encoded;
     return 0;
+}
+
+int hwve_close_retryable(struct hwve **encoder)
+{
+    if (lease_scenario && created == 1) {
+        assert(*encoder == (struct hwve *)&created);
+        if (!failure->lease_attempts) {
+            assert(failure->op == 2 && failure->late);
+            ++closed;
+            failure->stop_sent = 1;
+            if (lease_scenario == 2) {
+                *encoder = NULL;
+                failure->stop_result = VE_E_REPLY;
+                return -VE_E_REPLY;
+            }
+            failure->stop_safe = 1;
+            failure->lease_pending = 1;
+        } else {
+            assert(closed == 1 && failure->stop_safe);
+            assert(monotonic_ns() - last_cleanup_ns >= 995 * MS);
+        }
+        last_cleanup_ns = monotonic_ns();
+        if (++failure->lease_attempts < 3)
+            return HWVE_CLOSE_PENDING;
+        failure->lease_pending = 0;
+        failure->lease_released = 1;
+        failure->lease_recovered = 1;
+        *encoder = NULL;
+        return 0;
+    }
+    int rc = hwve_close(*encoder);
+    *encoder = NULL;
+    return rc;
 }
 
 int hwve_close(struct hwve *encoder)
@@ -105,12 +158,12 @@ static size_t read_fixture(const char *path, uint8_t *data, size_t capacity)
     return size;
 }
 
-static void decode(struct r18_transcode *worker, uint32_t ticket, uint64_t captured_ns,
-                   const char *path)
+static void decode_generation(struct r18_transcode *worker, uint32_t generation, uint32_t ticket,
+                              uint64_t captured_ns, const char *path)
 {
     uint8_t input[65536];
     size_t size = read_fixture(path, input, sizeof(input));
-    assert(r18_transcode_submit(worker, 7, ticket, input, size, captured_ns, 1) ==
+    assert(r18_transcode_submit(worker, generation, ticket, input, size, captured_ns, 1) ==
            R18_TRANSCODE_SUBMITTED);
     struct r18_transcode_completion done;
     int rc = R18_TRANSCODE_PENDING;
@@ -122,7 +175,13 @@ static void decode(struct r18_transcode *worker, uint32_t ticket, uint64_t captu
     }
     if (rc != R18_TRANSCODE_PROCESSED && rc != R18_TRANSCODE_PENDING)
         fprintf(stderr, "ticket %u failed at %s (%d)\n", ticket, done.failure_stage, done.error);
-    assert(rc == R18_TRANSCODE_PROCESSED && done.generation == 7 && done.ticket == ticket);
+    assert(rc == R18_TRANSCODE_PROCESSED && done.generation == generation && done.ticket == ticket);
+}
+
+static void decode(struct r18_transcode *worker, uint32_t ticket, uint64_t captured_ns,
+                   const char *path)
+{
+    decode_generation(worker, 7, ticket, captured_ns, path);
 }
 
 static uint64_t expect_output(struct r18_transcode *worker, uint64_t captured_ns,
@@ -157,13 +216,6 @@ static void submit(struct r18_transcode *worker, uint32_t ticket, uint64_t captu
 }
 
 #if AID10_INPUT_480P
-static uint64_t monotonic_ns(void)
-{
-    struct timespec now;
-    assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
-    return (uint64_t)now.tv_sec * 1000 * MS + now.tv_nsec;
-}
-
 static void wait_until(uint64_t deadline_ns)
 {
     for (uint64_t now = monotonic_ns(); now < deadline_ns; now = monotonic_ns()) {
@@ -239,6 +291,67 @@ static struct r18_transcode *create_worker(void)
     return worker;
 }
 
+static void check_close_recovery(char **frames)
+{
+    struct r18_transcode *worker = create_worker();
+    uint64_t base = monotonic_ns();
+    submit(worker, 1, base, frames[0], R18_TRANSCODE_AU, 0);
+    decode(worker, 2, base + 50 * MS, frames[1]);
+    expect_output(worker, 0, R18_TRANSCODE_DISCONTINUITY, 0);
+
+    struct hwve_fault first, last;
+    struct hwve_intra_result intra;
+    unsigned blocked;
+    const struct timespec pause = {.tv_nsec = MS};
+    for (unsigned i = 0; i < 4500; ++i) {
+        r18_transcode_hw_snapshot(worker, &first, &last, &blocked, &intra);
+        if (blocked || last.lease_pending)
+            break;
+        nanosleep(&pause, NULL);
+    }
+    assert(first.sequence == 3970 && last.stop_sent);
+    r18_transcode_reset(worker, 8);
+    if (lease_scenario == 2) {
+        assert(blocked && last.stop_result == VE_E_REPLY && !last.lease_attempts);
+        assert(r18_transcode_submit(worker, 8, 3, (const uint8_t *)"x", 1, monotonic_ns(), 1)
+               == R18_TRANSCODE_REFUSED);
+        assert(r18_transcode_close_snapshot(worker, NULL, &first, &last));
+        assert(created == 1 && closed == 1);
+        puts("PASS unsafe STOP stays quarantined across phone generation change");
+        return;
+    }
+
+    assert(!blocked && last.stop_safe && !last.stop_result && last.lease_attempts == 1);
+    for (unsigned i = 0; i < 25; ++i) {
+        r18_transcode_set_output_room(worker, 4);
+        nanosleep(&pause, NULL);
+    }
+    r18_transcode_reset(worker, 9);
+    r18_transcode_hw_snapshot(worker, &first, &last, &blocked, &intra);
+    assert(!blocked && last.lease_pending && last.lease_attempts == 1);
+    for (unsigned i = 0; i < 4500; ++i) {
+        r18_transcode_hw_snapshot(worker, &first, &last, &blocked, &intra);
+        if (last.lease_recovered)
+            break;
+        nanosleep(&pause, NULL);
+    }
+    assert(!blocked && last.lease_recovered && !last.lease_pending && last.lease_attempts == 3);
+
+    uint64_t capture = monotonic_ns();
+    decode_generation(worker, 9, 3, capture, frames[0]);
+    struct r18_transcode_au au;
+    int rc = R18_TRANSCODE_EMPTY;
+    for (unsigned i = 0; i < 4000 && rc == R18_TRANSCODE_EMPTY; ++i) {
+        rc = r18_transcode_poll(worker, &au);
+        if (rc == R18_TRANSCODE_EMPTY)
+            nanosleep(&pause, NULL);
+    }
+    assert(rc == R18_TRANSCODE_AU && au.generation == 9 && au.captured_ns == capture && au.idr);
+    assert(!r18_transcode_close_snapshot(worker, NULL, &first, &last));
+    assert(created == 2 && closed == 2 && last.lease_recovered);
+    puts("PASS safe STOP retries lease in background with pause, survives resets, publishes fresh IDR");
+}
+
 int main(int argc, char **argv)
 {
 #if AID10_INPUT_480P
@@ -251,6 +364,12 @@ int main(int argc, char **argv)
     }
 #endif
     assert(argc == 5 || argc == 6);
+    if (argc == 6 && strcmp(argv[5], "reject-stop")) {
+        assert(!strcmp(argv[5], "recover-lease") || !strcmp(argv[5], "unsafe-stop"));
+        lease_scenario = !strcmp(argv[5], "recover-lease") ? 1 : 2;
+        check_close_recovery(argv + 1);
+        return 0;
+    }
     reject_stop = argc == 6;
     struct r18_transcode *worker = create_worker();
 #if AID10_INPUT_480P

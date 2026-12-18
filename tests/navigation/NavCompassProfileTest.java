@@ -35,7 +35,7 @@ public final class NavCompassProfileTest {
     private static final byte[] LIST_WITHOUT_COMPASS = {0x38, 1, 0x6f, 0, 3, 0, 4, 0};
     private static final byte[] LIST_WITH_COMPASS = {0x38, 1, (byte) 0xef, 0, 3, 0, 4, 0};
 
-    private static final class Harness implements InvocationHandler, NavSession.Clock,
+    static final class Harness implements InvocationHandler, NavSession.Clock,
             NavEndpoint.MapControl, NavRamTransport.Sink, NavRamTransport.Readiness, NavRamTransport.RouteGuidance {
         final Object[] lastStatus = new Object[256];
         final int[] statusCount = new int[256], queries = new int[51], hmi = new int[3];

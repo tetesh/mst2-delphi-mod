@@ -9,6 +9,10 @@ extern size_t fread(void *,size_t,size_t,FILE *);
 extern size_t fwrite(const void *,size_t,size_t,FILE *);
 extern int fgetc(FILE *);
 extern int fclose(FILE *);
+extern int fseek(FILE *,long,int);
+extern long ftell(FILE *);
+#define SEEK_SET 0
+#define SEEK_END 2
 extern int *__get_errno_ptr(void);
 #define RAM_ERRNO (*__get_errno_ptr())
 #else
@@ -21,7 +25,16 @@ extern int *__get_errno_ptr(void);
 int nav_ram_write(const char*path,const unsigned char*b,size_t n){
  if(!path||!b||(n!=32&&n!=36&&n!=NAV_VIDEO_TIMED_BYTES&&n!=NAV_RAM_REPLUG_BYTES))return 0;
  FILE*f=fopen(path,"r+b");if(!f){if(RAM_ERRNO!=2)return 0;f=fopen(path,"wb");}if(!f)return 0;
- int good=fwrite(b,1,n,f)==n;if(fclose(f)!=0)good=0;return good;
+ /* Java accepts exactly one APR1 record. Do not overwrite an unexpected
+  * slot or report success for a write that leaves trailing bytes. */
+ if(n==NAV_RAM_REPLUG_BYTES){
+  long size=fseek(f,0,SEEK_END)==0?ftell(f):-1;
+  if((size!=0&&size!=(long)n)||fseek(f,0,SEEK_SET)!=0){fclose(f);return 0;}
+ }
+ int good=fwrite(b,1,n,f)==n;
+ if(good&&n==NAV_RAM_REPLUG_BYTES)good=fseek(f,0,SEEK_END)==0&&ftell(f)==(long)n;
+ if(fclose(f)!=0)good=0;
+ return good;
 }
 size_t nav_ram_read_observed(const char*path,unsigned char*b,size_t n,struct nav_ram_read_observation*o){
  if(o){o->stage=1;o->got=0;o->saved_errno=0;}

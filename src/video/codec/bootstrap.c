@@ -50,6 +50,10 @@ static unsigned ve_blocked;
     (unsigned)(f).status, (unsigned)(f).result, (unsigned)(f).late, (unsigned)(f).safe_release, \
     (unsigned)(f).stop_sent, (unsigned)(f).stop_result, (unsigned)(f).stop_safe, \
     (unsigned)(f).lease_released, (unsigned)(f).lease_busy
+/* operation/result/errno/expected dev/ino/observed dev/ino/mode */
+#define VE_LEASE_FMT "%u/%u/%d/%" PRIx64 "/%" PRIx64 "/%" PRIx64 "/%" PRIx64 "/%o"
+#define VE_LEASE_VALUES(f) (f).operation, (f).result, (f).error, (f).expected_dev, \
+    (f).expected_ino, (f).observed_dev, (f).observed_ino, (f).observed_mode
 
 static int valid_tables(const char *path)
 {
@@ -114,12 +118,21 @@ static void status(const char *state, const char *boot, uint32_t generation, uin
                           "fail_stage=%s fail_gen=%u max_output_au_bytes=%" PRIu32
                           " last_oversize_attempt_bytes=%" PRIu32
                           " ve_blocked=%u ve_first=" VE_FAULT_FMT " ve_last=" VE_FAULT_FMT
+                          " ve_first_clock=%d/%d ve_last_clock=%d/%d"
+                          " ve_lease_pending=%u ve_lease_attempts=%u ve_lease_recovered=%u"
+                          " ve_first_lease=" VE_LEASE_FMT " ve_last_lease_initial=" VE_LEASE_FMT
+                          " ve_last_lease=" VE_LEASE_FMT
                           " aa_hwve_intra_effective=%" PRIu32 " aa_hwve_intra_fallback=%" PRIu32,
                           state, generation, engine.phone_generation, reason, boot,
                           engine.published_slate, engine.published_phone, engine.dropped,
                           engine.overflow, engine.resync, failure, engine.first_fail_generation,
                           snapshot->max_output_au_bytes, snapshot->last_oversize_attempt_bytes,
                           ve_blocked, VE_FAULT_VALUES(ve_first), VE_FAULT_VALUES(ve_last),
+                          ve_first.clock_error, ve_first.stop_clock_error,
+                          ve_last.clock_error, ve_last.stop_clock_error,
+                          ve_last.lease_pending, ve_last.lease_attempts, ve_last.lease_recovered,
+                          VE_LEASE_VALUES(ve_first.lease_first), VE_LEASE_VALUES(ve_last.lease_first),
+                          VE_LEASE_VALUES(ve_last.lease_last),
                           intra.effective, intra.fallback_status);
     static const char tail[] = " complete=1\n";
     if (length > 0 && (size_t)length <= sizeof(line) - sizeof(tail)) {

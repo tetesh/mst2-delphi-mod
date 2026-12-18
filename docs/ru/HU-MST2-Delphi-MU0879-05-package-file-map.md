@@ -125,7 +125,7 @@
 | `installer/diag-collector` | `installer/diagnostics.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
 | `installer/diagnostics-default.json` | Копия `installer/diagnostics-default.json` из репозитория. |
 | `installer/unpack_diagnostics.py` | Копия `tools/unpack_diagnostics.py` из репозитория, переименованная только по пути назначения. |
-| `config.ini` | `tools/package_sd.py` создаёт файл из встроенного шаблона параметров. В пакетах с выбором видео добавляется `video_profile=auto`. |
+| `config.ini` | `tools/package_sd.py` использует `installer/config.ini`. В полном пакете явно задано `video_profile=aid-10`; пакет только с альтернативой выбирает включённый базовый профиль. Комментарии описывают размер AID в дюймах и экспериментальный статус `aid-12`. Пользовательский пакет с разными defaults для разных ГУ сохраняет выбор `auto` по профилю ГУ. |
 | `release.json` | `tools/package_sd.py` записывает версию, переданную параметром `--version`. |
 | `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` формирует опись из фактических файлов и выбранных профилей. `SHA256SUMS` включает хеш `MANIFEST.json`, но не самого себя. |
 | `profiles/<ID>/profile.json` | Основа — `profiles/<ID>/profile.json` из репозитория. Сборщик подставляет хеши пересобранных компонентов. Упаковщик добавляет выбранное видео и хеши альтернативных файлов. |

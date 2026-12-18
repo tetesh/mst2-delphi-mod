@@ -125,7 +125,7 @@ Paths in this table are relative to the `mst2-delphi-mod-<version>/` root inside
 | `installer/diag-collector` | `installer/diagnostics.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
 | `installer/diagnostics-default.json` | Copy of `installer/diagnostics-default.json` from the repository. |
 | `installer/unpack_diagnostics.py` | Copy of repository file `tools/unpack_diagnostics.py` at its package destination. |
-| `config.ini` | `tools/package_sd.py` generates the file from its built-in configuration template. Packages with video selection include `video_profile=auto`. |
+| `config.ini` | `tools/package_sd.py` uses `installer/config.ini`. The full package selects `video_profile=aid-10` explicitly; an alternative-only package selects its included base profile. The comments describe AID sizes in inches and the experimental status of `aid-12`. A custom package with different defaults for different HUs retains the per-HU `auto` selector. |
 | `release.json` | `tools/package_sd.py` writes the version supplied with `--version`. |
 | `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` generates the inventory from the actual files and selected profiles. `SHA256SUMS` includes the hash of `MANIFEST.json`, but not its own hash. |
 | `profiles/<ID>/profile.json` | Based on repository file `profiles/<ID>/profile.json`. The build substitutes the hashes of rebuilt components. The packager adds the selected video profile and alternative-file hashes. |

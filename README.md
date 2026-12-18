@@ -4,6 +4,8 @@
 
 **English** · [Русский](README.ru.md)
 
+> **STD2Nav research branch:** [sources and status](research/std2nav/README.md) · [remaining integration work](research/std2nav/TODO.md). No installable NAV profile is included.
+
 [⬇ Download](https://github.com/tetesh/mst2-delphi-mod/releases/latest) · [Compatibility](docs/en/PROJECT-compatibility-matrix.md) · [Installation](docs/en/PROJECT-user-guide.md)
 
 The phone sends a separate video stream for AID while the main projection screen stays available on the head unit. The mod also sends route guidance, playback information and album artwork to the cluster’s factory widgets when the phone supplies them. The diagram shows the shared Android Auto and CarPlay path. The vehicle photos below were taken with Android Auto.

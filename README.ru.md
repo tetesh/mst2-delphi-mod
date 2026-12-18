@@ -4,6 +4,8 @@
 
 [English](README.md) · **Русский**
 
+> **Исследовательская ветка STD2Nav:** [исходники и статус](research/std2nav/README.ru.md) · [оставшиеся задачи](research/std2nav/TODO.ru.md). Установочного NAV-профиля пока нет.
+
 [⬇ Скачать выпуск](https://github.com/tetesh/mst2-delphi-mod/releases/latest) · [Совместимость](docs/ru/PROJECT-compatibility-matrix.md) · [Установка](docs/ru/PROJECT-user-guide.md)
 
 Телефон отправляет отдельный видеопоток для AID, а основной экран проекции остаётся на ГУ. Мод также передаёт подсказки маршрута, медиаданные и обложки в штатные виджеты приборки, когда телефон присылает эти данные. Схема показывает общий путь Android Auto и CarPlay. Фотографии ниже сняты с Android Auto.

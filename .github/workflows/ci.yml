@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, research/std2nav]
   pull_request:
   workflow_dispatch:
 
@@ -46,3 +46,4 @@ jobs:
           python3 -B -m unittest discover -s tests/aa_media
           python3 -B tests/carplay/run_host.py
           sh tests/video/run_transport.sh "$RUNNER_TEMP/mst2-transport-test"
+          python3 -B research/std2nav/run_host_tests.py

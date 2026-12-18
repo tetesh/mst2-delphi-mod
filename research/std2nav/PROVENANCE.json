@@ -1,0 +1,231 @@
+{
+  "schema": 1,
+  "snapshot": "MU0867 STD2Nav research, 2026-12-03/04",
+  "scope": "Project-authored source and tests; no OEM executable or SDK included",
+  "imported_files": [
+    {
+      "path": "arbiter/arbiter.c",
+      "snapshot_path": "arbiter/arbiter.c",
+      "snapshot_sha256": "343096ede221db9e26a3d81ee5eaaf9fac2c506511d63f3f035596552ce25b37",
+      "publication_adjusted": false,
+      "current_sha256": "343096ede221db9e26a3d81ee5eaaf9fac2c506511d63f3f035596552ce25b37"
+    },
+    {
+      "path": "arbiter/arbiter.h",
+      "snapshot_path": "arbiter/arbiter.h",
+      "snapshot_sha256": "69072edd7ad73c6d9a6d47241ca429c7805b5470874812f03e103f36231b110e",
+      "publication_adjusted": false,
+      "current_sha256": "69072edd7ad73c6d9a6d47241ca429c7805b5470874812f03e103f36231b110e"
+    },
+    {
+      "path": "arbiter/build-qnx.sh",
+      "snapshot_path": "arbiter/build-qnx.sh",
+      "snapshot_sha256": "0f8d1da0f086a8abbd52c321a5a9c8e2e4f4545a2fae2e6166e6d872a81e94db",
+      "publication_adjusted": true,
+      "current_sha256": "022052c429375f9444cf6b10d4e89b561c4e67370fe57506c6e6104b3d8f1a22"
+    },
+    {
+      "path": "arbiter/test_arbiter.c",
+      "snapshot_path": "arbiter/test_arbiter.c",
+      "snapshot_sha256": "62e4ed1bc708e1f4e5ac8db630263ac46a725e5481b5ea97b12d6479fa7261a9",
+      "publication_adjusted": false,
+      "current_sha256": "62e4ed1bc708e1f4e5ac8db630263ac46a725e5481b5ea97b12d6479fa7261a9"
+    },
+    {
+      "path": "bindings/verify_most.py",
+      "snapshot_path": "verify_pins.py",
+      "snapshot_sha256": "b7f07f142265e9b09c72c876d4526754a40d30d40516990048b1c83e3625ae5c",
+      "publication_adjusted": true,
+      "current_sha256": "1b22fd9f02f408b97a86ff70b0d19b53dfba2b8cd7005e00bd8cb4254f7b72e6"
+    },
+    {
+      "path": "cm-control/aid_mcm.c",
+      "snapshot_path": "cm-control/aid_mcm.c",
+      "snapshot_sha256": "7ca890d70359322d8eda3f9f2a1ee3e4cc7ef79daafc852158e0fc10fd9afb8a",
+      "publication_adjusted": false,
+      "current_sha256": "7ca890d70359322d8eda3f9f2a1ee3e4cc7ef79daafc852158e0fc10fd9afb8a"
+    },
+    {
+      "path": "cm-control/aid_mcm.h",
+      "snapshot_path": "cm-control/aid_mcm.h",
+      "snapshot_sha256": "69696a376ab9ccf8ebaa696252d78d098f152f6d5f845ac2073c2d9f3696cdaa",
+      "publication_adjusted": false,
+      "current_sha256": "69696a376ab9ccf8ebaa696252d78d098f152f6d5f845ac2073c2d9f3696cdaa"
+    },
+    {
+      "path": "cm-control/inic_scm.c",
+      "snapshot_path": "cm-control/inic_scm.c",
+      "snapshot_sha256": "2af9b21eb09df8f1ffebf047920e26727edf3625226884dd3ec434909395949c",
+      "publication_adjusted": false,
+      "current_sha256": "2af9b21eb09df8f1ffebf047920e26727edf3625226884dd3ec434909395949c"
+    },
+    {
+      "path": "cm-control/inic_scm.h",
+      "snapshot_path": "cm-control/inic_scm.h",
+      "snapshot_sha256": "d33dc14206e79a95848d26c93b021dcef2c25000f503bd756776797943150f13",
+      "publication_adjusted": false,
+      "current_sha256": "d33dc14206e79a95848d26c93b021dcef2c25000f503bd756776797943150f13"
+    },
+    {
+      "path": "cm-control/test_aid_mcm.c",
+      "snapshot_path": "cm-control/test_aid_mcm.c",
+      "snapshot_sha256": "a1d891e3575d1333cad82c7cfecb0846d3143c24cc14b9e171ffa912093dc3a3",
+      "publication_adjusted": false,
+      "current_sha256": "a1d891e3575d1333cad82c7cfecb0846d3143c24cc14b9e171ffa912093dc3a3"
+    },
+    {
+      "path": "cm-control/test_inic_scm.c",
+      "snapshot_path": "cm-control/test_inic_scm.c",
+      "snapshot_sha256": "c01e57c369178b77f0e6c7fbc3c2307e8ba5e996ff55c938bff14ad86af6c15c",
+      "publication_adjusted": false,
+      "current_sha256": "c01e57c369178b77f0e6c7fbc3c2307e8ba5e996ff55c938bff14ad86af6c15c"
+    },
+    {
+      "path": "isotx/most0867_isotx.c",
+      "snapshot_path": "most0867_isotx.c",
+      "snapshot_sha256": "9568a613a5e8e9534a296b367552f879add4759a08a0e854f1388c4642e3cd7a",
+      "publication_adjusted": false,
+      "current_sha256": "9568a613a5e8e9534a296b367552f879add4759a08a0e854f1388c4642e3cd7a"
+    },
+    {
+      "path": "isotx/most0867_isotx.h",
+      "snapshot_path": "most0867_isotx.h",
+      "snapshot_sha256": "352704a49f90e02361db28027921751b3c9ffa5e51a04796764c2ba049073dc1",
+      "publication_adjusted": false,
+      "current_sha256": "352704a49f90e02361db28027921751b3c9ffa5e51a04796764c2ba049073dc1"
+    },
+    {
+      "path": "isotx/test_isotx.c",
+      "snapshot_path": "test_isotx.c",
+      "snapshot_sha256": "61de73277232c25c17ea72420da8df0aac10750f5516bec3889eb56ba5f53d94",
+      "publication_adjusted": false,
+      "current_sha256": "61de73277232c25c17ea72420da8df0aac10750f5516bec3889eb56ba5f53d94"
+    },
+    {
+      "path": "live-pipeline/hwve_fixture.c",
+      "snapshot_path": "live-pipeline/hwve_fixture.c",
+      "snapshot_sha256": "b2a6988590bbf897ff24799935199766378c3b71d30d18a9068b4240a937995d",
+      "publication_adjusted": false,
+      "current_sha256": "b2a6988590bbf897ff24799935199766378c3b71d30d18a9068b4240a937995d"
+    },
+    {
+      "path": "live-pipeline/live_bridge.c",
+      "snapshot_path": "live-pipeline/live_bridge.c",
+      "snapshot_sha256": "be53f4d417839e3c1e1386215fbb14935277830b6fbe3ea7c388cff22fafb66f",
+      "publication_adjusted": true,
+      "current_sha256": "07c3ce206a0ca781647396d8b2e64fad8c9ef79869d1d2f060dc7f1ada3d3a0b"
+    },
+    {
+      "path": "live-pipeline/test_retirement_fault.c",
+      "snapshot_path": "live-pipeline/test_retirement_fault.c",
+      "snapshot_sha256": "de7d2b41970314db752f37b61d4245e54bd3ef5654e83960df82d9e7d5dc4edd",
+      "publication_adjusted": true,
+      "current_sha256": "a8397ca68f54d2dabfd862b05b994d104e60284df01a4910cbd2db294026f202"
+    },
+    {
+      "path": "local-drain/most_drain_observer.c",
+      "snapshot_path": "local-drain/most_drain_observer.c",
+      "snapshot_sha256": "01ba4c79667f85800f27309a93e7f23773c0bdaba63797d5bd2c174b2a283ef1",
+      "publication_adjusted": false,
+      "current_sha256": "01ba4c79667f85800f27309a93e7f23773c0bdaba63797d5bd2c174b2a283ef1"
+    },
+    {
+      "path": "local-drain/most_drain_state.h",
+      "snapshot_path": "local-drain/most_drain_state.h",
+      "snapshot_sha256": "cd381e29278de07652854765b3221a2d5ffa1433679c76d28c79d21597e16857",
+      "publication_adjusted": false,
+      "current_sha256": "cd381e29278de07652854765b3221a2d5ffa1433679c76d28c79d21597e16857"
+    },
+    {
+      "path": "local-drain/test_concurrency.c",
+      "snapshot_path": "local-drain/test_concurrency.c",
+      "snapshot_sha256": "c9612978edc65086648a3e31b7bda4dff01a88c086f89c92a9b18e8ec23c4f8b",
+      "publication_adjusted": false,
+      "current_sha256": "c9612978edc65086648a3e31b7bda4dff01a88c086f89c92a9b18e8ec23c4f8b"
+    },
+    {
+      "path": "local-drain/test_state.c",
+      "snapshot_path": "local-drain/test_state.c",
+      "snapshot_sha256": "56b0fac26f6975b856c94572eec13441d4d609a1d683277b59b5f510d9641916",
+      "publication_adjusted": false,
+      "current_sha256": "56b0fac26f6975b856c94572eec13441d4d609a1d683277b59b5f510d9641916"
+    },
+    {
+      "path": "native-writer/build.sh",
+      "snapshot_path": "native-writer/build.sh",
+      "snapshot_sha256": "bad3ec26b4de01d3e4f38c720934fcf294eab4318dee42a8acecee6f8e8db40e",
+      "publication_adjusted": true,
+      "current_sha256": "92ba241e7b9be9da4f00e9dd33f145b3c49f58e41cd7a5bafaf3ddfdde821fd7"
+    },
+    {
+      "path": "native-writer/fcntl_arm.S",
+      "snapshot_path": "native-writer/fcntl_arm.S",
+      "snapshot_sha256": "f99f13b4d63202320913283fb229b49b516c278a155912a20f08182cb3c4f9de",
+      "publication_adjusted": false,
+      "current_sha256": "f99f13b4d63202320913283fb229b49b516c278a155912a20f08182cb3c4f9de"
+    },
+    {
+      "path": "native-writer/native_writer_observer.c",
+      "snapshot_path": "native-writer/native_writer_observer.c",
+      "snapshot_sha256": "b5b7ae903608c77c9a6618c01dc8e75b61bfc6de3047bca99bf639a8cf6aacd3",
+      "publication_adjusted": false,
+      "current_sha256": "b5b7ae903608c77c9a6618c01dc8e75b61bfc6de3047bca99bf639a8cf6aacd3"
+    },
+    {
+      "path": "native-writer/native_writer_state.c",
+      "snapshot_path": "native-writer/native_writer_state.c",
+      "snapshot_sha256": "b20569486113397b32e518e464ef14978e13a742a9b77aa98f753e9ce90276d3",
+      "publication_adjusted": false,
+      "current_sha256": "b20569486113397b32e518e464ef14978e13a742a9b77aa98f753e9ce90276d3"
+    },
+    {
+      "path": "native-writer/native_writer_state.h",
+      "snapshot_path": "native-writer/native_writer_state.h",
+      "snapshot_sha256": "1a152a88ce88a8457794a05f80db7594d4878e981bb3d66dc46eabe9289494f9",
+      "publication_adjusted": false,
+      "current_sha256": "1a152a88ce88a8457794a05f80db7594d4878e981bb3d66dc46eabe9289494f9"
+    },
+    {
+      "path": "native-writer/qnx_smoke.c",
+      "snapshot_path": "native-writer/qnx_smoke.c",
+      "snapshot_sha256": "345b84e177a7c1031e9b10845875d124aec83749e3150829a0623338330d9e07",
+      "publication_adjusted": false,
+      "current_sha256": "345b84e177a7c1031e9b10845875d124aec83749e3150829a0623338330d9e07"
+    },
+    {
+      "path": "native-writer/run_qnx_smoke.py",
+      "snapshot_path": "native-writer/run_qnx_smoke.py",
+      "snapshot_sha256": "c0ac4e8f1560d537c5418cc88ae6662356dab4f1c93608d7bf10c059a4054c76",
+      "publication_adjusted": true,
+      "current_sha256": "ab092f85666166e1024f0e0e9c78d68b1bb1b7aa3d22723065a58789bf9a1bcf"
+    },
+    {
+      "path": "native-writer/test_native_writer.c",
+      "snapshot_path": "native-writer/test_native_writer.c",
+      "snapshot_sha256": "ea205c14f8c62e81e5a0610da78358b3fce1e1d6b9cb04a040d9aa3ad3281b85",
+      "publication_adjusted": false,
+      "current_sha256": "ea205c14f8c62e81e5a0610da78358b3fce1e1d6b9cb04a040d9aa3ad3281b85"
+    },
+    {
+      "path": "observers/nav_sal_observer.c",
+      "snapshot_path": "runtime/nav_sal_observer.c",
+      "snapshot_sha256": "4014916cb441322b31d30b3e6fa9398bdff8049d92a928d08b5d03f13660beab",
+      "publication_adjusted": false,
+      "current_sha256": "4014916cb441322b31d30b3e6fa9398bdff8049d92a928d08b5d03f13660beab"
+    },
+    {
+      "path": "observers/screen_dlopen_trace.c",
+      "snapshot_path": "runtime/screen_dlopen_trace.c",
+      "snapshot_sha256": "d18133e59c9fd15dca01b6e4cad69a25a932634ff8d87f4bc5adeadfbf219690",
+      "publication_adjusted": false,
+      "current_sha256": "d18133e59c9fd15dca01b6e4cad69a25a932634ff8d87f4bc5adeadfbf219690"
+    },
+    {
+      "path": "observers/screen_fault_observer.c",
+      "snapshot_path": "runtime/screen_fault_observer.c",
+      "snapshot_sha256": "c01cbe2a3683a516db08cf2107607fef950efc266a67895005ea0b269bb075fc",
+      "publication_adjusted": false,
+      "current_sha256": "c01cbe2a3683a516db08cf2107607fef950efc266a67895005ea0b269bb075fc"
+    }
+  ]
+}

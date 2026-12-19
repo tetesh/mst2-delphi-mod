@@ -36,3 +36,44 @@ All seven isolated host suites passed with Apple Clang, AddressSanitizer, Undefi
 The developer entry point was checked with the original retained MU0867 STD2Nav EXTBIN_APPS.bin (283184035 bytes, SHA-256 0863c680b742c58702ba337e6412b2ae629604bd7fd625cf37acf7928ad40df8). All seven selected native files matched their size/SHA-256 pins. The new tool was not run against the original complete outer 7z update; 7z/zip wrapping was separately tested with generated envelopes containing those exact retained inputs. Do not equate these two tests. A complete original MU0879 update archive (3980846270 bytes) was also parsed and correctly rejected as the wrong pinned MU set, while preserving the previous prepared configuration. This checks a real full-update envelope without claiming a positive full MU0867 outer-archive run.
 
 The 23 SDK core-file pins were verified locally, prepare/check/build completed, and the four resulting ARM objects matched the earlier module build bytes. The SDK and OEM inputs stayed outside public sources. Host tests additionally exercise mismatches, unsupported ZIP compression, corrupted deflate, 7z limits, path traversal, symlinks, existing-output preservation and optional OEM independence. No QNX output was executed on the host. See [SETUP.md](SETUP.md) for the actual commands and distinction between module compilation and a full NAV package.
+
+## Issue #7 · 19 December 2026
+
+The following observations apply to one Polo with `MST2_EU_VW_P0867D`,
+factory Variant 17268, HMI `H29.319.29.3_STD2Nav_EU` and 10.25-inch AID2
+`2G0920790`. Sources are the published excerpts and measurements. Full
+private traces and a time-aligned centre-display switch were unavailable
+for this update.
+
+- [Input verification and first vehicle run](https://github.com/tetesh/mst2-delphi-mod/issues/7#issuecomment-7868404341).
+  All seven selected OEM files matched the pins at `52e5c38`. The external
+  toolchain matched 23 SDK pins and compiled four ARM outputs. A Linux
+  Ubuntu 22.04/GCC 11.4 host needed GNU extensions for `RTLD_NEXT` in the
+  drain concurrency fixture. The fixture now requests those on Linux before
+  including headers. The QNX observer is unchanged.
+- The first capture without a phone reported 12 ordinary open/close cycles.
+  Both map layouts used a 1010 × 376 visible raster, coding 2 and NV12 with
+  1024 × 376 storage (14 padding pixels, 577536 bytes). The example shows
+  allocation, TX allowance, encoder setup and isoTX connection. On closing,
+  the encoder shut down, TX was denied and removal completed with error code
+  zero. This does not measure residual data, a final writer count, DMA
+  completion or resource release during a marked switch on an active route.
+- [Wired Android Auto run](https://github.com/tetesh/mst2-delphi-mod/issues/7#issuecomment-7868776906).
+  The factory map remained available on the AID while direct USB AA projected
+  on the centre display. The stock configuration advertised one 800 × 480
+  H.264 stream at density 160. The earlier modified second-channel bench used
+  synthetic input. Neither observation establishes real phone projection to
+  the AID or CPU capacity for a second decoder.
+- [Open questions](https://github.com/tetesh/mst2-delphi-mod/issues/7#issuecomment-7868852681)
+  and [requested follow-up](https://github.com/tetesh/mst2-delphi-mod/issues/7#issuecomment-7869778295).
+  Keep a factory route active and mark AID → centre → AID twice on one
+  timeline, waiting about 15 seconds at the centre. Repeat with direct USB AA
+  if available. Mark connection, disconnection, map and guidance return.
+  Compare process identities and start times, last write or reader completion,
+  TX denial, encoder close, removal result and first allocation/video on
+  return. Record missing observations and unavailable controls explicitly.
+
+The [host adapter](adapter) keeps the trace timeline separate from synthetic
+writer and reader certificates. Only after the handover boundary is understood
+should a finite, identifiable pre-encoded clip be tested between factory
+sessions, with restoration of map and guidance checked separately.

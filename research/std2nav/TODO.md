@@ -2,6 +2,12 @@
 
 This checklist is an integration handoff, not a claim that adding identity JSON enables NAV. Read the [source map](README.md) and [evidence limits](EVIDENCE.md) first.
 
+The [issue #7 update](EVIDENCE.md#issue-7--19-december-2026) covers the exact
+seven-file comparison and ordinary map cycles on the Polo. Use the
+[host adapter](adapter) for a marked timeline and separate Native retirement
+replay. Live process binding, coherent sampling, pending-request handling
+and control effects remain open.
+
 ## Useful work without a vehicle
 
 1. **Reproduce the preserved host tests.** Record compiler/OS, source commit and failures. Re-run the drain concurrency tests and final constructor/failure paths. The later integrated epoch run used the connection-epoch/mutex observer, but predates the final constructor cleanup revision.

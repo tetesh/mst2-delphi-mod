@@ -4,6 +4,10 @@
  * The legacy modes illustrate the two reviewed orders without altering the
  * production observer or its synchronization.
  */
+/* Older glibc exposes RTLD_NEXT only with GNU extensions enabled. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #define MU0867_DRAIN_TEST 1
 #include "most_drain_observer.c"
 

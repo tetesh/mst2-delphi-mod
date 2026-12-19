@@ -25,6 +25,7 @@ Host tests need no external inputs. ARM/QNX module builds need the local SDK and
 
 | Directory | Purpose | Current boundary |
 | --- | --- | --- |
+| [adapter](adapter) | Extract stock timeline events and replay Native writer/Most retirement against the arbiter | Separate host checks using public message formats and synthetic certificates. No live control |
 | [arbiter](arbiter) | Serialized ownership state machine, operation/lease tokens, Native priority and quarantine | Host-testable core; not connected to the stock proxy or producers |
 | [isotx](isotx) | Generation-checked TransportServer writer and mocked syscall tests | Requires an independently established grant; close is not proof of DMA drain |
 | [local-drain](local-drain) | Corrected Most drain observer, snapshot and concurrency tests | Pinned process/ABI; local drain does not establish ownership |

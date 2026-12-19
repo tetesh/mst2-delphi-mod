@@ -140,8 +140,8 @@
       "path": "local-drain/test_concurrency.c",
       "snapshot_path": "local-drain/test_concurrency.c",
       "snapshot_sha256": "c9612978edc65086648a3e31b7bda4dff01a88c086f89c92a9b18e8ec23c4f8b",
-      "publication_adjusted": false,
-      "current_sha256": "c9612978edc65086648a3e31b7bda4dff01a88c086f89c92a9b18e8ec23c4f8b"
+      "publication_adjusted": true,
+      "current_sha256": "91f8d4f4de373515068fcb66ef25fbf7160cfe8d7f5afec387ef8ad27ad6be98"
     },
     {
       "path": "local-drain/test_state.c",

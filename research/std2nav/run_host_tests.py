@@ -43,6 +43,13 @@ int fixture_close(int);
             ("-pthread",),
             (),
         ),
+        (
+            "native-retirement",
+            ("adapter/test_native_retirement.c", "adapter/native_retirement.c",
+             "arbiter/arbiter.c", "native-writer/native_writer_state.c"),
+            (),
+            (),
+        ),
         ("drain-state", ("local-drain/test_state.c",), (), ()),
         (
             "drain-concurrency",

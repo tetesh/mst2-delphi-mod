@@ -11,3 +11,8 @@ The historical live fixture is a single-requester QNX experiment. Its build/run 
 No additional firmware variant is admitted by this branch.
 
 The later developer workflow (`dev.py`, `input_archive.py`, their synthetic tests and the setup guides) is new project-authored tooling. Its input manifest contains identities only, not the SDK/OEM files. It prepares locally supplied inputs and builds the preserved modules; it does not add a NAV runtime adapter or installer.
+
+The host adapter, timeline extractor and their synthetic tests are new project
+work based on the existing observer ABIs and [published vehicle evidence](EVIDENCE.md#issue-7--19-december-2026).
+No capture script or raw trace is imported. The imported drain concurrency
+test now enables GNU extensions on Linux for older glibc declarations.

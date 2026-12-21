@@ -1,5 +1,8 @@
+#include "../../common/park_intent.h"
+#include "../../common/menu_reboot_hold.h"
 #include "r14_focus_posix.h"
 #include "tx_executor.h"
+#include "tx_keyframe.h"
 #include "progress_watchdog.h"
 #include "recovery_fault_writer.h"
 #include "../../../common/aa_debug_timing_stats.h"
@@ -8,6 +11,9 @@
 
 static uint64_t g_perm_parent_start;
 static unsigned g_perm_owner_epoch = 1;
+int aa_perm_menu_hold_read(struct aa_menu_reboot_hold *, uint64_t);
+int aa_perm_menu_held_publish(const struct aa_menu_reboot_hold *, uint32_t, uint64_t,
+                              uint32_t, uint32_t);
 #include "r14_recovery.h"
 #include "r16_wire.h"
 #include "cm_history.h"
@@ -17,6 +23,7 @@ static unsigned g_perm_owner_epoch = 1;
 #endif
 
 static struct cm_history g_cm_history;
+static struct tx_keyframe g_tx_keyframe;
 static unsigned char g_cm_history_dump[CM_HISTORY_DUMP_BYTES];
 static unsigned g_cm_history_saved, g_cm_history_bytes;
 static void permanent_cm_freeze(void)
@@ -85,12 +92,18 @@ struct permanent_cp_phone {
 
 /* Called by the existing pinned Most worker after its verified arm claim.
  * Only this thread drives route ownership, admission and stream state. */
+struct permanent_manual_source {
+    uint64_t start;
+    uint32_t type, pid, generation, binding;
+};
+
 struct permanent_runtime {
     struct aa_ring_mapping input, output;
 #if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
     struct aa_ring_mapping android_output, carplay_output;
     uint64_t carplay_start, carplay_after_ns, carplay_hint_ns;
     uint32_t carplay_pid, carplay_bad_generation, carplay_probe_at, carplay_hint_generation;
+    uint32_t carplay_reopen_after;
     uint32_t carplay_after_generation;
     uint64_t carplay_view_after_ns;
     struct permanent_cp_phone carplay_recreate_phone;
@@ -102,6 +115,7 @@ struct permanent_runtime {
     struct r14_focus_mapping focus;
     struct aa_perm_stream stream;
     struct aa_perm_progress_watchdog progress;
+    struct aa_perm_live_observer live_progress;
     uint32_t phone_pid, phone_generation, phone_binding, focus_at;
     uint32_t view_epoch, view_pending_epoch;
     unsigned blocks, busy, tx_last_ms, tx_gap_ms, media_reason;
@@ -121,9 +135,15 @@ struct permanent_runtime {
     unsigned client_loop_checked_at, client_loop_seen, client_loop_watch_at;
     uint32_t client_loop_generation;
     unsigned route_lost, quarantined, waiting_clean, stopping, terminal;
-    unsigned child_reaped, tx_attempted, tx_error;
+    unsigned child_reaped, tx_attempted, tx_error, tx_close_errno;
+    int menu_hold;
+    struct aa_menu_reboot_hold menu_ticket, menu_held;
     unsigned reset_stage, reset_at, reset_attempted;
     unsigned reset_ready, opted_out, closed_for_recovery;
+    uint32_t parked_since, park_write_at, last_manual_revision;
+    uint64_t park_nonce;
+    char park_path[80], park_intent_path[80];
+    struct permanent_manual_source manual_source;
     unsigned recovery_old_leg, recovery_baseline, recovery_binding, recovery_replug_at;
     unsigned last_recovery_note, last_recovery_owner, last_recovery_token;
     unsigned last_recovery_alive, last_recovery_route;
@@ -142,6 +162,7 @@ struct permanent_runtime {
     struct permanent_tx_sample worst_tx[TX_TIMING_WORST], expired_tx;
     struct permanent_cleanup_sample cleanup_sample;
     struct recovery_fault_record fault_record;
+    struct recovery_clean_check clean_check;
     struct aa_perm_clock_fault first_clock_fault;
     struct tx_priority most_priority, worker_priority;
 };
@@ -244,16 +265,28 @@ static void permanent_fault_status(struct permanent_runtime *runtime, const char
             .disconnect_state = UINT32_MAX
         };
     }
+    unsigned carplay_frames = 0;
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    carplay_frames = runtime->stream.carplay_frames;
+#endif
     if (stage == REC_FAULT_MAP) {
-        if (runtime->stream.aa_frames)
+        if (runtime->stream.aa_frames || carplay_frames)
             stage = REC_FAULT_MAP;
         else if (runtime->stream.slate_frames)
             stage = REC_FAULT_SLATE;
         else
             return;
     }
-    if (record->stage == stage && record->leg == runtime->command.generation)
+    int first_clean_refusal = record->origin_leg == runtime->command.generation &&
+        (!record->clean_check.result || record->clean_check.result == REC_CLEAN_MISSING) &&
+        runtime->clean_check.result > REC_CLEAN_ACCEPTED &&
+        runtime->clean_check.result != record->clean_check.result;
+    if (record->stage == stage && record->leg == runtime->command.generation && !first_clean_refusal)
         return;
+    if (first_clean_refusal) record->clean_check = runtime->clean_check;
+    record->aa_frames = runtime->stream.aa_frames;
+    record->carplay_frames = carplay_frames;
+    record->slate_frames = runtime->stream.slate_frames;
     record->stage = stage;
     record->leg = runtime->command.generation;
     record->sampled_ms = runtime->status_at;
@@ -262,6 +295,10 @@ static void permanent_fault_status(struct permanent_runtime *runtime, const char
     if (record->origin_leg == record->leg) {
         struct release_record old;
         record->tx_done = !!(runtime->command.state & AA_PERM_TXDONE);
+        record->tx_job = runtime->tx_id;
+        record->tx_state = tx_executor_state(runtime->executor);
+        record->tx_error = runtime->tx_error;
+        record->tx_close_errno = runtime->tx_close_errno;
         record->cleanup = runtime->command.detail;
         if (g_perm_map.page && release_read(&g_perm_map.page->mutation[MUT_DISCONNECT], &old) &&
             old.generation == record->origin_leg) {
@@ -397,12 +434,15 @@ static void permanent_cleanup_timing(struct permanent_runtime *runtime, unsigned
     if (runtime->cleanup_sample.leg == runtime->recovery.leg &&
         runtime->cleanup_sample.phase == phase && elapsed - runtime->cleanup_sample.elapsed_ms < 250u)
         return;
+    unsigned sampled = now_ms();
     runtime->cleanup_sample = (struct permanent_cleanup_sample){
         .leg = runtime->recovery.leg, .generation = runtime->command.generation,
         .elapsed_ms = elapsed, .tx_state = tx_executor_state(runtime->executor),
         .tx_done = !!(runtime->command.state & AA_PERM_TXDONE), .reply_owner = own_reply,
         .reply_generation = reply->generation, .reply_state = reply->state,
-        .reply_detail = reply->detail, .reply_age_ms = now - reply->stamp_ms, .phase = phase
+        .reply_detail = reply->detail, .reply_age_ms =
+            !sampled || !reply->stamp_ms || sampled - reply->stamp_ms >= UINT32_C(0x80000000) ?
+                UINT32_MAX : sampled - reply->stamp_ms, .phase = phase
     };
     runtime->pes_event_dirty = 1;
 }
@@ -803,7 +843,7 @@ static uint64_t permanent_ns(void *context)
 
 static int permanent_control_owned(const struct permanent_runtime *runtime, uint32_t generation)
 {
-    return !g_clock_bad && !runtime->stopping && !runtime->quarantined &&
+    return !g_clock_bad && !runtime->stopping && !runtime->quarantined && !runtime->menu_hold &&
            generation == runtime->stream.generation &&
            (runtime->stream.carplay_generation ||
             (runtime->stream.owner == runtime->recovery.source_pid &&
@@ -951,6 +991,24 @@ static uint64_t permanent_tx_clock_ns(void)
     return (uint64_t)time.s * 1000000000u + (unsigned)time.ns;
 }
 
+/* The shared-memory writer has no rename/fsync contract. A single write
+ * keeps publication bounded. A reader verifies the complete wire record. */
+static void permanent_publish_keyframe(const struct aa_perm_stream *stream)
+{
+    struct tx_keyframe *capture = &g_tx_keyframe;
+    int aa = capture->source == R16_SOURCE_AA;
+    unsigned size = tx_keyframe_finish(capture, aa ? stream->aa_frames : stream->carplay_frames);
+    if (!size || capture->epoch != aa_perm_pes_timing_epoch(g_perm_boot_hex, permanent_tx_clock_ns()))
+        return;
+    const char *path = ppath(aa ? TX_KEYFRAME_AA_NAME : TX_KEYFRAME_CARPLAY_NAME);
+    int fd = open(path, Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
+    if (fd < 0) return;
+    long written = write(fd, capture->bytes, size);
+    int close_rc = close(fd);
+    if (written != (long)size || close_rc != 0)
+        unlink(path);
+}
+
 static unsigned permanent_tx_now(void)
 {
     return (unsigned)(permanent_tx_clock_ns() / 1000000u);
@@ -992,7 +1050,10 @@ static int permanent_tx(void *context, const void *bytes, unsigned short size)
 {
     struct permanent_runtime *runtime = context;
     unsigned id = runtime->tx_id + 1u;
-    if (!id) return -1;
+    if (!id) {
+        g_tx_keyframe.used = 0;
+        return -1;
+    }
     struct aa_perm_tx_fence fence = {
         .control = g_perm_map.page, .boot = g_perm_boot, .parent = g_perm_pid,
         .child = (uint32_t)endpoint_client_pid, .coid = (uint32_t)direct_coid,
@@ -1016,8 +1077,10 @@ static int permanent_tx(void *context, const void *bytes, unsigned short size)
         if (!fence.input || aa_ring_snapshot(fence.input, &phone) != AA_RING_OK ||
             phone.generation != fence.phone_generation || phone.state != fence.phone_state || !phone.producer_pid ||
             (runtime->stream.prepared.phone_pid && phone.producer_pid != runtime->stream.prepared.phone_pid) ||
-            (fence.phone_binding && aa_ring_connection_read(fence.input) != fence.phone_binding))
+            (fence.phone_binding && aa_ring_connection_read(fence.input) != fence.phone_binding)) {
+            g_tx_keyframe.used = 0;
             return AA_PERM_TX_CANCELLED;
+        }
         fence.phone_pid = phone.producer_pid;
     }
     struct release_record record = {
@@ -1031,6 +1094,7 @@ static int permanent_tx(void *context, const void *bytes, unsigned short size)
                             runtime->tx.fd, bytes, size, &fence, runtime->pes_event_epoch)) {
         record.state = NOT_SUBMITTED;
         release_write(ledger, record);
+        g_tx_keyframe.used = 0;
         return -1;
     }
     runtime->tx_id = id;
@@ -1061,6 +1125,7 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
     if (job.generation != runtime->command.generation || job.id != runtime->tx_id ||
         job.fd != runtime->tx.fd || job.fence.output != runtime->output.ring ||
         job.fence.media_epoch != runtime->stream.media_epoch || !runtime->stream.prepared.active) {
+        g_tx_keyframe.used = 0;
         runtime->tx_error = 1;
         return;
     }
@@ -1073,6 +1138,7 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
     struct release_lane *ledger = &g_perm_map.page->mutation[MUT_TX];
     if (!release_read(ledger, &record) || record.tag != job.id ||
         record.generation != job.generation || record.state != SUBMITTING) {
+        g_tx_keyframe.used = 0;
         runtime->tx_error = 1;
         return;
     }
@@ -1128,8 +1194,19 @@ static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now
         result_ns = permanent_tx_expired_ns;
     else if (result == 1 && job.fence.carplay && runtime->stream.prepared.first)
         result_ns = job.timing.call_ns;
+    int complete_keyframe = tx_keyframe_collect(&g_tx_keyframe, &runtime->stream, &job,
+        runtime->command.generation, runtime->pes_event_epoch, runtime->view_epoch);
+    unsigned prior_slate = runtime->stream.slate_frames, prior_aa = runtime->stream.aa_frames;
     enum aa_perm_stream_result step = aa_perm_stream_complete(&runtime->stream, runtime->output.ring,
         result, now, result_ns);
+    if (step != AA_PERM_STREAM_PROGRESS && step != AA_PERM_STREAM_WAIT)
+        g_tx_keyframe.used = 0;
+    if (complete_keyframe && step == AA_PERM_STREAM_PROGRESS)
+        permanent_publish_keyframe(&runtime->stream);
+    if (!prior_slate && runtime->stream.slate_frames)
+        log_line("FIRST_SLATE_TX_COMPLETE", job.generation, "job", job.id);
+    if (!prior_aa && runtime->stream.aa_frames)
+        log_line("FIRST_AA_TX_COMPLETE", job.generation, "job", job.id);
 #if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
     if (step == AA_PERM_STREAM_PROGRESS && !prior_carplay && runtime->stream.carplay_started)
         log_line("CP111_FIRST_IDR_TX", runtime->recovery.leg, "generation", runtime->stream.carplay_generation);
@@ -1246,6 +1323,16 @@ static void permanent_carplay_hint(struct permanent_runtime *runtime, uint32_t g
     }
 }
 
+static void permanent_carplay_forget(struct permanent_runtime *runtime, uint32_t pid,
+                                       uint32_t generation)
+{
+    aa_ring_detach(&runtime->carplay_output);
+    runtime->carplay_pid = runtime->carplay_bad_generation = 0;
+    runtime->carplay_hint_generation = runtime->carplay_after_generation = 0;
+    runtime->carplay_after_ns = runtime->carplay_start = 0;
+    log_line("CP111_OUTPUT_OWNER_LOST", pid, "generation", generation);
+}
+
 static int permanent_carplay_first(struct permanent_runtime *runtime,
                                    struct aa_ring_snapshot *ready)
 {
@@ -1254,6 +1341,11 @@ static int permanent_carplay_first(struct permanent_runtime *runtime,
         !ready->producer_pid || (runtime->carplay_pid && runtime->carplay_pid != ready->producer_pid))
         return 0;
 
+    if (runtime->carplay_reopen_after &&
+        (int32_t)(ready->heartbeat_ms - runtime->carplay_reopen_after) <= 0) {
+        if (runtime->output.ring != ring) aa_ring_detach(&runtime->carplay_output);
+        return 0;
+    }
     if (!runtime->carplay_pid) {
         uint64_t start = process_identity_start(ready->producer_pid);
         if (start) {
@@ -1265,16 +1357,12 @@ static int permanent_carplay_first(struct permanent_runtime *runtime,
         process_identity_check(ready->producer_pid, runtime->carplay_start) :
         aa_ring_producer_alive(ready->producer_pid) == 0 ? PROCESS_DEAD : PROCESS_UNKNOWN;
     if (owner == PROCESS_DEAD || owner == PROCESS_REUSED) {
-        if (runtime->output.ring != ring) {
-            aa_ring_detach(&runtime->carplay_output);
-            runtime->carplay_pid = runtime->carplay_bad_generation = 0;
-            runtime->carplay_hint_generation = runtime->carplay_after_generation = 0;
-            runtime->carplay_after_ns = runtime->carplay_start = 0;
-            log_line("CP111_OUTPUT_OWNER_LOST", ready->producer_pid, "generation", ready->generation);
-        }
+        if (runtime->output.ring != ring)
+            permanent_carplay_forget(runtime, ready->producer_pid, ready->generation);
         return 0;
     }
     if (owner != PROCESS_LIVE_SAME || !ready->generation) return 0;
+    runtime->carplay_reopen_after = 0;
     unsigned now = now_ms();
     if (now != ready->heartbeat_ms && aa_perm_fresh(ready->heartbeat_ms, now, AA_PERM_TTL_MS))
         return 0;
@@ -1366,17 +1454,23 @@ static int permanent_first(struct permanent_runtime *runtime,
     return 0;
 }
 
-static void permanent_start_leg(struct permanent_runtime *runtime, uint32_t leg, unsigned now)
+static void permanent_rotate_log(const struct permanent_runtime *runtime)
 {
     if (runtime->command.generation) {
         aa_perm_retire_snapshot(F_LOG, F_LOGPREV, MAX_LOG_LINES * 160u);
         g_log_broken = g_log_lines = 0;
     }
+}
+
+static void permanent_start_leg(struct permanent_runtime *runtime, uint32_t leg, unsigned now)
+{
     runtime->command.generation = leg;
     runtime->command.detail = 0;
     runtime->requested_at = runtime->source_seen_at = now;
+    runtime->clean_check = (struct recovery_clean_check){0};
     runtime->cleanup_at = runtime->playing_stamp = runtime->client_loop_watch_at = 0;
-    runtime->tx_attempted = runtime->tx_error = runtime->media_submitted_event = 0;
+    runtime->tx_attempted = runtime->tx_error = runtime->tx_close_errno = 0;
+    runtime->media_submitted_event = 0;
     runtime->pes_resume_state = PES_RESUME_IDLE;
     runtime->pes_retry = (struct aa_perm_pes_retry){0};
     runtime->pes_resume_retired_head = 0;
@@ -1464,8 +1558,10 @@ static void permanent_finish_tx(struct permanent_runtime *runtime, unsigned now)
     }
     if (runtime->tx.fd >= 0) {
         if (close(runtime->tx.fd) != 0) {
+            runtime->tx_close_errno = (unsigned)errno_get();
             runtime->tx_error = 1;
             permanent_publish(runtime, flags | AA_PERM_TX_UNKNOWN);
+            permanent_status(runtime, "WAIT_TX_DRAIN");
             return;
         }
         runtime->tx.fd = -1;
@@ -1530,7 +1626,7 @@ static int permanent_match_disconnect_receipt(const struct permanent_runtime *ru
         return 0;
     if (!release_read(&page->mutation[MUT_DISCONNECT], &pending))
         return aa_perm_get(&page->mutation[MUT_DISCONNECT].sequence) ? -1 : 0;
-    if (!disconnect_ack_correlates(ack, &pending, generation, ack->endpoint) ||
+    if (!disconnect_ack_correlates(ack, &pending, generation, (unsigned)direct_coid) ||
         (pending.state != SUBMITTING && pending.state != SUBMITTED && pending.state != DELIVERY_UNKNOWN &&
          !(pending.state == ACKED && pending.result == D6_DISCONNECT_ACK)))
         return 0;
@@ -1581,10 +1677,11 @@ static int permanent_restore_disconnect_route(struct permanent_runtime *runtime)
 static void permanent_finish_clean(struct permanent_runtime *runtime, const struct aa_perm_value *reply,
                                    unsigned now)
 {
-    if (reply->detail & AA_PERM_DETAIL_OPT_OUT) {
+    if (reply->state == AA_PERM_CLEAN && (reply->detail & AA_PERM_DETAIL_OPT_OUT)) {
         runtime->opted_out = 1;
-        if (!runtime->recovery.connection_token) runtime->stopping = 1;
+        runtime->parked_since = now;
     }
+    runtime->manual_source = (struct permanent_manual_source){0};
     /* A slate is not recovery of the requested map. Empty/repeated failures
      * retain exponential backoff until a real complete AA picture was sent. */
     if (runtime->stream.aa_frames
@@ -1600,6 +1697,58 @@ static void permanent_finish_clean(struct permanent_runtime *runtime, const stru
 #endif
 }
 
+static void permanent_note_clean_check(struct permanent_runtime *runtime, unsigned result,
+                                       const struct aa_perm_value *reply, unsigned loop_ms,
+                                       unsigned checked_ms)
+{
+    runtime->clean_check = (struct recovery_clean_check){
+        .result = result, .loop_ms = loop_ms, .checked_ms = checked_ms,
+        .reply_ms = reply->stamp_ms, .reply_generation = reply->generation,
+        .reply_state = reply->state, .reply_detail = reply->detail,
+        .command_flags = runtime->command.state,
+        .client_pid = endpoint_client_pid > 0 ? (unsigned)endpoint_client_pid : 0u
+    };
+}
+
+static unsigned permanent_clean_freshness(const struct aa_perm_value *reply, unsigned now)
+{
+    if (g_clock_bad) return REC_CLEAN_CLOCK_INVALID;
+    if (!now || !reply->stamp_ms) return REC_CLEAN_UNSTAMPED;
+    unsigned age = now - reply->stamp_ms;
+    if (age <= AA_PERM_PARENT_TTL_MS) return REC_CLEAN_ACCEPTED;
+    return age >= UINT32_C(0x80000000) ? REC_CLEAN_FUTURE : REC_CLEAN_STALE;
+}
+
+static unsigned permanent_live_clean(struct permanent_runtime *runtime,
+                                     struct aa_perm_value *reply, unsigned loop_ms)
+{
+    unsigned result;
+    if (runtime->quarantined)
+        result = REC_CLEAN_GUARDED;
+    else if (!permanent_cleanup_confirmed(runtime))
+        result = REC_CLEAN_TX_UNPROVEN;
+    else if (runtime->child_reaped || !live_owner_running(endpoint_client_pid))
+        result = REC_CLEAN_CHILD_GONE;
+    else if (!permanent_route_owned())
+        result = REC_CLEAN_ROUTE_LOST;
+    else {
+        /* The identity lookup may block. Decide with the current coherent
+         * reply and a clock sampled afterwards, never the loop's start time. */
+        struct aa_perm_value latest = {0};
+        int stable = aa_perm_read(&g_perm_map.page->reply, &latest);
+        unsigned checked = now_ms();
+        *reply = latest;
+        result = g_clock_bad ? REC_CLEAN_CLOCK_INVALID :
+            !stable || latest.generation != runtime->command.generation ||
+            latest.state != AA_PERM_CLEAN ? REC_CLEAN_REPLY_CHANGED :
+            permanent_clean_freshness(&latest, checked);
+        permanent_note_clean_check(runtime, result, reply, loop_ms, checked);
+        return result;
+    }
+    permanent_note_clean_check(runtime, result, reply, loop_ms, now_ms());
+    return result;
+}
+
 static int permanent_complete_leg(struct permanent_runtime *runtime,
                                  const struct aa_perm_value *reply, int own_reply, unsigned now)
 {
@@ -1610,28 +1759,37 @@ static int permanent_complete_leg(struct permanent_runtime *runtime,
                       reply->state == AA_PERM_QUARANTINED || reply->state == AA_PERM_TERMINAL);
     if (!timed_out && !final_reply) return 0;
 
+    struct aa_perm_value confirmed = *reply;
     int drained = permanent_cleanup_confirmed(runtime);
-    int clean = !runtime->quarantined && drained && final_reply &&
-        ((reply->state == AA_PERM_CLEAN && !runtime->child_reaped &&
-          permanent_route_owned() && live_owner_running(endpoint_client_pid) &&
-          aa_perm_fresh(now, reply->stamp_ms, AA_PERM_PARENT_TTL_MS)) ||
-         (reply->state == AA_PERM_TERMINAL && runtime->stopping && !reply->detail));
-    runtime->command.detail = final_reply ? reply->detail & ~AA_PERM_DETAIL_FLAGS : 28u;
-    if (final_reply && (reply->detail & AA_PERM_DETAIL_OPT_OUT)) {
+    unsigned result;
+    if (final_reply && reply->state == AA_PERM_CLEAN) {
+        result = permanent_live_clean(runtime, &confirmed, now);
+    } else {
+        int terminal = !runtime->quarantined && drained && final_reply &&
+            reply->state == AA_PERM_TERMINAL && runtime->stopping && !reply->detail;
+        result = terminal ? REC_CLEAN_ACCEPTED : final_reply ? REC_CLEAN_REFUSED : REC_CLEAN_MISSING;
+        permanent_note_clean_check(runtime, result, reply, now, now_ms());
+    }
+    int clean = result == REC_CLEAN_ACCEPTED;
+    int retry = result == REC_CLEAN_REPLY_CHANGED || result == REC_CLEAN_UNSTAMPED ||
+                result == REC_CLEAN_FUTURE || result == REC_CLEAN_STALE;
+    int authoritative = clean || (final_reply && reply->state != AA_PERM_CLEAN);
+    runtime->command.detail = authoritative ? confirmed.detail & ~AA_PERM_DETAIL_FLAGS : 28u;
+    if (authoritative && confirmed.state != AA_PERM_CLEAN &&
+        (confirmed.detail & AA_PERM_DETAIL_OPT_OUT)) {
         runtime->opted_out = 1;
         if (!runtime->recovery.connection_token) runtime->stopping = 1;
     }
-    /* A local timeout is missing evidence. Retain the revoked generation
-     * until the same live endpoint confirms clean teardown. A negative
-     * terminal report, driver uncertainty, or endpoint death is final. */
+    /* Missing or unusable evidence cannot admit new work. The same live
+     * endpoint can still establish clean teardown for the revoked leg. */
     if (!clean) {
-        if (timed_out && !final_reply && drained && !runtime->quarantined &&
-            !runtime->stopping && !runtime->child_reaped)
+        if ((retry || (timed_out && !final_reply && !runtime->stopping)) &&
+            drained && !runtime->quarantined && !runtime->child_reaped && !g_clock_bad)
             runtime->waiting_clean = 1;
         else
             runtime->quarantined = 1;
     }
-    if (clean) permanent_finish_clean(runtime, reply, now);
+    if (clean) permanent_finish_clean(runtime, &confirmed, runtime->clean_check.checked_ms);
     permanent_record_leg(runtime, clean);
     permanent_status(runtime, clean ? "IDLE_CLEAN" :
                      runtime->waiting_clean ? "WAIT_CLEANUP" : "QUARANTINED");
@@ -1639,10 +1797,22 @@ static int permanent_complete_leg(struct permanent_runtime *runtime,
 }
 
 static int permanent_confirm_delayed_cleanup(struct permanent_runtime *runtime,
-                                            const struct aa_perm_value *reply, int own_reply)
+                                            const struct aa_perm_value *reply, int own_reply,
+                                            unsigned now)
 {
     if (!runtime->waiting_clean || !own_reply) return 0;
+    if (reply->state == AA_PERM_TERMINAL && runtime->stopping && !reply->detail &&
+        !runtime->quarantined && permanent_cleanup_confirmed(runtime)) {
+        unsigned checked = now_ms();
+        permanent_note_clean_check(runtime, REC_CLEAN_ACCEPTED, reply, now, checked);
+        runtime->waiting_clean = 0;
+        runtime->command.detail = 0;
+        permanent_finish_clean(runtime, reply, checked);
+        permanent_status(runtime, "IDLE_CLEAN");
+        return 1;
+    }
     if (reply->state == AA_PERM_QUARANTINED || reply->state == AA_PERM_TERMINAL) {
+        permanent_note_clean_check(runtime, REC_CLEAN_REFUSED, reply, now, now_ms());
         runtime->waiting_clean = 0;
         runtime->quarantined = 1;
         runtime->command.detail = reply->detail & ~AA_PERM_DETAIL_FLAGS;
@@ -1650,19 +1820,18 @@ static int permanent_confirm_delayed_cleanup(struct permanent_runtime *runtime,
             runtime->opted_out = 1;
             if (!runtime->recovery.connection_token) runtime->stopping = 1;
         }
+        permanent_status(runtime, "QUARANTINED");
         return 0;
     }
-    if (reply->state != AA_PERM_CLEAN || runtime->stopping || runtime->quarantined ||
-        runtime->child_reaped || !permanent_cleanup_confirmed(runtime) ||
-        !permanent_route_owned() || !live_owner_running(endpoint_client_pid))
-        return 0;
-    if (!aa_perm_fresh(now_ms(), reply->stamp_ms, AA_PERM_PARENT_TTL_MS) || g_clock_bad)
+    if (reply->state != AA_PERM_CLEAN || runtime->stopping) return 0;
+    struct aa_perm_value confirmed = *reply;
+    if (permanent_live_clean(runtime, &confirmed, now) != REC_CLEAN_ACCEPTED)
         return 0;
     runtime->waiting_clean = 0;
-    runtime->command.detail = reply->detail & ~AA_PERM_DETAIL_FLAGS;
-    permanent_finish_clean(runtime, reply, now_ms());
+    runtime->command.detail = confirmed.detail & ~AA_PERM_DETAIL_FLAGS;
+    permanent_finish_clean(runtime, &confirmed, runtime->clean_check.checked_ms);
     permanent_status(runtime, "IDLE_CLEAN");
-    log_line("permanent late clean", runtime->command.generation, "detail", reply->detail);
+    log_line("permanent late clean", runtime->command.generation, "detail", confirmed.detail);
     return 1;
 }
 
@@ -1818,15 +1987,204 @@ static int permanent_same_child_replug(const struct permanent_runtime *runtime,
     struct permanent_replug_witness observed;
     if (!permanent_replug_source(runtime, &observed, now_ms()))
         return 0;
-    now = now_ms();
-    if (g_clock_bad || !permanent_route_owned() || !aa_perm_read(&page->reply, &reply) ||
+    if (!permanent_route_owned() || !aa_perm_read(&page->reply, &reply) ||
         reply.generation != runtime->command.generation || reply.state != AA_PERM_CLEAN ||
-        (reply.detail & AA_PERM_DETAIL_FLAGS) != AA_PERM_DETAIL_OPT_OUT ||
-        !aa_perm_fresh(now, reply.stamp_ms, AA_PERM_PARENT_TTL_MS) ||
+        (reply.detail & AA_PERM_DETAIL_FLAGS) != AA_PERM_DETAIL_OPT_OUT)
+        return 0;
+    now = now_ms();
+    if (permanent_clean_freshness(&reply, now) != REC_CLEAN_ACCEPTED ||
         !aa_perm_fresh(now, observed.begin_ms, 120000u))
         return 0;
     *witness = observed;
     return 1;
+}
+
+static int permanent_parked_reply(const struct permanent_runtime *runtime)
+{
+    struct aa_perm_value reply;
+    return permanent_route_owned() && aa_perm_read(&g_perm_map.page->reply, &reply) &&
+           reply.generation == runtime->command.generation && reply.state == AA_PERM_CLEAN &&
+           (reply.detail & AA_PERM_DETAIL_OPT_OUT) &&
+           permanent_clean_freshness(&reply, now_ms()) == REC_CLEAN_ACCEPTED;
+}
+
+/* Both publications name the old, verified endpoint. A file can carry
+ * intent but cannot replace the shared control/cleanup evidence. */
+static int permanent_parked_current(const struct permanent_runtime *runtime)
+{
+    uint32_t leg = runtime->command.generation;
+    if (!runtime->park_nonce || !runtime->parked_since || !runtime->opted_out ||
+        runtime->recovery.active || runtime->waiting_clean || runtime->quarantined ||
+        runtime->stopping || runtime->child_reaped || runtime->reset_stage || runtime->reset_ready ||
+        g_clock_bad || !leg || leg != runtime->recovery.leg ||
+        runtime->command.state != (AA_PERM_ROUTE | AA_PERM_REVOKE | AA_PERM_TXDONE) ||
+        !permanent_cleanup_confirmed(runtime))
+        return 0;
+    const struct aa_perm_page *page = g_perm_map.page;
+    uint32_t child = (uint32_t)endpoint_client_pid;
+    if (endpoint_client_pid <= 0 || !aa_perm_matches(page, g_perm_boot, g_perm_pid) ||
+        aa_perm_get(&page->child_pid) != child)
+        return 0;
+    uint64_t start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
+                     aa_perm_get(&page->child_start_lo);
+    return start && process_identity_check(child, start) == PROCESS_LIVE_SAME &&
+           permanent_parked_reply(runtime);
+}
+
+static void permanent_park_publish(struct permanent_runtime *runtime, unsigned now)
+{
+    if (runtime->park_write_at && now - runtime->park_write_at < 250u) return;
+    if (!permanent_parked_current(runtime)) return;
+    runtime->park_write_at = now;
+    uint64_t stamp = permanent_tx_clock_ns() / UINT64_C(1000000);
+    if (!stamp) return;
+    unsigned char record[AA_PARK_BYTES];
+    aa_park_record(record, runtime->park_nonce, runtime->command.generation, stamp);
+    int fd = open(runtime->park_path, Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
+    if (fd >= 0) {
+        long written = write(fd, record, sizeof record);
+        int closed = close(fd);
+        if (written != (long)sizeof record || closed) unlink(runtime->park_path);
+    }
+}
+
+static int permanent_park_ticket(const struct permanent_runtime *runtime, struct aa_park_intent *intent)
+{
+    if (!runtime->park_write_at || !permanent_parked_current(runtime)) return 0;
+    unsigned char record[AA_PARK_INTENT_BYTES + 1u];
+    int fd = open(runtime->park_intent_path, Q_RDONLY | Q_NONBLOCK);
+    if (fd < 0) return 0;
+    long received = read(fd, record, sizeof record);
+    int closed = close(fd);
+    if (closed || received != AA_PARK_INTENT_BYTES || !permanent_parked_reply(runtime))
+        return 0;
+    struct aa_park_intent observed;
+    uint64_t now = permanent_tx_clock_ns() / UINT64_C(1000000);
+    if (!now || !aa_park_decode_intent(&observed, record, (size_t)received, runtime->park_nonce,
+                                       runtime->command.generation, now))
+        return 0;
+    /* The legitimate record is at most 1500 ms old. Compare its low word
+     * against the time at which this controller accepted CLEAN. */
+    unsigned age = (unsigned)now - runtime->parked_since;
+    if ((uint64_t)age > now ||
+        !aa_park_new_selection(&observed, runtime->last_manual_revision, now - age))
+        return 0;
+    *intent = observed;
+    return 1;
+}
+
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+static enum aa_perm_gate permanent_manual_carplay(struct permanent_runtime *runtime,
+                                                 struct aa_ring_snapshot *source)
+{
+    int parked = !runtime->recovery.active && runtime->opted_out &&
+        permanent_cleanup_confirmed(runtime);
+    if (parked && runtime->carplay_pid && runtime->carplay_start && runtime->carplay_output.ring &&
+        runtime->output.ring != runtime->carplay_output.ring) {
+        enum process_identity_result owner =
+            process_identity_check(runtime->carplay_pid, runtime->carplay_start);
+        if (owner == PROCESS_UNKNOWN) return AA_PERM_RETRY;
+        if (owner == PROCESS_DEAD || owner == PROCESS_REUSED) {
+            unsigned now = now_ms();
+            if (!now || g_clock_bad) return AA_PERM_RETRY;
+            permanent_carplay_forget(runtime, runtime->carplay_pid, 0);
+            runtime->carplay_reopen_after = now;
+        }
+    }
+
+    int attached = permanent_attach(&runtime->carplay_output, CP111_MOST_OUTPUT_PATH,
+                                    CP111_MOST_OUTPUT_SLOTS, AA_RING_OUTPUT_PAYLOAD);
+    if (attached != 1) return attached < 0 ? AA_PERM_DENY : AA_PERM_RETRY;
+    struct aa_ring *ring = runtime->carplay_output.ring;
+    int sample = aa_ring_snapshot(ring, source);
+    if (sample == AA_RING_RETRY) return AA_PERM_RETRY;
+    /* A reused PID on the old file is still stale. Only a heartbeat
+     * published after proven retirement can establish another producer. */
+    if (runtime->carplay_reopen_after &&
+        (sample != AA_RING_OK || (int32_t)(source->heartbeat_ms - runtime->carplay_reopen_after) <= 0)) {
+        if (parked && runtime->output.ring != ring) aa_ring_detach(&runtime->carplay_output);
+        return AA_PERM_RETRY;
+    }
+    if (sample != AA_RING_OK ||
+        (runtime->carplay_pid && source->producer_pid != runtime->carplay_pid))
+        return AA_PERM_DENY;
+    return AA_PERM_ALLOW;
+}
+#endif
+
+static enum aa_perm_gate permanent_manual_source(struct permanent_runtime *runtime,
+                                                 struct permanent_manual_source *witness)
+{
+    struct aa_ring *ring = runtime->input.ring;
+    struct aa_ring_snapshot source;
+    int result = aa_ring_snapshot(ring, &source);
+    if (result == AA_RING_RETRY) return AA_PERM_RETRY;
+    uint32_t type = R16_SOURCE_AA;
+    uint32_t binding = aa_ring_connection_read(ring);
+    int active_aa = result == AA_RING_OK && source.boot == g_perm_boot &&
+        source.state == AA_RING_ACTIVE && source.generation &&
+        aa_perm_fresh(now_ms(), source.heartbeat_ms, AA_PERM_TTL_MS) &&
+        aa_ring_producer_alive(source.producer_pid) == 1;
+    if (active_aa && !binding) return AA_PERM_RETRY;
+    if (!active_aa) {
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+        if (permanent_android_source(runtime) != AA_PERM_DENY) return AA_PERM_RETRY;
+        enum aa_perm_gate carplay = permanent_manual_carplay(runtime, &source);
+        if (carplay != AA_PERM_ALLOW) return carplay;
+        ring = runtime->carplay_output.ring;
+        type = R16_SOURCE_CARPLAY;
+        binding = 0;
+#else
+        return AA_PERM_DENY;
+#endif
+    }
+    uint64_t start = process_identity_start(source.producer_pid);
+    if (!start) return aa_ring_producer_alive(source.producer_pid)==0 ? AA_PERM_DENY : AA_PERM_RETRY;
+    enum aa_perm_gate current = aa_perm_media_current(ring, g_perm_boot, source.producer_pid,
+                                                      source.generation, now_ms, aa_ring_producer_alive);
+    if (current != AA_PERM_ALLOW) return current;
+    if (binding && aa_ring_connection_read(ring) != binding) return AA_PERM_RETRY;
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    if (type == R16_SOURCE_CARPLAY) {
+        enum aa_perm_gate android = permanent_android_source(runtime);
+        if (android != AA_PERM_DENY)
+            return android == AA_PERM_RETRY ? AA_PERM_RETRY : AA_PERM_DENY;
+        if (runtime->carplay_start && start != runtime->carplay_start) return AA_PERM_DENY;
+        runtime->carplay_pid = source.producer_pid;
+        runtime->carplay_start = start;
+        runtime->carplay_reopen_after = 0;
+    }
+#endif
+    *witness = (struct permanent_manual_source){start,type,source.producer_pid,source.generation,binding};
+    return AA_PERM_ALLOW;
+}
+
+static int permanent_manual_source_same(const struct permanent_manual_source *a,
+                                        const struct permanent_manual_source *b)
+{
+    return a->start == b->start && a->type == b->type && a->pid == b->pid &&
+           a->generation == b->generation && a->binding == b->binding;
+}
+
+static enum aa_perm_gate permanent_manual_continuity(struct permanent_runtime *runtime)
+{
+    struct permanent_manual_source current;
+    enum aa_perm_gate gate = permanent_manual_source(runtime, &current);
+    const struct permanent_manual_source *expected = &runtime->manual_source;
+    if (gate == AA_PERM_ALLOW)
+        return permanent_manual_source_same(expected, &current) ? AA_PERM_ALLOW : AA_PERM_DENY;
+    if (gate == AA_PERM_RETRY) {
+        struct aa_ring *ring = runtime->input.ring;
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+        if (expected->type == R16_SOURCE_CARPLAY) ring = runtime->carplay_output.ring;
+#endif
+        struct aa_ring_snapshot observed;
+        if (aa_ring_snapshot(ring, &observed) == AA_RING_OK &&
+            (observed.boot != g_perm_boot || observed.state != AA_RING_ACTIVE ||
+             observed.producer_pid != expected->pid || observed.generation != expected->generation))
+            return AA_PERM_DENY;
+    }
+    return gate;
 }
 
 /* This records an actual process exit after client evidence of checked
@@ -1845,9 +2203,13 @@ static void permanent_observe_exit(struct permanent_runtime *runtime, unsigned n
             if (reply.detail) runtime->quarantined = 1;
             return;
         }
-        if (reaped == 1 && permanent_cleanup_confirmed(runtime) &&
-            (reply.detail & ~AA_PERM_DETAIL_OPT_OUT) == AA_PERM_DETAIL_RETIRE_OK &&
-            aa_perm_fresh(now, reply.stamp_ms, AA_PERM_PARENT_TTL_MS)) {
+        int retire_proven = reaped == 1 && permanent_cleanup_confirmed(runtime) &&
+            (reply.detail & ~AA_PERM_DETAIL_OPT_OUT) == AA_PERM_DETAIL_RETIRE_OK;
+        unsigned checked = now_ms();
+        unsigned result = retire_proven ? permanent_clean_freshness(&reply, checked) :
+            REC_CLEAN_RETIRE_UNPROVEN;
+        permanent_note_clean_check(runtime, result, &reply, now, checked);
+        if (result == REC_CLEAN_ACCEPTED) {
             runtime->closed_for_recovery = 1;
             runtime->quarantined = 1;
             return;
@@ -2519,6 +2881,16 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
 #else
         if (!permanent_recovery_slate(runtime, now)) return;
 #endif
+        if (runtime->manual_source.start) {
+            enum aa_perm_gate manual = permanent_manual_continuity(runtime);
+            if (manual == AA_PERM_RETRY) return;
+            if (manual == AA_PERM_DENY) {
+                log_line("MANUAL_MAP_SOURCE_CHANGED", runtime->command.generation, "source",
+                         runtime->manual_source.type);
+                permanent_revoke(runtime, now);
+                return;
+            }
+        }
         runtime->tx.fd = open("/dev/transport_server/spawn/isoTX", Q_WRONLY | Q_NONBLOCK);
         if (runtime->tx.fd < 0)
             log_line("permanent isoTX fallback", (unsigned)errno_get(), "leg", runtime->command.generation);
@@ -2873,56 +3245,102 @@ static void permanent_service_view(struct permanent_runtime *runtime, int has_re
     }
 }
 
-/* A five-second lack of complete AA pictures is a local pipeline stall only
- * while real work remains for the exact authorized phone/view. Static maps,
- * camera pauses and receiver negotiation never spend this window. The existing
- * revoke/drain/CLEAN path retains all hardware custody; this is not an AID ACK. */
+/* Only the controller owns the output tail. Inspect the current record's
+ * bounded header without consuming it or borrowing a producer-owned slot. */
+static int permanent_progress_record(struct permanent_runtime *runtime,
+                                     const struct aa_ring_snapshot *output,
+                                     uint32_t source, uint32_t phone_generation,
+                                     struct aa_ring_record *record)
+{
+    return output->available && aa_ring_peek(runtime->output.ring, record) == AA_RING_OK &&
+        record->kind == AA_RING_DATA && record->generation == output->generation &&
+        record->data && record->size > R16_PES_HEADER &&
+        record->data[0] == 'R' && record->data[1] == '1' &&
+        record->data[2] == '6' && record->data[3] == 'P' &&
+        r16_u32(record->data + 12) == output->generation &&
+        r16_u32(record->data + 4) == source &&
+        r16_u32(record->data + 8) == phone_generation;
+}
+
 static void permanent_progress_poll(struct permanent_runtime *runtime, int in_leg,
                                      enum aa_perm_gate source, unsigned now)
 {
-    struct aa_perm_progress_sample sample = {
+    struct aa_perm_progress_sample aa = {
         .leg = runtime->recovery.leg, .view = runtime->view_epoch,
         .phone_pid = runtime->phone_pid, .phone_generation = runtime->phone_generation,
         .phone_binding = runtime->phone_binding, .aa_frames = runtime->stream.aa_frames
+    };
+    struct aa_perm_live_progress live = {
+        .leg = runtime->recovery.leg, .view = runtime->view_epoch, .blocks = runtime->blocks
     };
     struct aa_ring_snapshot input, output;
     if (in_leg && source == AA_PERM_ALLOW && !runtime->stopping && !runtime->quarantined &&
         runtime->recovery.admitted_at_ns && runtime->pes_resume_state == PES_RESUME_IDLE &&
         !runtime->initial_slate_pending && !runtime->stream.resume_slate &&
-        !runtime->stream.view.after_ns && runtime->phone_pid &&
-        runtime->command.state == AA_PERM_ROUTE &&
-        aa_ring_snapshot(runtime->input.ring, &input) == AA_RING_OK &&
+        !runtime->stream.view.after_ns && runtime->command.state == AA_PERM_ROUTE &&
         aa_ring_snapshot(runtime->output.ring, &output) == AA_RING_OK &&
-        input.boot == g_perm_boot && input.state == AA_RING_ACTIVE &&
-        input.producer_pid == runtime->phone_pid && input.generation == runtime->phone_generation &&
-        aa_ring_connection_read(runtime->input.ring) == runtime->phone_binding &&
         output.boot == g_perm_boot && output.state == AA_RING_ACTIVE &&
         output.producer_pid == runtime->stream.owner && output.generation == runtime->stream.generation &&
-        aa_perm_fresh(now, input.heartbeat_ms, AA_PERM_TTL_MS) &&
         aa_perm_fresh(now, output.heartbeat_ms, AA_PERM_TTL_MS) &&
         permanent_permit_final(runtime, runtime->stream.generation, now) == AA_PERM_ALLOW) {
-        sample.permitted = 1;
-        /* Depth is an input backlog hint, not a borrowed current-AU record.
-         * The codec alone owns its tail; an observer must not peek freed slots. */
-        sample.pending = input.available != 0 ||
-            (runtime->stream.offset && runtime->stream.pes.type == R16_SOURCE_AA &&
-             runtime->stream.pes.phone_generation == runtime->phone_generation);
-        if (!sample.pending && output.available) {
+        if (!permanent_is_carplay(runtime) && runtime->phone_pid &&
+            aa_ring_snapshot(runtime->input.ring, &input) == AA_RING_OK &&
+            input.boot == g_perm_boot && input.state == AA_RING_ACTIVE &&
+            input.producer_pid == runtime->phone_pid && input.generation == runtime->phone_generation &&
+            aa_ring_connection_read(runtime->input.ring) == runtime->phone_binding &&
+            aa_perm_fresh(now, input.heartbeat_ms, AA_PERM_TTL_MS)) {
+            aa.permitted = 1;
+            live.source = R16_SOURCE_AA;
+            live.frames = runtime->stream.aa_frames;
+            live.phone_pid = input.producer_pid;
+            live.phone_generation = input.generation;
+            live.phone_binding = runtime->phone_binding;
+            live.input_pending = input.available;
+        }
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+        else if (permanent_is_carplay(runtime) && !runtime->stream.carplay_view_after_ns &&
+                 !runtime->carplay_view_after_ns && !runtime->carplay_resync &&
+                 !runtime->stream.finish_carplay && runtime->carplay_start &&
+                 output.producer_pid == runtime->carplay_pid &&
+                 output.generation == runtime->stream.carplay_generation) {
+            live.source = R16_SOURCE_CARPLAY;
+            live.frames = runtime->stream.carplay_frames;
+            live.phone_pid = output.producer_pid;
+            live.phone_generation = output.generation;
+        }
+#endif
+        if (live.source) {
             struct aa_ring_record record;
-            /* A bounded header is enough to observe queued work. Full PES
-             * validation belongs to normal media admission, not a 100-ms poll. */
-            if (aa_ring_peek(runtime->output.ring, &record) == AA_RING_OK &&
-                record.kind == AA_RING_DATA && record.generation == runtime->stream.generation &&
-                record.data && record.size > R16_PES_HEADER &&
-                record.data[0] == 'R' && record.data[1] == '1' &&
-                record.data[2] == '6' && record.data[3] == 'P' &&
-                r16_u32(record.data + 12) == runtime->stream.generation &&
-                r16_u32(record.data + 4) == R16_SOURCE_AA &&
-                r16_u32(record.data + 8) == runtime->phone_generation)
-                sample.pending = 1;
+            int current_head = permanent_progress_record(runtime, &output, live.source,
+                                                         live.phone_generation, &record);
+            int partial = runtime->stream.offset && runtime->stream.pes.type == live.source &&
+                runtime->stream.pes.phone_generation == live.phone_generation;
+            aa.pending = live.input_pending || partial || current_head;
+            if (live.input_pending) live.phase = AA_PERM_PROGRESS_INPUT;
+            if (partial || current_head) {
+                live.phase = AA_PERM_PROGRESS_OUTPUT;
+                live.output_pending = output.available;
+                live.output_ticket = current_head ? record.ticket : runtime->stream.record.ticket;
+                if (runtime->stream.prepared.active) {
+                    enum tx_job_state state = tx_executor_state(runtime->executor);
+                    if (state == TX_ENTERED) live.phase = AA_PERM_PROGRESS_TX_ENTERED;
+                    if (state == TX_QUEUED) live.phase = AA_PERM_PROGRESS_TX_QUEUED;
+                    if (live.phase >= AA_PERM_PROGRESS_TX_QUEUED) live.tx_id = runtime->tx_id;
+                }
+            }
         }
     }
-    if (aa_perm_progress_stalled(&runtime->progress, sample, now)) {
+    if (aa_perm_live_observe(&runtime->live_progress, live, now)) {
+        const char *event = live.source == R16_SOURCE_CARPLAY ? "CP111_PROGRESS_WAIT" : "AA_PROGRESS_WAIT";
+        log_line(event, live.leg, "phase", live.phase);
+        log_line("PROGRESS_VIEW", live.view, "phone_generation", live.phone_generation);
+        log_line("PROGRESS_PHONE", live.phone_pid, "binding", live.phone_binding);
+        log_line("PROGRESS_QUEUES", live.input_pending, "output_pending", live.output_pending);
+        log_line("PROGRESS_ACCEPTED", live.blocks, "complete_frames", live.frames);
+    }
+    /* Keep the established AA-only recovery rule. The typed samples above
+     * only report evidence and never affect session ownership or TX. */
+    if (aa_perm_progress_stalled(&runtime->progress, aa, now)) {
         log_line("AA_PROGRESS_STALL", runtime->recovery.leg, "phone", runtime->phone_generation);
         permanent_media_fault(runtime, AA_RING_REASON_INTERRUPTED, AA_PERM_FAULT_PROGRESS, now);
     }
@@ -2950,10 +3368,82 @@ static void permanent_aa_pause_poll(struct permanent_runtime *runtime, unsigned 
     runtime->pes_event_dirty = 1;
 }
 
+static int permanent_menu_hold_poll(struct permanent_runtime *runtime)
+{
+    struct aa_menu_reboot_hold ticket = {0};
+    int hold = aa_perm_menu_hold_read(&ticket, g_perm_boot);
+    if (hold != runtime->menu_hold || (hold == 1 &&
+        !aa_menu_reboot_equal(&runtime->menu_ticket, &ticket))) {
+        log_line(hold ? "MENU_REBOOT_HOLD" : "MENU_REBOOT_RELEASE",
+                 runtime->command.generation, "stage", hold == 1 ? ticket.stage : 0u);
+    }
+    runtime->menu_hold = hold;
+    runtime->menu_ticket = ticket;
+    return hold;
+}
+
+static void permanent_menu_hold_ack(struct permanent_runtime *runtime, unsigned now)
+{
+    if (runtime->menu_hold != 1 || runtime->stopping || runtime->quarantined ||
+        runtime->waiting_clean || runtime->reset_stage || runtime->recovery.active || g_clock_bad ||
+        runtime->stream.prepared.active || runtime->tx.fd >= 0 ||
+        tx_executor_state(runtime->executor) != TX_IDLE ||
+        aa_menu_reboot_equal(&runtime->menu_ticket, &runtime->menu_held))
+        return;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    /* CLEAN is the resource-release proof. Let its final CLOSE bookkeeping
+     * reach the native observer too, or require its matched reset close. */
+    if (cm_runtime.failed || ((cm_runtime.graph_bound || cm_runtime.prepared_valid) &&
+        !cm_runtime.reset_closed))
+        return;
+#endif
+
+    uint32_t leg = runtime->command.generation;
+    if (!leg) {
+        /* This worker has never admitted a leg. Only the worker that owns
+         * admission can confirm this; a missing controller file proves nothing. */
+        if (runtime->recovery.leg || runtime->tx_id || runtime->tx_attempted) return;
+    } else {
+        struct aa_perm_page *page = g_perm_map.page;
+        uint32_t child = (uint32_t)endpoint_client_pid;
+        uint64_t start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
+                         aa_perm_get(&page->child_start_lo);
+        struct aa_perm_value reply = {0};
+        if (runtime->clean_check.result != REC_CLEAN_ACCEPTED ||
+            runtime->clean_check.reply_generation != leg ||
+            runtime->clean_check.reply_state != AA_PERM_CLEAN ||
+            !aa_perm_matches(page, g_perm_boot, g_perm_pid) ||
+            aa_perm_get(&page->child_pid) != child || !child || !start ||
+            process_identity_check(child, start) != PROCESS_LIVE_SAME)
+            return;
+        /* Recheck the still-live matching terminal proof after the identity
+         * lookup. A torn read may be retried on the next held turn. */
+        if (!permanent_cleanup_confirmed(runtime) || !permanent_route_owned() ||
+            !aa_perm_read(&page->reply, &reply) || reply.generation != leg ||
+            reply.state != AA_PERM_CLEAN ||
+            permanent_clean_freshness(&reply, now_ms()) != REC_CLEAN_ACCEPTED)
+            return;
+    }
+    if (aa_perm_menu_held_publish(&runtime->menu_ticket, g_perm_pid, g_perm_parent_start,
+                                  leg, now_ms())) {
+        runtime->menu_held = runtime->menu_ticket;
+        permanent_status(runtime, "MENU_REBOOT_HELD");
+        log_line("MENU_REBOOT_HELD", leg, "stage", runtime->menu_ticket.stage);
+    } else if (now - runtime->last_status >= 1000u) {
+        permanent_status(runtime, "MENU_REBOOT_ACK_WAIT");
+        runtime->last_status = now;
+    }
+}
+
 static int permanent_worker(void)
 {
     struct permanent_runtime runtime = {.tx = {.fd = -1}};
     runtime.disable_path = AA_PERM_DISABLE_PATH;
+    runtime.park_nonce = aa_park_nonce(getenv("AIDNAV_NONCE_HEX"));
+    if (runtime.park_nonce) {
+        aa_park_path(runtime.park_path, "/dev/shmem/aidnav-", runtime.park_nonce, "park.bin");
+        aa_park_path(runtime.park_intent_path, "/dev/shmem/aidnav-", runtime.park_nonce, "park-intent.bin");
+    }
     if (aa_perm_disable_requested(runtime.disable_path)) {
         permanent_status(&runtime, "DISABLED");
         return 0;
@@ -3034,6 +3524,7 @@ static int permanent_worker(void)
     aa_perm_put(&g_perm_map.page->child_pid, (unsigned)endpoint_client_pid);
     permanent_publish(&runtime, 0);
     permanent_status(&runtime, "WAIT_ROUTE");
+    permanent_menu_hold_poll(&runtime);
     unsigned startup = now_ms(), last_tick = startup - AA_PERM_TICK_MS;
     unsigned shutdown_at = 0, shutdown_turns = 0, failed_sleeps = 0;
     unsigned clock_iterations = 0, last_clock = startup;
@@ -3076,7 +3567,9 @@ static int permanent_worker(void)
         if (periodic) {
             last_tick = now;
             if (aa_perm_disable_requested(runtime.disable_path)) runtime.stopping = 1;
-            int reset_owns_turn = permanent_recovery_tick(&runtime, &reply, own_reply, in_leg, now);
+            if (permanent_menu_hold_poll(&runtime) && in_leg) permanent_revoke(&runtime, now);
+            int reset_owns_turn = (!runtime.menu_hold || runtime.reset_stage) &&
+                permanent_recovery_tick(&runtime, &reply, own_reply, in_leg, now);
             if (!reset_owns_turn) permanent_observe_exit(&runtime, now);
             if (!reset_owns_turn) {
                 /* A route operation may wait for the original registry lock.
@@ -3126,15 +3619,26 @@ static int permanent_worker(void)
         }
 
         if (!in_leg && runtime.waiting_clean) {
-            int completed = permanent_confirm_delayed_cleanup(&runtime, &reply, own_reply);
+            int completed = permanent_confirm_delayed_cleanup(&runtime, &reply, own_reply, now);
             permanent_cleanup_timing(&runtime, now, &reply, own_reply,
                                      completed ? runtime.status_state : "wait_clean_reply");
+            /* Next admission must use a loop clock at or after the CLEAN
+             * decision, even if a check blocked in this turn. */
+            if (completed) continue;
         }
 
+        if (!in_leg && periodic && runtime.menu_hold) permanent_menu_hold_ack(&runtime, now);
+
         struct permanent_replug_witness replug = {0};
-        if (!in_leg && !runtime.stopping && !runtime.reset_stage &&
+        struct aa_park_intent manual = {0};
+        if (!in_leg && periodic && !runtime.menu_hold && runtime.opted_out) {
+            permanent_park_publish(&runtime, now);
+            (void)permanent_park_ticket(&runtime, &manual);
+        }
+        if (!in_leg && !runtime.menu_hold && !runtime.stopping && !runtime.reset_stage &&
             !runtime.quarantined && !runtime.waiting_clean && permanent_route_owned() &&
-            (!runtime.opted_out || permanent_same_child_replug(&runtime, &replug, now))) {
+            (!runtime.opted_out || manual.revision ||
+             permanent_same_child_replug(&runtime, &replug, now))) {
             (void)permanent_attach(&runtime.input, AA_RING_INPUT_PATH,
                                    AA_RING_INPUT_SLOTS, AA_RING_INPUT_PAYLOAD);
             struct aa_ring_snapshot ready_source;
@@ -3151,9 +3655,27 @@ static int permanent_worker(void)
                 ? permanent_recovery_output(&runtime, &ready_source)
                 : permanent_first(&runtime, &ready_source)) : 0;
             if (first < 0) runtime.quarantined = 1;
+            struct permanent_manual_source selected = {0};
+            struct aa_park_intent latest;
+            if (first == 1 && manual.revision) {
+                if (permanent_manual_source(&runtime, &selected) != AA_PERM_ALLOW ||
+                    (ready_source.generation == runtime.recovery.source_generation &&
+                     now - runtime.recovery.ended_ms < r14_retry_delay(runtime.recovery.attempts))) {
+                    first = 0;
+                } else {
+                    permanent_rotate_log(&runtime);
+                    struct permanent_manual_source current;
+                    if (permanent_manual_source(&runtime, &current) != AA_PERM_ALLOW ||
+                        !permanent_manual_source_same(&selected, &current))
+                        first = 0;
+                }
+            }
             if (first == 1 && !g_clock_bad && permanent_route_owned() &&
                 live_owner_running(endpoint_client_pid) &&
-                (!replug.binding || permanent_same_child_replug(&runtime, &replug, now_ms()))) {
+                (!replug.binding || permanent_same_child_replug(&runtime, &replug, now_ms())) &&
+                (!manual.revision ||
+                 (permanent_park_ticket(&runtime, &latest) && latest.revision == manual.revision)) &&
+                !permanent_menu_hold_poll(&runtime)) {
                 uint32_t leg = r14_recovery_start(&runtime.recovery, ready_source.producer_pid,
                                                   ready_source.generation, now);
                 if (leg) {
@@ -3168,8 +3690,21 @@ static int permanent_worker(void)
                         runtime.opted_out = 0;
                         log_line("replug same client", leg, "binding", replug.binding);
                     }
+                    if (manual.revision) {
+                        struct aa_perm_page *page = g_perm_map.page;
+                        aa_perm_put(&page->park_cleaned_leg, manual.leg);
+                        aa_perm_put(&page->park_revision, manual.revision);
+                        aa_perm_put(&page->park_new_leg, leg);
+                        runtime.last_manual_revision = manual.revision;
+                        runtime.manual_source = selected;
+                        runtime.opted_out = 0;
+                    } else permanent_rotate_log(&runtime);
                     source = AA_PERM_ALLOW;
                     permanent_start_leg(&runtime, leg, now);
+                    if (runtime.park_write_at) {
+                        unlink(runtime.park_path);
+                        runtime.park_write_at = 0;
+                    }
                     in_leg = 1;
                 }
             }
@@ -3180,6 +3715,16 @@ static int permanent_worker(void)
                 runtime.last_status = now;
             }
         } else if (in_leg) {
+            if (periodic && runtime.manual_source.start && !runtime.recovery.admitted_at_ns &&
+                !(runtime.command.state & AA_PERM_REVOKE)) {
+                enum aa_perm_gate manual_gate = permanent_manual_continuity(&runtime);
+                if (manual_gate == AA_PERM_DENY ||
+                    (manual_gate == AA_PERM_RETRY && now - runtime.requested_at >= 120000u)) {
+                    log_line("MANUAL_MAP_SOURCE_CHANGED", runtime.command.generation, "source",
+                             runtime.manual_source.type);
+                    permanent_revoke(&runtime, now);
+                }
+            }
             if (own_reply && reply.state == AA_PERM_REVOKED && reply.detail)
                 runtime.control_reason = reply.detail;
             if (runtime.stopping || runtime.quarantined ||

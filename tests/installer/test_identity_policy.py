@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shlex
 import subprocess
@@ -40,11 +41,14 @@ class IdentityPolicyTest(unittest.TestCase):
         flags = shlex.split(os.environ.get("CC", "cc"))
         flags += ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic"]
         flags += shlex.split(os.environ.get("IDENTITY_POLICY_CFLAGS", ""))
+        if platform.system() == "Darwin":
+            flags.append("-D_DARWIN_C_SOURCE")
         for source, output in (
             ("installer/package_io.c", cls.selector), ("installer/install_engine.c", cls.engine),
         ):
+            extra = [WORKSPACE / "src/most/common/process_identity.c"] if source.endswith("install_engine.c") else []
             subprocess.run(
-                [*flags, WORKSPACE / source, WORKSPACE / "installer/sha256.c", "-o", output],
+                [*flags, WORKSPACE / source, WORKSPACE / "installer/sha256.c", *extra, "-o", output],
                 check=True,
             )
 

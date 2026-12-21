@@ -64,6 +64,6 @@ This is the original pinned build input, not the derived helper installed by a C
 After preparing this file and the other documented inputs, run:
 
 ```sh
-python3 -B tools/build_release.py --check-inputs --experimental-carplay111 \
+python3 -B tools/build_release.py --check-inputs --carplay \
   --profile delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264
 ```

@@ -21,6 +21,51 @@ static int at(struct aa_perm_progress_watchdog *state,
     return aa_perm_progress_stalled(state,sample,now);
 }
 
+static void check_live_observations(void)
+{
+    struct aa_perm_live_observer observer = {0};
+    struct aa_perm_live_progress sample = {
+        .leg=1, .view=1, .source=2, .phone_pid=10, .phone_generation=2, .phone_binding=3,
+        .input_pending=1, .phase=AA_PERM_PROGRESS_INPUT
+    };
+    for (unsigned now=100; now<5100; now+=100)
+        assert(!aa_perm_live_observe(&observer,sample,now));
+    assert(aa_perm_live_observe(&observer,sample,5100));
+    assert(!aa_perm_live_observe(&observer,sample,5200));
+
+    /* Same control leg, new source. Partial block and completed picture
+     * progress are each visible on their own. */
+    sample.source=3;
+    sample.phone_binding=0;
+    sample.input_pending=0;
+    sample.output_pending=1;
+    sample.phase=AA_PERM_PROGRESS_OUTPUT;
+    for (unsigned now=5300; now<10300; now+=100)
+        assert(!aa_perm_live_observe(&observer,sample,now));
+    ++sample.blocks;
+    assert(!aa_perm_live_observe(&observer,sample,10300));
+    ++sample.frames;
+    assert(!aa_perm_live_observe(&observer,sample,10400));
+    assert(observer.since_ms==10400);
+
+    /* A blocked worker remains pending even when new input is arriving. */
+    sample.phase=AA_PERM_PROGRESS_TX_ENTERED;
+    sample.tx_id=42;
+    for (unsigned now=10500; now<11500; now+=100) {
+        ++sample.output_pending;
+        assert(!aa_perm_live_observe(&observer,sample,now));
+    }
+    assert(aa_perm_live_observe(&observer,sample,11500));
+    assert(!aa_perm_live_observe(&observer,sample,11600));
+    ++sample.tx_id;
+    assert(!aa_perm_live_observe(&observer,sample,11700));
+    assert(!aa_perm_live_observe(&observer,sample,15000));
+    assert(observer.since_ms==15000);
+    sample.phase=AA_PERM_PROGRESS_NO_WORK;
+    assert(!aa_perm_live_observe(&observer,sample,15100));
+    assert(!observer.sampled_ms);
+}
+
 int main(void)
 {
     struct aa_perm_progress_watchdog state={0};
@@ -92,6 +137,7 @@ int main(void)
         assert(!aa_perm_progress_stalled(&state,sample,100));
         assert(!aa_perm_progress_stalled(&state,sample,100000));
     }
-    puts("PASS progress watchdog: deadlines, pauses, idle, ownership, real progress and wraps");
+    check_live_observations();
+    puts("PASS progress watchdog and read-only AA/CarPlay observations");
     return 0;
 }

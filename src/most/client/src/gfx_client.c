@@ -57,6 +57,7 @@ static int navsd_video_lease_valid(void);
 static int navsd_cm_accepted(void);
 static int navsd_selection_permitted(void);
 static int navsd_d6_forward_allowed(void);
+static int navram_manual_current(void);
 static int navsd_map_wait_allowed(void);
 static void navsd_cleanup_begin(void);
 static void navsd_cleanup_mode(void);
@@ -568,7 +569,8 @@ static void admit_go(void) {
 #if defined(NAV_FULL_IMAGE) && defined(NAVSD_CLIENT)
     if (perm_enabled) {
         if (!g_clock_bad && !perm_drained && perm_wait_forward() &&
-            navsd_hmi_confirmed() && navsd_selection_permitted() && !navsd_abort_requested()) {
+            navram_manual_current() && navsd_hmi_confirmed() &&
+            navsd_selection_permitted() && !navsd_abort_requested()) {
             unsigned now = now_ms();
             if (g_clock_bad || !aa_perm_fresh(now, perm_rate_at,
                                               PERM_RATE_FRESH_MS)) return;
@@ -737,9 +739,10 @@ struct req {
     struct gfx_pending pend;
     unsigned matched;            /* gfx_reply_matches hits */
     unsigned wait_expired, rate_silence_exhausted, rate_confirmed;
-    unsigned terminal_seen;
+    unsigned terminal_seen, method_progress;
     unsigned rate_count,rate_first,rate_last,rate_seen2,rate_sequence;
     unsigned map_retry_veto; /* sticky: 1 clock, 2 abort, 4 lease loss, 8 CM loss */
+    unsigned map_retry_peer, map_repeated;
     unsigned n_env;              /* well-formed 1435 envelopes seen */
     unsigned n_cand;             /* well-formed, ctx != ours (foreign ctx) */
     unsigned n_reject;           /* our ctx+src but field/op correlation failed */
@@ -750,6 +753,7 @@ struct req {
      * can NEVER erase a recorded match or error (P1 fix: a foreign-fn
      * envelope in the same batch must not overwrite a matched error). */
     unsigned m_first_op, m_first_fn;
+    unsigned m_first_node, m_first_handle, m_first_instance;
     unsigned m_first_len; /* first matched reply (diagnostics) */
     uint8_t  m_first_pl;
     uint8_t  m_pl[4];                /* first matched payload bytes (reg result) */
@@ -805,6 +809,8 @@ static unsigned reg_lane(unsigned fb, int unregister)
     return unregister ? slot + MUT_UNREG_CD : slot;
 }
 
+static unsigned d6_repeat_map;
+
 static int ns_mutating_send(unsigned app, unsigned tid, unsigned event, const U8 *p, U length)
 {
     if (!perm_enabled || !perm_control.page || length < 21)
@@ -820,6 +826,24 @@ static int ns_mutating_send(unsigned app, unsigned tid, unsigned event, const U8
     if ((fn == 0xf00 || fn == 0xf01) && length >= 24) {
         slot = reg_lane(p[22], fn == 0xf01);
         record.tag = ((unsigned)p[21] << 16) | ((unsigned)p[22] << 8) | p[23];
+    } else if (p[3] == 0xd6 && fn == 0x321 && p[7] == 2 && length == 22 && p[21] == 3) {
+        /* Count distinct MAP operations on this queue. A same-leg repeat
+         * writes the same property and leaves the original pending ledger
+         * intact. Later generations still cannot attribute a late Status. */
+        static unsigned map_submissions;
+        if (d6_repeat_map) {
+            struct release_record old;
+            if (!release_read(&perm_control.page->mutation[MUT_MAP],&old) ||
+                old.generation!=record.generation || old.context!=record.context ||
+                old.function!=fn || old.tag!=p[21] || old.endpoint!=record.endpoint ||
+                old.state!=SUBMITTED)
+                return 0;
+            return g.sal_send(app,tid,event,p,length);
+        }
+        if (map_submissions < 2) ++map_submissions;
+        slot = MUT_MAP;
+        record.tag = p[21];
+        record.resource = map_submissions;
     } else if ((fn == 0xcce || fn == 0xccf) && length >= 24) {
         slot = fn == 0xcce ? MUT_CONNECT : MUT_DISCONNECT;
         record.tag = ((unsigned)p[21] << 8) | p[22];
@@ -846,8 +870,9 @@ static int ns_mutating_send(unsigned app, unsigned tid, unsigned event, const U8
 
 static void perm_ledger_ack(unsigned slot, uint32_t tag, uint32_t result)
 {
-    if (perm_enabled && perm_control.page)
-        (void)release_ack(&perm_control.page->mutation[slot], perm_generation, tag, result);
+    if (perm_enabled && perm_control.page &&
+        release_ack(&perm_control.page->mutation[slot], perm_generation, tag, result))
+        slog("MUTATION_ACK", slot, "result", result);
 }
 
 #if defined(NAV_FULL_IMAGE)
@@ -884,6 +909,7 @@ static int ctrl_send(enum gfx_command cmd, const struct gfx_args *args) {
         } else if (!perm_wait_forward() || navsd_abort_requested()) {
             return CTRL_SEND_BLOCKED;
         }
+        if (!navram_manual_current()) return CTRL_SEND_BLOCKED;
     }
 #endif
     return ctrl_send_packet(cmd,args);
@@ -959,9 +985,16 @@ static int permanent_rate_confirm(void)
 #if defined(NAV_FULL_IMAGE)
 enum d6_pending_kind { D6_REGISTRATION, D6_MAP, D6_CONNECT, D6_DISCONNECT, D6_PENDING_COUNT };
 static struct gfx_pending d6_parked[D6_PENDING_COUNT];
+static unsigned d6_parked_generation[D6_PENDING_COUNT], d6_parked_progress[D6_PENDING_COUNT];
+static unsigned d6_map_candidate_at, d6_map_candidate_op;
+static unsigned d6_map_ambiguous_generation;
+static unsigned d6_parked_map_repeated;
 static unsigned d6_parked_count, d6_close_required, d6_close_needs_presence;
 static struct gfx_pending d6_close_probe;
 static unsigned d6_close_probe_at, d6_close_probe_attempted;
+static unsigned d6_presence_node, d6_presence_handle;
+static struct gfx_pending d6_map_retry_probe;
+static unsigned d6_map_retry_at;
 static unsigned d6_method_generation, d6_method_serial;
 
 static unsigned d6_notice_instance, d6_notice_valid, d6_notice_state;
@@ -970,6 +1003,7 @@ static void d6_drop_parked(unsigned slot)
 {
     if(!d6_parked[slot].active)return;
     gfx_pending_end(&d6_parked[slot]);
+    if (slot == D6_MAP) d6_map_candidate_at = 0;
     --d6_parked_count;
 }
 
@@ -998,9 +1032,55 @@ static void d6_retain_request(const struct req *request)
     }
     if(!request->pend.active||d6_parked[slot].active){perm_cleanup_unknown=1;return;}
     d6_parked[slot]=request->pend;
+    d6_parked_generation[slot]=perm_generation;
+    d6_parked_progress[slot]=request->method_progress;
+    if(slot==D6_MAP)d6_parked_map_repeated=request->map_repeated;
     ++d6_parked_count;
     perm_d6_unsettled=1;
     slog("WAIT_OLD_D6",request->fn,"generation",perm_generation);
+}
+
+/* An untagged MAP is only attributable on the original registered
+ * queue when that queue has never submitted another MAP. */
+static enum aa_perm_gate d6_old_map_gate(void)
+{
+    struct release_record pending;
+    struct aa_perm_value command;
+    if (!d6_parked[D6_MAP].active || d6_parked_generation[D6_MAP] != perm_generation ||
+        !g_registered || perm_orphan || !perm_control.page ||
+        !release_read(&perm_control.page->mutation[MUT_MAP], &pending) ||
+        pending.generation != perm_generation || pending.function != 0x321 ||
+        pending.tag != 3 || pending.resource != 1 || pending.context != g_ctx ||
+        (pending.state != SUBMITTED && pending.state != DELIVERY_UNKNOWN))
+        return AA_PERM_DENY;
+    enum aa_perm_gate gate = perm_command(&command);
+    if (gate == AA_PERM_ALLOW &&
+        (command.generation != perm_generation || !(command.state & AA_PERM_ROUTE)))
+        return AA_PERM_DENY;
+    return gate;
+}
+
+static void d6_finish_old_map(unsigned operation)
+{
+    perm_ledger_ack(MUT_MAP,3u,operation);
+    d6_drop_parked(D6_MAP);
+    perm_d6_unsettled=d6_parked_count||d6_close_required;
+    slog("OLD_D6_RESOLVED",0x321,"operation",operation);
+}
+
+/* The receive queue has already consumed this envelope. Recheck only
+ * local custody for the retained observation of the original request. */
+static void d6_recheck_old_map(void)
+{
+    if (!d6_map_candidate_at) return;
+    enum aa_perm_gate gate = d6_old_map_gate();
+    unsigned now = now_ms();
+    if (gate == AA_PERM_DENY || g_clock_bad ||
+        !aa_perm_fresh(now,d6_map_candidate_at,AA_PERM_PARENT_TTL_MS)) {
+        d6_map_candidate_at = 0;
+        return;
+    }
+    if (gate == AA_PERM_ALLOW) d6_finish_old_map(d6_map_candidate_op);
 }
 
 /* The old SAL registration is still live. There is no newer request of
@@ -1011,7 +1091,8 @@ static int d6_resolve_old(const struct gfx_view *ev,unsigned source,const U8 *by
     if(!perm_enabled||!d6_parked_count)return 0;
     for(unsigned slot=0;slot<D6_PENDING_COUNT;++slot){
         struct gfx_pending *old=&d6_parked[slot];
-        if(!gfx_reply_matches(old,g_dst_app,source,bytes,n)||!gfx_method_reply_matches(old,ev))continue;
+        if(d6_parked_generation[slot]!=perm_generation ||
+           !gfx_reply_matches(old,g_dst_app,source,bytes,n)||!gfx_method_reply_matches(old,ev))continue;
         if(ev->fblock==0xd6 &&
            (ev->node==0 || ev->node>=0xfff0u ||
             (g_peer_ok&&(ev->node!=g_peer_node||ev->handle!=g_peer_handle))))
@@ -1021,15 +1102,41 @@ static int d6_resolve_old(const struct gfx_view *ev,unsigned source,const U8 *by
             g_registered=ev->payload[3]<0xfeu;
             perm_ledger_ack(MUT_REG_D6, 0x3d601u, ev->payload[3]);
         }else if(slot==D6_MAP){
-            if(ev->operation==12 &&
-               (ev->payload_len!=1 || ev->payload[0]>3u))continue;
-            if(ev->operation==OP_ERROR_PROP&&!ev->payload_len)continue;
+            if (d6_presence_node && (ev->inst!=1 || ev->node!=d6_presence_node ||
+                ev->handle!=d6_presence_handle)) continue;
+            if (ev->operation == 12) {
+                if (ev->payload_len != 1 || ev->payload[0] != 3) continue;
+            } else if (d6_parked_map_repeated || ev->operation != OP_ERROR_PROP ||
+                       ev->context != g_ctx || !ev->payload_len) {
+                continue;
+            }
+            if (d6_map_candidate_at) return 1;
+            enum aa_perm_gate gate = d6_old_map_gate();
+            if (gate == AA_PERM_DENY) {
+                if (d6_map_ambiguous_generation != perm_generation) {
+                    d6_map_ambiguous_generation = perm_generation;
+                    slog("OLD_MAP_TERMINAL_UNATTRIBUTED",perm_generation,"operation",ev->operation);
+                }
+                continue;
+            }
+            if (gate == AA_PERM_ALLOW) d6_finish_old_map(ev->operation);
+            else {
+                d6_map_candidate_at = now_ms();
+                d6_map_candidate_op = ev->operation;
+                slog("OLD_MAP_WAIT_ROUTE_SNAPSHOT",perm_generation,"operation",ev->operation);
+            }
+            return 1;
         }else{
             if(ev->operation==13){
                 if(slot==D6_CONNECT)d6_close_required=1;
             }else if(ev->operation==OP_ERR_METH&&ev->payload_len){
                 if(slot==D6_DISCONNECT)perm_cleanup_unknown=1;
-            }else continue; /* Op10 is progress, not a terminal acknowledgement. */
+            }else if(ev->operation==10){
+                if(!d6_parked_progress[slot])
+                    slog("OLD_D6_PROGRESS",ev->function,"tag",old->sender_handle);
+                d6_parked_progress[slot]=1;
+                return 1;
+            }else continue;
         }
         if (slot == D6_CONNECT || slot == D6_DISCONNECT)
             perm_ledger_ack(slot == D6_CONNECT ? MUT_CONNECT : MUT_DISCONNECT,
@@ -1047,7 +1154,8 @@ static void d6_resolve_saved_ack(void)
 {
     struct gfx_pending *old=&d6_parked[D6_DISCONNECT];
     struct release_record ack, pending;
-    if (!old->active || !perm_control.page || !g_peer_ok || g_dst_app != 34 ||
+    if (!old->active || d6_parked_generation[D6_DISCONNECT] != perm_generation ||
+        !perm_cleanup_route() || !perm_control.page || !g_peer_ok || g_dst_app != 34 ||
         !release_read(&perm_control.page->disconnect_ack,&ack) ||
         !release_read(&perm_control.page->mutation[MUT_DISCONNECT],&pending) ||
         !disconnect_ack_matches(&ack,&pending,perm_generation,ack.endpoint) ||
@@ -1150,6 +1258,13 @@ static unsigned collect(unsigned win_ms, struct req *r) {
 #if defined(NAV_FULL_IMAGE)
         d6_observe_availability(&ev);
         if(d6_resolve_old(&ev,v.source,v.payload,v.len))continue;
+        if (d6_map_retry_probe.active && ev.node == d6_presence_node &&
+            ev.handle == d6_presence_handle && ev.inst == 1 && ev.operation == 12 &&
+            ev.payload_len == 1 && ev.payload[0] <= 1 &&
+            gfx_reply_matches(&d6_map_retry_probe,g_dst_app,v.source,v.payload,v.len)) {
+            d6_map_retry_at = now_ms();
+            gfx_pending_end(&d6_map_retry_probe);
+        }
 #endif
         observe_registration_notice(r, &ev);
         if (r) { r->last_op = ev.operation; r->last_fn = ev.function;
@@ -1161,7 +1276,12 @@ static unsigned collect(unsigned win_ms, struct req *r) {
 #if defined(NAV_FULL_IMAGE)
                 if((ev.function==0xcce||ev.function==0xccf)&&ev.operation==13&&
                    !r->pend.sender_handle&&(ev.payload_len!=2||ev.payload[0]||ev.payload[1]))continue;
-                if(ev.function==0x321&&ev.operation==12&&ev.payload_len!=1)continue;
+                if(ev.function==0x321&&ev.operation==12&&
+                   (ev.payload_len!=1 || (perm_enabled && ev.payload[0]!=3)))continue;
+                if(r->map_retry_peer&&
+                   (ev.inst!=1||ev.node!=d6_presence_node||ev.handle!=d6_presence_handle))continue;
+                if(perm_enabled&&ev.function==0x321&&ev.operation==OP_ERROR_PROP&&
+                   (ev.context!=g_ctx || !ev.payload_len))continue;
                 if(ev.function==0xf00&&(ev.payload_len!=4||ev.payload[0]!=3||ev.payload[1]!=g_fb||ev.payload[2]!=1))continue;
                 if (ev.fblock == 0xd6) {
                     if (g_peer_ok && (ev.node != g_peer_node || ev.handle != g_peer_handle)) {
@@ -1185,6 +1305,10 @@ static unsigned collect(unsigned win_ms, struct req *r) {
                         slog("D6_METHOD_OLD_ACK",ev.function,"expected",r->pend.sender_handle);
                     }
                     continue;
+                }
+                if(r->pend.sender_handle&&ev.operation==10&&!r->method_progress){
+                    r->method_progress=1;
+                    slog("D6_METHOD_PROGRESS",ev.function,"tag",r->pend.sender_handle);
                 }
                 if(r->pend.sender_handle&&(ev.operation==9||ev.operation==13))
                     slog(ev.operation==13?"D6_METHOD_ACK":"D6_METHOD_ERROR",ev.function,
@@ -1225,6 +1349,9 @@ static unsigned collect(unsigned win_ms, struct req *r) {
                     r->m_first_len = (unsigned)ev.payload_len;
                     r->m_first_fn = ev.function;
                     r->m_first_pl = pl;
+                    r->m_first_node = ev.node;
+                    r->m_first_handle = ev.handle;
+                    r->m_first_instance = ev.inst;
                     for (int i = 0; i < 4; i++)
                         r->m_pl[i] = i < (int)ev.payload_len ? ev.payload[i] : 0;
                 }
@@ -1252,12 +1379,12 @@ static int perm_wait_d6_authority(void)
     for (unsigned slice = 0; slice <= D6_AUTHORITY_WAIT_MS / RECV_SLICE_MS; ++slice) {
         navram_poll();
         enum aa_perm_gate parent = perm_leg_command();
-        if (parent == AA_PERM_DENY || !navsd_d6_lifecycle_valid())
+        if (parent == AA_PERM_DENY || !navsd_d6_lifecycle_valid() ||
+            now_ms() - started >= D6_AUTHORITY_WAIT_MS || g_clock_bad)
             return 0;
         if (parent == AA_PERM_ALLOW && navsd_d6_forward_allowed())
-            return perm_leg_command() == AA_PERM_ALLOW;
-        if (now_ms() - started >= D6_AUTHORITY_WAIT_MS)
-            return 0;
+            return perm_leg_command() == AA_PERM_ALLOW &&
+                   now_ms() - started < D6_AUTHORITY_WAIT_MS && !g_clock_bad;
         collect(RECV_SLICE_MS, 0);
     }
     return 0;
@@ -1474,9 +1601,8 @@ static int do_register(unsigned *matched_io, int last) {
     }
 #endif
     if (perm_enabled && !w) {
-        /* A submitted registration remains correlated with this queue. */
+        /* The parked matcher owns any late result on this queue. */
         permanent_settle_d6(&reg);
-        g_registered = reg.matched && reg.m_pl[3]<0xfeu;
     }
     if (w > 0) perm_ledger_ack(MUT_REG_D6, 0x30001u | ((unsigned)g_fb << 8), reg.m_pl[3]);
     gfx_pending_end(&reg.pend);
@@ -1517,6 +1643,7 @@ static int do_register(unsigned *matched_io, int last) {
  * video, installs a peer anchor, or changes an old lease. */
 static int d6_probe_presence(void)
 {
+    d6_presence_node = d6_presence_handle = 0;
     g_addr = (struct gfx_address){.node=0xffff,.context16=g_ctx,.fblock=0xd6,.inst=1};
     g_fb = 0xd6;
     unsigned matched=0;
@@ -1529,12 +1656,47 @@ static int d6_probe_presence(void)
         result=await_reply(PROBE_WAIT_MS,&sync,OP_ERROR_PROP);
     gfx_pending_end(&sync.pend);
     if (result>0 && sync.m_first_op==12 && sync.m_first_len==1 && sync.m_first_pl<=1u) {
+        if (sync.m_first_instance == 1 && sync.m_first_node && sync.m_first_node < 0xfff0u) {
+            d6_presence_node = sync.m_first_node;
+            d6_presence_handle = sync.m_first_handle;
+        }
         slog("D6_PRESENCE_CONFIRMED",sync.m_first_pl,"matched",sync.matched);
         return 1;
     }
     if (!result) slog("D6_OBSERVATION_EXPIRED", sync.fn, "generation", perm_generation);
     slog("WAIT_D6_PRESENCE",sync.matched,"error",sync.e_op);
     return 0;
+}
+
+static int d6_map_retry_allowed(void)
+{
+    /* A forward-admission wait receives with no MAP matcher. Use a current
+     * snapshot here, since the original property request is still pending. */
+    return !perm_drained && navram_manual_current() && navsd_d6_forward_allowed() &&
+           perm_leg_command() == AA_PERM_ALLOW;
+}
+
+/* Keep the original MAP matcher active while checking the same peer.
+ * The probe is read-only and cannot settle a MAP or admit video. */
+static int d6_map_can_retry(struct req *layer)
+{
+    unsigned start = now_ms();
+    d6_map_retry_at = 0;
+    if (!d6_presence_node || !d6_map_retry_allowed() ||
+        !gfx_pending_begin(&d6_map_retry_probe,g_app,g_thread,0x400,gfx_ops_for(0x400),g_fb))
+        return 0;
+    layer->map_retry_peer = 1;
+    if (ctrl_send_packet(GFX_SYNC_GET,0) == 0) {
+        for (unsigned i = 0; i < PROBE_WAIT_MS / RECV_SLICE_MS; ++i) {
+            collect(RECV_SLICE_MS,layer);
+            map_retry_check(layer);
+            if (layer->matched || layer->map_retry_veto || d6_map_retry_at ||
+                now_ms()-start >= PROBE_WAIT_MS || perm_leg_command()!=AA_PERM_ALLOW)
+                break;
+        }
+    }
+    gfx_pending_end(&d6_map_retry_probe);
+    return !layer->matched && !layer->map_retry_veto && d6_map_retry_at;
 }
 
 /* In cleanup, a read-only 400 is a reachability hint for sending the
@@ -1563,8 +1725,14 @@ static void d6_cleanup_close_step(void)
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
     if (!ns_owner_ccf_unsubmitted() || !ns_owner_before_ccf(1)) return;
 #endif
+    /* A revoke can arrive while a quiet peer disappears, before the next
+     * rate poll detects it. Check the original peer before the first CCF
+     * in every permanent cleanup path. Presence cannot settle a sent CCF. */
+    unsigned now = now_ms();
+    if (g_clock_bad) return;
+    if (!d6_close_probe_attempted || now - d6_close_probe_at >= PROBE_WAIT_MS)
+        d6_close_needs_presence = 1;
     if (d6_close_needs_presence) {
-        unsigned now = now_ms();
         if (d6_close_probe_attempted && now - d6_close_probe_at < PROBE_WAIT_MS) return;
         gfx_pending_end(&d6_close_probe);
         d6_close_probe_at = now;
@@ -1581,6 +1749,7 @@ static void d6_cleanup_close_step(void)
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
     if (!ns_owner_before_ccf(0)) return;
 #endif
+    if (now_ms() - d6_close_probe_at >= PROBE_WAIT_MS || g_clock_bad) return;
     struct req close = {.fn = 0xccf};
     d6_close_required = 0;
     if (!d6_begin_method(&close)) {
@@ -1623,8 +1792,7 @@ static void permanent_settle_d6(struct req *request)
     clear_own_go();
     perm_publish(AA_PERM_REVOKED, g_rev);
     navsd_cleanup_mode();
-    if (!await_reply(D6_SETTLE_MS, request, OP_ERR_METH))
-        d6_retain_request(request);
+    d6_retain_request(request);
     perm_wait_tx();
 #else
     (void)request;
@@ -1689,24 +1857,16 @@ static void permanent_rate_resume(const struct req *request, unsigned paused_bef
 static void release_connection(void) {
 #if defined(NAV_FULL_IMAGE)
     navsd_cleanup_begin();
-#endif
-#if defined(NAV_FULL_IMAGE)
-    /* An old pending Connect can still install state. Its later close,
-     * including a reply received inside perm_wait_tx, belongs to the
-     * single cleanup step. An unresponsive peer awaits 400 reachability. */
-    if (perm_enabled && !perm_cleanup_route()) {
-        d6_close_required = perm_d6_unsettled = 1;
+    if (perm_enabled) {
+        /* An old pending Connect can still install state. Its later close,
+         * including a reply received inside perm_wait_tx, belongs to the
+         * same single cleanup step and its reachability gate. */
+        if (!d6_parked[D6_CONNECT].active && !d6_parked[D6_DISCONNECT].active) {
+            d6_close_required = perm_d6_unsettled = 1;
+            d6_cleanup_close_step();
+        }
         return;
     }
-    if (perm_enabled && (d6_close_required || d6_parked[D6_CONNECT].active ||
-                         d6_parked[D6_DISCONNECT].active)) return;
-#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
-    if (perm_enabled && !ns_owner_ccf_unsubmitted()) return;
-    if (perm_enabled && !ns_owner_before_ccf(0)) {
-        d6_close_required = perm_d6_unsettled = 1;
-        return;
-    }
-#endif
 #endif
     struct req disc = { .fn = 0xccf };
     if (!d6_begin_method(&disc)) {
@@ -1717,11 +1877,6 @@ static void release_connection(void) {
     int sent = ctrl_send(GFX_DISCONNECT, &a);
     int result = sent == 0 || sent == CTRL_SEND_UNKNOWN
         ? d6_wait_method(DISC_WAIT_MS, &disc, GFX_DISCONNECT, &a) : -1;
-#if defined(NAV_FULL_IMAGE)
-    if (perm_enabled && result == 0) d6_retain_request(&disc);
-    if (perm_enabled && sent == CTRL_SEND_BLOCKED)
-        d6_close_required = perm_d6_unsettled = 1;
-#endif
     if (perm_enabled && result < 0 && sent != CTRL_SEND_BLOCKED)
         perm_cleanup_unknown = 1;
     gfx_pending_end(&disc.pend);
@@ -1793,27 +1948,28 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
                     w = 0; break;
                 }
             }
-            if (perm_enabled && attempt > 1) {
-                /* Keep the original pending MAP, lease and layer value.
-                 * Unlike the initial send, never wait without that matcher
-                 * while checking authority for the one rearm. */
-                navram_poll();
-                if (!navsd_d6_forward_allowed() || perm_leg_command() != AA_PERM_ALLOW) {
-                    slog("MAP rearm blocked by current authority", attempt, 0, 0);
+#endif
+#if defined(NAV_FULL_IMAGE)
+            if (attempt > 1 && perm_enabled) {
+                if (!d6_map_can_retry(&layer)) {
+                    w = layer.e_seen ? -1 : layer.matched ? 1 : 0;
+                    break;
+                }
+                slog("MAP retry same reachable peer",d6_presence_node,"attempt",attempt);
+                if (!d6_map_retry_allowed() ||
+                    !aa_perm_fresh(now_ms(),d6_map_retry_at,PROBE_WAIT_MS) || g_clock_bad) {
                     w = 0;
                     break;
                 }
-                sent = ctrl_send_packet(GFX_LAYER, &a);
-                if (sent != 0) {
-                    /* Failure to rearm cannot resolve the original request. */
-                    slog("MAP rearm send failed", attempt, 0, 0);
-                    w = 0;
-                    break;
-                }
+                d6_repeat_map = layer.map_repeated = 1;
+                sent = ctrl_send_packet(GFX_LAYER,&a);
+                d6_repeat_map = 0;
             } else
 #endif
-                sent = ctrl_send(GFX_LAYER, &a);
-            if (sent != 0) {
+            {
+                sent = ctrl_send(GFX_LAYER,&a);
+            }
+            if (sent != 0 && sent != CTRL_SEND_UNKNOWN) {
                 gfx_pending_end(&layer.pend);
                 drop_registration();
                 if (last) result_write(GFXC_SEND_FAIL, 0, 0);
@@ -1822,10 +1978,15 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
             unsigned started = now_ms();
             w = await_reply(window, &layer, OP_ERROR_PROP);
 #if defined(NAV_FULL_IMAGE)
-            if (w != 0 || attempt >= 2) break;
+            if (w != 0 || attempt >= 2) {
+                /* An error after a repeat cannot settle the other send. */
+                if (perm_enabled && attempt > 1 && w < 0) w = 0;
+                break;
+            }
             unsigned elapsed = now_ms() - started;
             map_retry_check(&layer);
-            if (layer.map_retry_veto || elapsed < window) {
+            if (layer.map_retry_veto || elapsed < window ||
+                (perm_enabled && (sent != 0 || !layer.wait_expired))) {
                 slog("MAP retry blocked", layer.map_retry_veto, "elapsed", elapsed);
                 break;
             }
@@ -1839,6 +2000,7 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
 #endif
         }
         if (w == 0) permanent_settle_d6(&layer);
+        else perm_ledger_ack(MUT_MAP,3u,w > 0 ? 12u : layer.e_op);
         gfx_pending_end(&layer.pend);
         total_matched += layer.matched;
         slog("phase layer matched", layer.matched, "env", layer.n_env);
@@ -1902,6 +2064,14 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
 
 #if defined(NAV_FULL_IMAGE)
     navram_map_observed();
+    /* Connect publishes a new native phase. The preceding ready pulse
+     * only covered negotiation, and an immediate Rate2 can beat ready23. */
+    if (perm_enabled && !perm_wait_d6_authority()) {
+        g_tx_terminal = TT_DENIED;
+        slog("POST_CONNECT_READY_WAIT_ENDED", perm_generation, 0, 0);
+        ns_trace_admit(TRC_ADMIT_DENIED);
+        goto d6_cleanup;
+    }
 #endif
 
     /* 3. readiness probes. WS-050: under NAV_FULL_IMAGE the rate Get feeds
@@ -2098,6 +2268,7 @@ static int d6_control_leg(unsigned *matched_io, unsigned *last_err_io, int last)
     }
 
 #if defined(NAV_FULL_IMAGE)
+d6_cleanup:
     /* revoke live pump permission before disconnect/lease release —
      * normal end (txdone/deadline) and every revocation share this path */
     if (!perm_enabled) g_tx_active=0;

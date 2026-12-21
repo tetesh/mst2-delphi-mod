@@ -1,0 +1,15 @@
+{
+  "media": {
+    "title": "page.media",
+    "items": [
+      [
+        "indicator.media_metadata",
+        "indicator",
+        "indicator.media.metadata",
+        {
+          "description": "short.media_metadata"
+        }
+      ]
+    ]
+  }
+}

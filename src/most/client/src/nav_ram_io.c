@@ -1,5 +1,6 @@
 #include "nav_ram_wire.h"
 #include "nav_video_wire.h"
+#include "../../common/park_intent.h"
 #if defined(AIDNAV_QNX_OPAQUE_STDIO)
 /* Standard C opaque-pointer calls only. No FILE fields or guessed structure
  * layout. Resolved exports are pinned against actual libc.so.3 at build time. */
@@ -23,22 +24,24 @@ extern int *__get_errno_ptr(void);
 /* Reopen existing fixed-size slots without truncation. CRC still rejects
  * partial writes. A new nonce-scoped slot is created only if absent. */
 int nav_ram_write(const char*path,const unsigned char*b,size_t n){
- if(!path||!b||(n!=32&&n!=36&&n!=NAV_VIDEO_TIMED_BYTES&&n!=NAV_RAM_REPLUG_BYTES))return 0;
+ if(!path||!b||(n!=32&&n!=36&&n!=NAV_VIDEO_TIMED_BYTES&&n!=NAV_RAM_REPLUG_BYTES&&n!=AA_PARK_INTENT_BYTES))return 0;
  FILE*f=fopen(path,"r+b");if(!f){if(RAM_ERRNO!=2)return 0;f=fopen(path,"wb");}if(!f)return 0;
- /* Java accepts exactly one APR1 record. Do not overwrite an unexpected
-  * slot or report success for a write that leaves trailing bytes. */
- if(n==NAV_RAM_REPLUG_BYTES){
+ /* Java requires exact length for APR1 and APA1. An existing complete
+  * slot is overwritten in place so concurrent readers can validate it. */
+ int fixed=n==NAV_RAM_REPLUG_BYTES||n==AA_PARK_INTENT_BYTES;
+ if(fixed){
   long size=fseek(f,0,SEEK_END)==0?ftell(f):-1;
-  if((size!=0&&size!=(long)n)||fseek(f,0,SEEK_SET)!=0){fclose(f);return 0;}
+  if(size<0||size>(long)n||(n==NAV_RAM_REPLUG_BYTES&&size!=0&&size!=(long)n)||
+     fseek(f,0,SEEK_SET)!=0){fclose(f);return 0;}
  }
  int good=fwrite(b,1,n,f)==n;
- if(good&&n==NAV_RAM_REPLUG_BYTES)good=fseek(f,0,SEEK_END)==0&&ftell(f)==(long)n;
+ if(good&&fixed)good=fseek(f,0,SEEK_END)==0&&ftell(f)==(long)n;
  if(fclose(f)!=0)good=0;
  return good;
 }
 size_t nav_ram_read_observed(const char*path,unsigned char*b,size_t n,struct nav_ram_read_observation*o){
  if(o){o->stage=1;o->got=0;o->saved_errno=0;}
- if(!path||!b||(n!=32&&n!=36&&n!=NAV_VIDEO_TIMED_BYTES))return 0;
+ if(!path||!b||(n!=32&&n!=36&&n!=NAV_VIDEO_TIMED_BYTES&&n!=AA_PARK_INTENT_BYTES))return 0;
  FILE*f=fopen(path,"rb");if(!f){if(o)o->saved_errno=RAM_ERRNO;return 0;}
  size_t got=fread(b,1,n,f);int extra=fgetc(f);
  if(o){o->got=got;o->stage=got!=n?2:extra>=0?3:0;}

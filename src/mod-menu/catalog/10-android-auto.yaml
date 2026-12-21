@@ -1,0 +1,222 @@
+{
+  "aa10": {
+    "title": "page.aa10",
+    "items": [
+      [
+        "page.maneuvers",
+        "page",
+        "aa10-maneuvers"
+      ],
+      [
+        "page.map",
+        "page",
+        "aa10-map"
+      ]
+    ]
+  },
+  "aa10-maneuvers": {
+    "title": "page.maneuvers",
+    "items": [
+      [
+        "setting.show_street_name",
+        "toggle",
+        "settings.android-auto.aid-10.show_street_name",
+        {
+          "description": "short.show_street_name"
+        }
+      ],
+      [
+        "indicator.maneuver_arrow",
+        "indicator",
+        "indicator.aa10.arrow",
+        {
+          "description": "short.maneuver_arrow"
+        }
+      ],
+      [
+        "indicator.maneuver_distance",
+        "indicator",
+        "indicator.aa10.distance",
+        {
+          "description": "short.maneuver_distance"
+        }
+      ],
+      [
+        "setting.hide_app_turn_card",
+        "toggle",
+        "settings.android-auto.aid-10.hide_app_turn_card",
+        {
+          "description": "short.hide_app_turn_card"
+        }
+      ]
+    ]
+  },
+  "aa10-map": {
+    "title": "page.map",
+    "items": [
+      [
+        "setting.dpi",
+        "number",
+        "settings.android-auto.aid-10.dpi",
+        {
+          "description": "short.dpi"
+        }
+      ],
+      [
+        "page.insets",
+        "page",
+        "aa10-insets",
+        {
+          "description": "short.insets"
+        }
+      ]
+    ]
+  },
+  "aa10-insets": {
+    "title": "page.insets",
+    "items": [
+      [
+        "setting.safe_area_left",
+        "number",
+        "settings.android-auto.aid-10.safe_area_left",
+        {
+          "description": "short.safe_area_left"
+        }
+      ],
+      [
+        "setting.safe_area_right",
+        "number",
+        "settings.android-auto.aid-10.safe_area_right",
+        {
+          "description": "short.safe_area_right"
+        }
+      ],
+      [
+        "setting.safe_area_top",
+        "number",
+        "settings.android-auto.aid-10.safe_area_top",
+        {
+          "description": "short.safe_area_top"
+        }
+      ],
+      [
+        "setting.safe_area_bottom",
+        "number",
+        "settings.android-auto.aid-10.safe_area_bottom",
+        {
+          "description": "short.safe_area_bottom"
+        }
+      ]
+    ]
+  },
+  "aa12": {
+    "title": "page.aa12",
+    "items": [
+      [
+        "page.maneuvers",
+        "page",
+        "aa12-maneuvers"
+      ],
+      [
+        "page.map",
+        "page",
+        "aa12-map"
+      ]
+    ]
+  },
+  "aa12-maneuvers": {
+    "title": "page.maneuvers",
+    "items": [
+      [
+        "setting.show_street_name",
+        "toggle",
+        "settings.android-auto.aid-12.show_street_name",
+        {
+          "description": "short.show_street_name"
+        }
+      ],
+      [
+        "indicator.maneuver_arrow",
+        "indicator",
+        "indicator.aa12.arrow",
+        {
+          "description": "short.maneuver_arrow"
+        }
+      ],
+      [
+        "indicator.maneuver_distance",
+        "indicator",
+        "indicator.aa12.distance",
+        {
+          "description": "short.maneuver_distance"
+        }
+      ],
+      [
+        "setting.hide_app_turn_card",
+        "toggle",
+        "settings.android-auto.aid-12.hide_app_turn_card",
+        {
+          "description": "short.hide_app_turn_card"
+        }
+      ]
+    ]
+  },
+  "aa12-map": {
+    "title": "page.map",
+    "items": [
+      [
+        "setting.dpi",
+        "number",
+        "settings.android-auto.aid-12.dpi",
+        {
+          "description": "short.dpi"
+        }
+      ],
+      [
+        "page.insets",
+        "page",
+        "aa12-insets",
+        {
+          "description": "short.insets"
+        }
+      ]
+    ]
+  },
+  "aa12-insets": {
+    "title": "page.insets",
+    "items": [
+      [
+        "setting.safe_area_left",
+        "number",
+        "settings.android-auto.aid-12.safe_area_left",
+        {
+          "description": "short.safe_area_left"
+        }
+      ],
+      [
+        "setting.safe_area_right",
+        "number",
+        "settings.android-auto.aid-12.safe_area_right",
+        {
+          "description": "short.safe_area_right"
+        }
+      ],
+      [
+        "setting.safe_area_top",
+        "number",
+        "settings.android-auto.aid-12.safe_area_top",
+        {
+          "description": "short.safe_area_top"
+        }
+      ],
+      [
+        "setting.safe_area_bottom",
+        "number",
+        "settings.android-auto.aid-12.safe_area_bottom",
+        {
+          "description": "short.safe_area_bottom"
+        }
+      ]
+    ]
+  }
+}

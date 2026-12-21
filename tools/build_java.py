@@ -21,6 +21,7 @@ SOURCES = NAV / "java"
 GENERATORS = NAV / "bytecode"
 REPRO = NAV / "reproducibility"
 RESOURCES = NAV / "resources"
+MENU = PROJECT / "src/mod-menu"
 JAVA_47 = bytes.fromhex("cafebabe0000002f")
 JAVA_49 = bytes.fromhex("cafebabe00000031")
 
@@ -135,6 +136,8 @@ def patch_oem(args, work):
             operands = [kind, before, after, owner]
         else:
             operands = [before, after]
+            if generator == "BootstrapPatcher" and args.mod_menu:
+                operands.append("--mod-menu")
         run_java(args, "java", "-classpath", classpath([stage, args.asm]), generator, *operands)
         return retarget_class(after.read_bytes())
 
@@ -178,11 +181,6 @@ def build_members(args, work):
         legacy=True, jsr=True,
     ))
     for stage, source, kept in (
-        ("ram-companions", "aidnav/NavRamTransport.java", (
-            "aidnav/NavRamTransport$1.class", "aidnav/NavRamTransport$2.class",
-            "aidnav/NavRamTransport$Snapshot.class", "aidnav/NavRamTransport$Video.class",
-        )),
-        ("session-companion", "aidnav/NavSession.java", ("aidnav/NavSession$1.class",)),
         ("owner-callback", "aidnav/NavHmiUnit.java", ("aidnav/NavHmiUnit$1.class",)),
         ("guidance-packet", "aidnav/guidance/GuidanceIngress.java",
          ("aidnav/guidance/GuidanceIngress$Packet.class",)),
@@ -202,6 +200,11 @@ def build_members(args, work):
     media_sources = list((SOURCES / "de/vw/mib/aid").rglob("*.java"))
     members.update(compile_java(args, media_sources, work / "media", [patched_dir, *dependencies]))
     members.update(patches)
+    if args.mod_menu:
+        menu_sources = sorted((MENU / "java").rglob("*.java"))
+        if not menu_sources:
+            raise ValueError("Missing native settings menu sources")
+        members.update(compile_java(args, menu_sources, work / "mod-menu", dependencies))
     name = "META-INF/MANIFEST.MF"
     members[name] = (RESOURCES / name).read_bytes()
     return members
@@ -222,13 +225,22 @@ def build(args):
         work = Path(temp)
         members = build_members(args, work)
         candidate = work / artifact_name
-        write_jar(candidate, RESOURCES / "jar-layout.json", members)
+        layout = RESOURCES / "jar-layout.json"
+        if args.mod_menu:
+            groups = json.loads(layout.read_text())
+            groups.append({"date_time": [2026, 12, 19, 0, 0, 0], "mode": 420,
+                           "members": sorted(name for name in members if name.startswith("de/vw/mib/modmenu/"))})
+            layout = work / "jar-layout.json"
+            layout.write_text(json.dumps(groups))
+        write_jar(candidate, layout, members)
         comparisons = [compare_jar(candidate, path.resolve()) for path in args.reference]
         sources = [Path(__file__), Path(__file__).with_name("java_archive.py"),
-                   *NAV.rglob("*.java"), *RESOURCES.rglob("*")]
+                   *NAV.rglob("*.java"), *RESOURCES.rglob("*"),
+                   *(MENU.rglob("*") if args.mod_menu else [])]
         report = {
             "sha256": file_sha256(candidate),
             "compass": args.compass,
+            "mod_menu": args.mod_menu,
             "size": candidate.stat().st_size,
             "python": sys.version.split()[0],
             "zlib": zlib.ZLIB_RUNTIME_VERSION,
@@ -255,6 +267,7 @@ def main():
         parser.add_argument("--" + name.replace("_", "-"), type=Path, required=True)
     parser.add_argument("--jdk-home", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--mod-menu", action="store_true", help="include the native settings menu for supported HU profiles")
     parser.add_argument("--compass", action="store_true", help="enable CompassInfo for the NAR 17264 build")
     parser.add_argument("--reference", type=Path, action="append", default=[],
                         help="Optional release JAR to compare after the source build; repeatable")

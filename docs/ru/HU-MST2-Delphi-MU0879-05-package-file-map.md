@@ -4,11 +4,13 @@
 
 ## Как читать размещение
 
-Файлы профиля находятся на SD в `profiles/<ID>/payload/`, сохраняя относительную иерархию путей ГУ. Например, `payload/ffs/etc/rc` устанавливается в `/ffs/etc/rc`. Поля `profile.json` содержат точные пути, SHA256, режимы и необходимые SystemManager CRC32/размеры. Эта статья объясняет роли; источником машинных значений остаётся профиль.
+Большинство файлов профиля находится на SD в `profiles/<ID>/payload/` и повторяет иерархию путей ГУ. Общие видеофайлы находятся в `shared/video/`, их пути задаёт карта `shared/payloads.json`. Например, `payload/ffs/etc/rc` устанавливается в `/ffs/etc/rc`. Поля `profile.json` содержат точные пути, SHA256, режимы и необходимые SystemManager CRC32/размеры. Эта статья объясняет роли; источником машинных значений остаётся профиль.
 
 Перед первой заменой установщик сохраняет фактические байты, наличие и поддерживаемые метаданные назначения. При полном удалении существовавший до установки файл возвращается, добавленный удаляется. Обновления сохраняют первый бэкап. Поэтому слово «original» в имени runtime-копии не означает, что именно ею нужно восстанавливать исходную систему: восстановление делает установщик по бэкапу пользователя.
 
-## Все 35 поставляемых файлов ГУ
+## 35 файлов базового профиля ГУ
+
+Таблица описывает 35 записей из списка `files` в исходном `profile.json`. Полный пакет с CarPlay и toolbox добавляет файлы, перечисленные ниже; исходная базовая таблица не является полной описью такого ZIP. Общие компоненты, например Java JAR, также собираются с выбранными опциями. Пути и хеши для конкретного ZIP приведены в его [`MANIFEST.json`](#package-manifest).
 
 В строке «ELF» обозначен нативный исполняемый файл или библиотека ARM/QNX; происхождение кода указано в описании. «Shell» включает таблицы переменных в shell-синтаксисе. Данные не становятся программой из-за выставленного executable-бита.
 
@@ -33,7 +35,7 @@
 | `/extbin/apps/bin/.aa-live-permanent-r1/aa-hwve-worker` | ELF | Закреплённый аппаратный видеопомощник совместимости. Не следует считать его наличие доказательством запуска отдельного worker в каждом сеансе. |
 | `/extbin/apps/bin/.aa-live-permanent-r1/protocol.mode` | Данные | Совместимые данные со значением AA 1.7. Активный тракт не использует этот файл для выбора режима; это не переключатель двух версий AA. |
 | `/extbin/apps/hmi/HMI/jar/aidnav-clock.so` | ELF | JNI-библиотека монотонного времени для Java-таймеров сеанса. |
-| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | JAR | Собственные Java-классы NavSD, карты, подсказок и медиа; подключаются runHMI через boot classpath. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | JAR | Java-классы проекции, подсказок, медиа и nextGet toolbox; подключаются runHMI через boot classpath. |
 | `/extbin/apps/hmi/HMI/jar/aidnav-util` | ELF | Узкий файловый/checksum helper; HMI shell-лаунчер runHMI.sh проверяет им JAR и JNI-библиотеку. |
 | `/extbin/aavideo/test.meta` | Данные | Длительность и скорость подачи тестового клипа для отправителя. |
 | `/extbin/aavideo/test.ts` | Данные | Клип для тестового режима отправителя, сгенерированный из заставки проекта. Заставка обычного режима встроена в кодек. |
@@ -50,6 +52,21 @@
 | `/extbin/apps/bin/.aa-live-permanent-r1/enabled` | Данные | Разрешение запуска постоянного режима, потребляемое launcher-компонентами; изменяемое состояние. |
 | `/ffs/etc/rc` | Shell | Ранний загрузочный hook с вызовом NavSD-помощника. Это изменяемый файл рабочего цикла, а не новый постоянный bootloader. |
 
+## Дополнения полного пакета CarPlay и toolbox
+
+| Путь на ГУ | Назначение |
+|---|---|
+| `/extbin/apps/bin/CarPlayAIDLauncher`, `/extbin/apps/lib/libcp111-hooks.so` | Запуск CarPlay и подключение дополнительного видеопотока для выбранной AID. |
+| `/extbin/apps/bin/mm-ipod`, `/extbin/apps/lib/libcp-route-ipod.so`, `/extbin/apps/cfg/iap2.cfg`, `/extbin/apps/cfg/cp-route-stock.cfg` | Подключение структурированных подсказок CarPlay и конфигурация iAP2. |
+| `/extbin/apps/hmi/Resources/skin<ID>/Images/mst2-delphi-mod-{grid,flow,back}.png` | Три изображения меню для каждого поддерживаемого ID скина: 1, 4, 5, 6, 8. |
+| `/extbin/apps/mst2-menu-info.conf` | Сведения об установленном профиле и идентификации ГУ. |
+| `/extbin/apps/mst2-menu-bank/installer-engine` | Установленный помощник применения настроек и переключения AID. Отдельная сборка от SD-движка. |
+| `/extbin/apps/mst2-menu-bank/aid-10/`, `/extbin/apps/mst2-menu-bank/aid-12/` | Закреплённые комплекты обеих раскладок: codec, probe, runtime pins, лаунчеры AA/MOST, CarPlay hooks и заставка. Внутренние пути повторяют назначения на ГУ. |
+
+Рабочий `/extbin/apps/mst2-projection.conf` создаётся установщиком из проверенных параметров, затем обслуживается меню. Это не готовый файл, который нужно искать и редактировать на SD. Дополнения и настройка JAR включаются через `--carplay --mod-menu`. [Структура SD](PROJECT-sd-package.md#sd-structure) · [Меню и настройки](PROJECT-mod-menu.md)
+
+<a id="package-manifest"></a>
+
 ## Общие файлы на SD
 
 Эти файлы не являются дополнительными компонентами видеотракта на ГУ.
@@ -64,14 +81,19 @@
 | `installer/entry.sh` | Организация выбора профиля, установки/обновления/удаления и автодиагностики |
 | `installer/identity-reader` | C-программа чтения фактов ГУ; не содержит список разрешённых variant |
 | `installer/package-io` | C-помощник выбора профиля, файловых операций SD и публикации результатов/бэкапов |
-| `installer/installer-engine` | C-движок транзакций, бэкапа, обновления, rollback и полного удаления |
+| `installer/installer-engine` | SD-сборка движка транзакций, чтения общих источников, бэкапа, обновления, rollback и удаления; отдельно от установленного помощника меню |
 | `installer/diag-collector` | C-сборщик ограниченной диагностики; отказ одного источника не отменяет остальные |
 | `installer/diagnostics-default.json` | Общий набор источников для диагностического fallback без подтверждённого профиля |
-| `installer/unpack_diagnostics.py` | Python-инструмент распаковки диагностического bundle на компьютере; на ГУ не требуется Python |
+| `installer/unpack_diagnostics.py` | Распаковка диагностического bundle на компьютере; на ГУ Python не требуется |
+| `installer/unpack_guidance_history.py` | Декодирование записей входных подсказок телефона и штатного вывода AID на компьютере |
+| `installer/unpack_tx_keyframe.py` | Извлечение захваченного ключевого видеокадра из debug-данных на компьютере |
 | `profiles/<ID>/profile.json` | Условия допуска, payload, пути и метаданные установки |
+| `shared/payloads.json` | Сопоставление путей относительно профилей с путями общих файлов на SD |
+| `shared/video/<AID>/aa-live-codec`, `shared/video/<AID>/test.ts` | Общие кодек и тестовая заставка для каждой раскладки AID |
 | `profiles/<ID>/diagnostics.json` | Источники диагностики и критерии локальной готовности данного профиля |
 | `docs/RUNBOOK_RU.md`, `docs/RUNBOOK_EN.md` | Инструкция установки/обновления/удаления на двух языках |
 | `docs/PROFILE_SCHEMA_RU.md`, `docs/PROFILE_SCHEMA_EN.md` | Схема декларативной идентификации профиля |
+| Остальные `docs/*_RU.md`, `docs/*_EN.md`, `docs/WIDGET_FONT_LICENSE.txt` | Заметки выпуска, toolbox, настройки, CarPlay, совместимость, проверки, руководство разработчика и лицензия шрифта; [указатель](PROJECT-sd-package.md) |
 
 ## Что появляется во время работы
 
@@ -83,15 +105,15 @@
 
 ## Откуда берутся файлы пакета
 
-`profiles/<ID>/build.json` выбирает адаптер ГУ и карту компонентов. Для MU0879 используется `src/platform/delphi/mu0879-std2plus/`, для MU0883 — `src/platform/delphi/mu0883-std2plus/`, в том числе в профиле NAR → EU. Таблицы ниже охватывают все поставляемые файлы ГУ и SD. [Карта компонентов](../../src/components.json) · [Сборщик профиля](../../tools/build.py) · [Упаковщик SD](../../tools/package_sd.py) · [Руководство сборки](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+`profiles/<ID>/build.json` выбирает адаптер ГУ и карту компонентов. Для MU0879 используется `src/platform/delphi/mu0879-std2plus/`, для MU0883 — `src/platform/delphi/mu0883-std2plus/`, в том числе в профиле NAR → EU. Таблицы ниже указывают источники файлов базового профиля и общих файлов на SD. [Карта компонентов](../../src/components.json) · [Сборщик профиля](../../tools/build.py) · [Упаковщик SD](../../tools/package_sd.py) · [Руководство сборки](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
 
 ### Устанавливаемые файлы ГУ
 
-В первом столбце указаны пути назначения на ГУ. В ZIP они находятся под `profiles/<ID>/payload/`, без начального `/`. Исходные текстовые файлы адаптера находятся под его `runtime/` по тем же относительным путям.
+В первом столбце указаны пути назначения на ГУ. В ZIP большинство соответствующих файлов находится под `profiles/<ID>/payload/`, без начального `/`. Пути к кодеку и тестовой заставке задаёт карта общих источников. Исходные текстовые файлы адаптера находятся под его `runtime/` по тем же относительным путям.
 
 | Файлы пакета | Исходники и входы сборки |
 |---|---|
-| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/`, сборка — `tools/build_java.py`. Используются внешний Java API штатного HMI и отдельные преобразованные штатные классы. Привязка профиля включает необязательный компас только для NAR → EU MU0883/17264. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java-исходники и генераторы в `src/navigation/` и `src/mod-menu/`, сборка — `tools/build_java.py`. Используются внешний Java API штатного HMI и отдельные преобразованные штатные классы. Привязка профиля включает необязательный компас только для NAR → EU MU0883/17264. |
 | `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | Исходники AA-probe в `src/android-auto/`; сборка — `tools/build_aa_media.py` и `tools/aa_media_probe.py` с входами выбранной версии ПО. |
 | `/extbin/apps/lib/aavideo.so` | Исходники отправителя в `src/most/sender/` и общие модули MOST; сборка — `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C-исходники в `src/media/`; сборка — `tools/build_aa_media.py` с настройками выбранной версии ПО. |
@@ -119,13 +141,14 @@
 | Файлы пакета | Исходники и входы сборки |
 |---|---|
 | `delphi.sh`<br>`installer/entry.sh` | Копии `installer/delphi.sh` и `installer/entry.sh` из репозитория. |
-| `installer/installer-engine` | C-исходники `installer/install_engine.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
+| `installer/installer-engine` | `installer/install_engine.c`, `installer/sha256.c` и `src/most/common/process_identity.c`; `tools/build_installer.py --component engine-sd` включает `MST2_SD_SHARED_PAYLOADS`. Встроенный в банк помощник собирается с `--component engine` без этого флага. |
 | `installer/identity-reader` | `installer/identity_reader.c`, заголовки установщика и zlib из QNX SDK; сборка — `tools/build_installer.py`. |
 | `installer/package-io` | `installer/package_io.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
 | `installer/diag-collector` | `installer/diagnostics.c` и `installer/sha256.c`; сборка — `tools/build_installer.py`. |
 | `installer/diagnostics-default.json` | Копия `installer/diagnostics-default.json` из репозитория. |
-| `installer/unpack_diagnostics.py` | Копия `tools/unpack_diagnostics.py` из репозитория, переименованная только по пути назначения. |
-| `config.ini` | `tools/package_sd.py` использует `installer/config.ini`. В полном пакете явно задано `video_profile=aid-10`; пакет только с альтернативой выбирает включённый базовый профиль. Комментарии описывают размер AID в дюймах и экспериментальный статус `aid-12`. Пользовательский пакет с разными defaults для разных ГУ сохраняет выбор `auto` по профилю ГУ. |
+| `installer/unpack_diagnostics.py`<br>`installer/unpack_guidance_history.py`<br>`installer/unpack_tx_keyframe.py` | Копии одноимённых файлов из `tools/`; исполняются на компьютере после сбора. |
+| `shared/payloads.json`<br>`shared/video/<AID>/aa-live-codec`<br>`shared/video/<AID>/test.ts` | Упаковщик объединяет совпадающие байты и права видеоресурсов, формирует карту прежних логических источников и сохраняет SHA. Поля назначения профиля остаются прежними. |
+| `config.ini` | Упаковщик использует `installer/config.ini`; в полном toolbox-пакете оставляет шесть параметров установки/диагностики. На первой установке `video_profile=aid-10` выбирает 10.25 дюйма, явный `aid-12` — экспериментальную 12.3-дюймовую раскладку. Обновление сохраняет установленный выбор; параметры проекции меняются в меню. |
 | `release.json` | `tools/package_sd.py` записывает версию, переданную параметром `--version`. |
 | `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` формирует опись из фактических файлов и выбранных профилей. `SHA256SUMS` включает хеш `MANIFEST.json`, но не самого себя. |
 | `profiles/<ID>/profile.json` | Основа — `profiles/<ID>/profile.json` из репозитория. Сборщик подставляет хеши пересобранных компонентов. Упаковщик добавляет выбранное видео и хеши альтернативных файлов. |
@@ -133,9 +156,9 @@
 | `docs/RUNBOOK_RU.md`<br>`docs/RUNBOOK_EN.md` | `tools/package_sd.py` берёт `docs/ru/PROJECT-user-guide.md` и `docs/en/PROJECT-user-guide.md`. Ссылки на вложенные документы сохраняются локальными, остальные переносятся на тег выпуска. |
 | `docs/PROFILE_SCHEMA_RU.md`<br>`docs/PROFILE_SCHEMA_EN.md` | Аналогично формируются из `docs/ru/PROJECT-profile-schema.md` и `docs/en/PROJECT-profile-schema.md` с переносом ссылок. |
 
-### Дополнительные файлы AID 12
+### Дополнительные файлы AID 12.3 дюйма
 
-Для каждого профиля ГУ полный пакет содержит шесть альтернативных файлов под `profiles/<ID>/payload/video/aid-12/`. В пакете с CarPlay седьмым файлом добавляется `extbin/apps/lib/libcp111-hooks.so` для 800×480. Лаунчер CarPlay общий для обоих видеопрофилей. Пути в таблице отсчитываются от этого каталога. Это результаты отдельной сборки с настройками `video-profiles/aid-12.json`. Остальные файлы общие с основным видеопрофилем. `profile.json` содержит хеши замен, по которым установщик выбирает нужные байты.
+Для каждого профиля ГУ полный пакет описывает шесть альтернатив с логическими путями в `profiles/<ID>/payload/video/aid-12/`. Пути к кодеку и тестовой заставке ведут в `shared/video/aid-12/`. В пакете с CarPlay седьмая альтернатива — `extbin/apps/lib/libcp111-hooks.so` для 800×480. Лаунчер CarPlay общий для обоих видеопрофилей. Пути в таблице указаны относительно логического каталога варианта. Это результаты отдельной сборки с настройками `video-profiles/aid-12.json`. Остальные файлы общие с основным видеопрофилем. `profile.json` содержит хеши замен, по которым установщик выбирает нужные байты.
 
 | Файлы пакета | Исходники и входы сборки |
 |---|---|

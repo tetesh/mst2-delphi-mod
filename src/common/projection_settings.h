@@ -42,12 +42,28 @@ struct projection_carplay_settings {
     int show_street_name;
 };
 
+enum projection_video_source {
+    PROJECTION_VIDEO_LEGACY,
+    PROJECTION_VIDEO_CODING,
+    PROJECTION_VIDEO_CONFIG,
+    PROJECTION_VIDEO_MANUAL
+};
+
+enum projection_video_coding {
+    PROJECTION_VIDEO_CODING_UNKNOWN,
+    PROJECTION_VIDEO_RESOLUTION_1,
+    PROJECTION_VIDEO_RESOLUTION_2,
+    PROJECTION_VIDEO_RESOLUTION_3
+};
+
 struct projection_settings {
     struct projection_aa_settings aa10, aa12;
     struct projection_carplay_settings carplay10, carplay12;
     /* Installer-observed raster, never inferred from the four section values.
      * Zero is the legacy format with no installed-profile receipt. */
     int active_video_profile;
+    enum projection_video_source video_source;
+    enum projection_video_coding video_coding;
 };
 
 enum projection_settings_section {
@@ -68,6 +84,13 @@ static const char *const projection_settings_layouts[] = {
     "topAligned", "leftAligned", "rightAligned", "auto"
 };
 
+static const char *const projection_video_source_names[] = {
+    "legacy", "coding", "config", "manual"
+};
+static const char *const projection_video_coding_names[] = {
+    "unknown", "resolution_1", "resolution_2", "resolution_3"
+};
+
 static inline void projection_settings_defaults(struct projection_settings *settings)
 {
     static const struct projection_settings defaults = {
@@ -75,7 +98,7 @@ static inline void projection_settings_defaults(struct projection_settings *sett
         {1, 134, 127, 127, 52, 82, 1},
         {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 0, 0, 38, 40, 1},
         {PROJECTION_CARPLAY_MAP_ONLY, PROJECTION_CARPLAY_TOP_ALIGNED, 0, 127, 127, 52, 82, 1},
-        0
+        0, PROJECTION_VIDEO_LEGACY, PROJECTION_VIDEO_CODING_UNKNOWN
     };
     *settings = defaults;
 }
@@ -153,7 +176,7 @@ static inline int projection_settings_parse(char *text, struct projection_settin
     static const char *const booleans[] = {"false", "true"};
     struct projection_settings settings;
     unsigned seen[PROJECTION_SECTION_COUNT] = {0}, sections = 0, line_number = 0;
-    unsigned active_profile_seen = 0;
+    unsigned active_profile_seen = 0, video_source_seen = 0, video_coding_seen = 0;
     int area[PROJECTION_SECTION_COUNT][4];
     int section = -1, i;
     struct projection_aa_settings *aa[] = {&settings.aa10, &settings.aa12};
@@ -213,6 +236,22 @@ static inline int projection_settings_parse(char *text, struct projection_settin
                 settings.active_video_profile = profile + 1;
                 continue;
             }
+            if (!global_key && !strcmp(line, "active_video_profile_source")) {
+                int source = projection_settings_choice(value, projection_video_source_names, 4);
+                if (video_source_seen++ || source < 0)
+                    return projection_settings_error(reason, reason_size,
+                                                    "invalid or duplicate video profile source", line_number);
+                settings.video_source = (enum projection_video_source)source;
+                continue;
+            }
+            if (!global_key && !strcmp(line, "active_video_profile_coding")) {
+                int coding = projection_settings_choice(value, projection_video_coding_names, 4);
+                if (video_coding_seen++ || coding < 0)
+                    return projection_settings_error(reason, reason_size,
+                                                    "invalid or duplicate video profile coding", line_number);
+                settings.video_coding = (enum projection_video_coding)coding;
+                continue;
+            }
             if (!global_key || !global_key(context, line, value))
                 return projection_settings_error(reason, reason_size, "unknown or duplicate top-level key", line_number);
             continue;
@@ -265,6 +304,9 @@ static inline int projection_settings_parse(char *text, struct projection_settin
             return projection_settings_error(reason, reason_size, "invalid setting value", line_number);
     }
 
+    if ((video_source_seen != video_coding_seen) ||
+        (video_source_seen && !active_profile_seen))
+        return projection_settings_error(reason, reason_size, "incomplete video profile metadata", 0);
     if (!global_key &&
         ((seen[PROJECTION_SECTION_AA10] & 0x7b) != 0x7b ||
          (seen[PROJECTION_SECTION_AA12] & 0x7b) != 0x7b ||
@@ -314,8 +356,18 @@ static inline int projection_settings_serialize(const struct projection_settings
     if (settings->active_video_profile) {
         if (settings->active_video_profile < 1 || settings->active_video_profile > 2)
             return -1;
-        n = snprintf(output, capacity, "active_video_profile=aid-%s\n\n",
-                     settings->active_video_profile == 1 ? "10" : "12");
+        const char *profile = settings->active_video_profile == 1 ? "aid-10" : "aid-12";
+        if (settings->video_source == PROJECTION_VIDEO_LEGACY &&
+            settings->video_coding == PROJECTION_VIDEO_CODING_UNKNOWN) {
+            n = snprintf(output, capacity, "active_video_profile=%s\n\n", profile);
+        } else {
+            if ((unsigned)settings->video_source >= 4 || (unsigned)settings->video_coding >= 4)
+                return -1;
+            n = snprintf(output, capacity, "active_video_profile=%s\n"
+                         "active_video_profile_source=%s\nactive_video_profile_coding=%s\n\n",
+                         profile, projection_video_source_names[settings->video_source],
+                         projection_video_coding_names[settings->video_coding]);
+        }
         if (n < 0 || (size_t)n >= capacity)
             return -1;
         written = (size_t)n;

@@ -1,6 +1,6 @@
 # Video stream and Android Auto layout on AID
 
-The 10-inch `5NA920790D` uses a separate map stream in addition to the main Android Auto screen. All supported head units use the same `aid-10` layout. [Compatibility and vehicle results](PROJECT-compatibility-matrix.md#video-1010x376)
+The 10.25-inch `5NA920790D` uses a separate map stream in addition to the main Android Auto screen. All supported head units use the same `aid-10` layout. [Compatibility and vehicle results](PROJECT-compatibility-matrix.md#video-1010x376)
 
 ## From phone to cluster
 
@@ -71,4 +71,4 @@ This describes a particular working sender. It does not establish the receiver's
 
 This page describes the Android Auto layout. CarPlay uses the selected output raster and its own declared safe area. [CarPlay video and layout](PROJECT-carplay.md)
 
-[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; configure in nextGet toolbox on the HU, save and restart, then reconnect the phone.

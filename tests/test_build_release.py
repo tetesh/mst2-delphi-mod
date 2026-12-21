@@ -18,14 +18,98 @@ import build_release
 import package_sd
 
 
+class SharedVideoPayloadTests(unittest.TestCase):
+    def test_identical_blobs_are_pooled_without_changing_profile_metadata(self):
+        files = {}
+        profiles = {f'hu-{i}': 'aid-10' for i in range(3)}
+        for profile in profiles:
+            for video in ('aid-10', 'aid-12'):
+                for name, mode in (('aa-live-codec', 0o700), ('test.ts', 0o644)):
+                    data = (video + name).encode()
+                    base = 'payload' if video == 'aid-10' else 'payload/video/aid-12'
+                    files[f'profiles/{profile}/{base}/extbin/{name}'] = (data, mode)
+                    files[f'profiles/{profile}/payload/extbin/apps/mst2-menu-bank/{video}/extbin/{name}'] = (data, mode)
+            files[f'profiles/{profile}/profile.json'] = (b'unchanged metadata', 0o644)
+        original = dict(files)
+        added = package_sd.shared_video_entries(files, profiles)
+        self.assertEqual(len(added), 5)
+        self.assertEqual(len(files), 3)
+        index = json.loads(added['shared/payloads.json'][0])
+        self.assertEqual(index['schema'], 1)
+        for profile, aliases in index['profiles'].items():
+            self.assertEqual(len(aliases), 8)
+            for local, shared in aliases.items():
+                self.assertEqual(original[f'profiles/{profile}/{local}'], added['shared/' + shared])
+            self.assertEqual(files[f'profiles/{profile}/profile.json'], (b'unchanged metadata', 0o644))
+
+    def test_different_bytes_are_kept_as_distinct_common_blobs(self):
+        files = {f'profiles/hu/payload/extbin/apps/mst2-menu-bank/aid-10/{i}/aa-live-codec':
+                 (data, 0o700) for i, data in enumerate((b'first', b'first', b'second', b'second'))}
+        added = package_sd.shared_video_entries(files, {'hu': 'aid-10'})
+        self.assertEqual(len(added), 3)
+        self.assertEqual({value[0] for key, value in added.items() if key.endswith('aa-live-codec')},
+                         {b'first', b'second'})
+        self.assertFalse(files)
+
+    def test_different_modes_are_never_combined(self):
+        files = {f'profiles/hu/payload/extbin/apps/mst2-menu-bank/aid-10/{i}/test.ts':
+                 (b'same', mode) for i, mode in enumerate((0o644, 0o644, 0o600, 0o600))}
+        added = package_sd.shared_video_entries(files, {'hu': 'aid-10'})
+        self.assertEqual({value[1] for key, value in added.items() if key.endswith('test.ts')}, {0o644, 0o600})
+        self.assertEqual(len(added), 3)
+
+    def test_unique_video_source_moves_but_unrelated_sources_remain_local(self):
+        files = {'profiles/hu/payload/extbin/aa-live-codec': (b'only', 0o700),
+                 'profiles/hu/payload/extbin/probe.so': (b'duplicate', 0o700),
+                 'profiles/hu/payload/extbin/other/probe.so': (b'duplicate', 0o700)}
+        original = dict(files)
+        added = package_sd.shared_video_entries(files, {'hu': 'aid-10'})
+        self.assertEqual(added['shared/video/aid-10/aa-live-codec'], (b'only', 0o700))
+        self.assertEqual(set(files), set(original) - {'profiles/hu/payload/extbin/aa-live-codec'})
+        self.assertEqual(json.loads(added['shared/payloads.json'][0])['profiles'],
+                         {'hu': {'payload/extbin/aa-live-codec': 'video/aid-10/aa-live-codec'}})
+
+
 class ReleaseInputTests(unittest.TestCase):
     def test_carplay_release_guides_use_project_sources(self):
         docs = package_sd.release_docs('1.0.1', None, carplay=True)
         self.assertEqual(set(docs), set(package_sd.RELEASE_DOCS) | {
-            'EXPERIMENTAL_CARPLAY_RU.md', 'RELEASE_NOTES_EN.md'})
+            'RELEASE_NOTES_RU.md', 'RELEASE_NOTES_EN.md'})
         self.assertIn('INSTALL_OK_REBOOT_SAME_SD_FOR_DIAGNOSTICS',
-                      docs['EXPERIMENTAL_CARPLAY_RU.md'].decode())
-        self.assertIn('AID12', docs['RELEASE_NOTES_EN.md'].decode())
+                      docs['RELEASE_NOTES_RU.md'].decode())
+        self.assertIn('12.3-inch AID', docs['RELEASE_NOTES_EN.md'].decode())
+
+    def test_legacy_docs_directory_keeps_original_guides_and_russian_notes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            names = set(package_sd.RELEASE_DOCS) | {
+                'MOD_MENU_EN.md', 'MOD_MENU_RU.md', 'RELEASE_NOTES_EN.md',
+                'EXPERIMENTAL_CARPLAY_RU.md'}
+            for name in names:
+                (directory / name).write_bytes(name.encode())
+            docs = package_sd.release_docs('1.0.3', directory, carplay=True, mod_menu=True)
+            self.assertEqual(set(docs), names - {'EXPERIMENTAL_CARPLAY_RU.md'} | {'RELEASE_NOTES_RU.md'})
+            self.assertEqual(docs['RELEASE_NOTES_RU.md'], b'EXPERIMENTAL_CARPLAY_RU.md')
+            (directory / 'MOD_MENU_EN.md').unlink()
+            with self.assertRaises((ValueError, OSError)):
+                package_sd.release_docs('1.0.3', directory, carplay=True, mod_menu=True)
+
+    def test_carplay_standard_option_and_legacy_alias(self):
+        for script in ('build.py', 'build_release.py', 'build_video.py', 'package_sd.py'):
+            help_run = subprocess.run([sys.executable, '-B', ROOT / 'tools' / script, '--help'],
+                                      text=True, capture_output=True, check=True)
+            self.assertIn('--carplay', help_run.stdout)
+            self.assertNotIn('--experimental-carplay111', help_run.stdout)
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / 'missing.json'
+            outcomes = []
+            for option in ('--carplay', '--experimental-carplay111'):
+                result = subprocess.run([sys.executable, '-B', ROOT / 'tools/build_release.py',
+                                         '--check-inputs', '--config', missing, option],
+                                        text=True, capture_output=True)
+                outcomes.append((result.returncode, result.stdout, result.stderr))
+            self.assertNotEqual(outcomes[0][0], 0)
+            self.assertEqual(outcomes[0], outcomes[1])
 
     def test_speed_limit_control_requires_portable_aid10(self):
         profile = 'delphi-mst2-eu-vw-p0879d-std2plus-variant-17263'
@@ -37,7 +121,7 @@ class ReleaseInputTests(unittest.TestCase):
                 '--config', path / 'config.json', '--output', path / 'output',
             ], capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)
-            self.assertIn('--without-speed-limit requires the portable AID 10 profile', run.stderr)
+            self.assertIn('--without-speed-limit requires the portable AID 10.25 profile', run.stderr)
             self.assertFalse((path / 'output').exists())
 
     def test_public_profiles_offer_aid_12_with_aid_10_as_default(self):
@@ -130,7 +214,7 @@ class ReleaseInputTests(unittest.TestCase):
                     dependency.mkdir()
                     (dependency / 'BUILD.json').write_text('{"ffmpeg_tree": "ffmpeg-source"}')
                 elif script == 'build.py':
-                    self.assertIn('--experimental-carplay111', command)
+                    self.assertIn('--carplay', command)
                     self.assertIn('--portable', command)
                     profile = command[command.index('--profile') + 1]
                     video = command[command.index('--video-profile') + 1] if '--video-profile' in command else 'aid-10'
@@ -148,7 +232,7 @@ class ReleaseInputTests(unittest.TestCase):
             self.assertEqual(set(builds), {(profile, video) for profile in profiles for video in ('aid-10', 'aid-12')})
             self.assertEqual(len(packages), 1)
             package = packages[0]
-            self.assertIn('--experimental-carplay111', package)
+            self.assertIn('--carplay', package)
             self.assertCountEqual([tuple(package[i + 1:i + 3]) for i, arg in enumerate(package) if arg == '--build'],
                                   [(profile, path) for (profile, _), path in builds.items()])
 
@@ -258,6 +342,7 @@ class ReleaseInputTests(unittest.TestCase):
                 only_alternative = Namespace(build=[(hu, alt)], version='0.0.4', docs_dir=None)
                 single, _ = package_sd.build_entries(only_alternative)
                 self.assertIn(f'\nvideo_profile={alternative}\n'.encode(), single['config.ini'][0])
+                self.assertEqual(json.loads(single[f'{prefix}/profile.json'][0])['video_profile'], alternative)
                 fixture(alternative, backend=build.AID10_480P_VIDEO_BACKEND)
                 with self.assertRaisesRegex(ValueError, 'does not match the profile video backend'):
                     package_sd.build_entries(args)
@@ -345,7 +430,7 @@ class ReleaseInputTests(unittest.TestCase):
                 self.assertEqual(build.select_video_profile(binding, alternate), alternate)
                 (root / 'video-profiles' / (default + '.json')).write_text(
                     json.dumps({**legacy_layout, 'id': default}))
-                with self.assertRaisesRegex(ValueError, 'AID 10 video identity and backend must match'):
+                with self.assertRaisesRegex(ValueError, 'AID 10.25 video identity and backend must match'):
                     build.select_video_profile(binding)
                 alt_path.write_text(json.dumps({**legacy_layout, 'visible_pixels': [800, 480]}))
                 with self.assertRaisesRegex(ValueError, 'geometry'):

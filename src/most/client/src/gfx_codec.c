@@ -29,7 +29,8 @@ static size_t reg_payload(uint8_t fb, uint8_t*pl){
  switch(fb){case 0xd6:s=d6;n=sizeof d6;break;
             case 0xd8:s=d8;n=sizeof d8;break;
             default:return 0;}
- for(size_t i=0;i<n;i++)pl[i]=s[i];return n;
+ for(size_t i=0;i<n;i++){pl[i]=s[i];}
+ return n;
 }
 static size_t unreg_payload(uint8_t fb, uint8_t*pl){
  if(fb!=0xd6&&fb!=0xd8)return 0;

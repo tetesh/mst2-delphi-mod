@@ -39,7 +39,7 @@ public final class NavSession implements DSIBAPListener {
   control=c;
   guidance=owner==null?null:new NavGuidance(owner,source,wire);
   endpoint=new NavEndpoint(source,wire,new NavEndpoint.MapControl(){
-   public boolean request(int type){return selectMap(type);}
+   public boolean request(int type){return selectExplicitMap(type);}
   });
  }
  public boolean start(boolean existingOwner){
@@ -82,6 +82,25 @@ public final class NavSession implements DSIBAPListener {
  boolean selectMap(int type){return selectMap(type,0);}
  boolean selectMapForSource(long token){
   return selectMap(3,token);
+ }
+ private boolean selectExplicitMap(int type){
+  boolean cancelledReturn=false;
+  if(owner!=null){
+   if(type==3&&owner.parkExplicitMap()){
+    lastSelect="waiting_parked_map";
+    return true;
+   }
+   if(type!=3)cancelledReturn=owner.cancelParkedMap();
+  }
+  boolean accepted=selectMap(type);
+  if(!accepted&&cancelledReturn&&!sourceAvailable&&(type==0||type==255)&&source.phase().equals("RUNNING")){
+   selectedRg=0;
+   lastSelect="parked_return_cancelled";
+   publishVideoState(false);
+   return true;
+  }
+  if(accepted&&type==3&&owner!=null)owner.explicitMapQueued();
+  return accepted;
  }
  private boolean selectMap(int type,long token){
   boolean compass=type==2&&wire.hasCompass();
@@ -137,7 +156,22 @@ public final class NavSession implements DSIBAPListener {
    try{guidance.get(function,clock.now());}catch(RuntimeException ignored){}
   }else endpoint.get(lcu,function,type,clock.now());
  }
- public void indication(int lcu,int function,int datatype,int type,int value){endpoint.setGet(lcu,function,datatype,type,value,clock.now());}
+ public void indication(int lcu,int function,int datatype,int type,int value){
+  long now=clock.now();
+  if(guidance==null||lcu!=50||function!=39||type!=0){
+   endpoint.setGet(lcu,function,datatype,type,value,now);
+   return;
+  }
+  long token=sourceToken;
+  long call=guidance.selectionReceived(now,datatype,value,token);
+  String result="interrupted";
+  try{
+   result=endpoint.setGetResult(lcu,function,datatype,type,value,now);
+   if("accepted".equals(result)&&"waiting_parked_map".equals(lastSelect))result="waiting_parked_map";
+  }finally{
+   guidance.selectionResult(now,datatype,value,token,call,result);
+  }
+ }
  public void indicationByteSequence(int a,int b,int c,byte[] d){}
  public void indicationError(int lcu,int function,int error){
   if(lcu==50&&!(function==16&&wire.hasCompass())&&(guidance==null||!NavGuidance.ownsFunction(function)))

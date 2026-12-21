@@ -37,7 +37,17 @@ def build(args):
     transport = ROOT / 'src/video/transport'
     launcher = out / Path(CARPLAY_LAUNCHER).name
     adapter = out / Path(CARPLAY_LIBRARY).name
-    launcher_source = ROOT / 'src/launchers/carplay_launcher.c'
+    launchers = ROOT / 'src/launchers'
+    launcher_source = launchers / 'carplay_launcher.c'
+    launcher_inputs = [launcher_source]
+    launcher_sources = [launcher_source]
+    launcher_defines = []
+    menu_engine = getattr(args, 'menu_engine', None)
+    if menu_engine is not None:
+        launcher_sources += [launchers / 'menu_boot.c', launchers / 'sha256.c']
+        launcher_inputs += launcher_sources[1:] + [launchers / 'menu_boot.h', launchers / 'sha256.h', menu_engine]
+        launcher_defines = [f'-DMST2_MENU_ENGINE_BYTES={menu_engine.stat().st_size}',
+                            f'-DMST2_MENU_ENGINE_SHA="{sha(menu_engine)}"']
     sources = [
         *(carplay / name for name in
           ('stock_hooks.c', 'aid10_offer.c', 'live_receiver.c', 'wire111.c', 'media_diagnostic.c', 'nowplaying.c', 'route_binding.c')),
@@ -64,7 +74,7 @@ def build(args):
                common / 'recovery_fault_file.h', ROOT / 'src/video/codec/bootstrap_data.h']
     libraries = [sdk_libs / name for name in ('libc.so.3', 'libsocket.so.3')]
     recipe = {**profile_inputs, 'commands': [], 'inputs': {str(path): sha(path) for path in
-              [gcc, readelf, qnx_cc, launcher_source, common / 'projection_settings.h',
+              [gcc, readelf, qnx_cc, *launcher_inputs, common / 'projection_settings.h',
                common / 'carplay_video_profile.h', common / 'r22_layout.h', *sources, *headers, *libraries,
                Path(__file__).resolve(), ROOT / 'tools/carplay_inputs.py']}, 'outputs': {}}
     out.mkdir(parents=True)
@@ -79,7 +89,7 @@ def build(args):
         subprocess.run(argv, env=env, check=True)
 
     flags = ('-O2', '-Wall', '-Wextra', '-Werror')
-    run(qnx_cc, '-std=c99', *flags, launcher_source, '-o', launcher)
+    run(qnx_cc, '-std=c99', *flags, *launcher_defines, *launcher_sources, '-o', launcher)
     objects = []
     dependency_files = []
     for source in sources:
@@ -139,6 +149,7 @@ def main():
     parser.add_argument('--qnx-sysroot', type=Path, required=True)
     parser.add_argument('--toolchain-bin', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--menu-engine', type=Path, help='pin the installed menu transaction helper')
     try:
         build(parser.parse_args())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

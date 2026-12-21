@@ -15,6 +15,7 @@ from aa_media_probe import build_probe
 from build_video import AID12_VIDEO_BACKEND, DEFAULT_VIDEO_BACKEND, VIDEO_BACKEND_FLAGS
 
 
+MOST_COMMON = PROJECT / 'src/most/common'
 MEDIA_IMPORTS = set(
     'close clock_gettime dlopen dlsym dlerror fcntl flock free lseek malloc memcmp memcpy memset open getpid kill '
     'getenv strcmp snprintf devctl fstat lstat geteuid strncmp strlen pthread_create pthread_join '
@@ -78,7 +79,7 @@ def pins(symbol, record, size_name):
     return {f'{symbol}_{size_name}': record['bytes'], f'{symbol}_SHA': json.dumps(record['sha256'])}
 
 
-def build_launchers(out, oem, runtime, toolchain):
+def build_launchers(out, oem, runtime, toolchain, menu_engine=None, video_backend=None):
     launch_values = {
         'ORIGINAL': '"/extbin/apps/bin/AndroidAuto.aa0879.orig"',
         **pins('ORIGINAL', oem['AndroidAuto'], 'SIZE'),
@@ -104,13 +105,23 @@ def build_launchers(out, oem, runtime, toolchain):
     }
     (out / 'runtime_config.h').write_text(definitions(runtime_values))
     core = [LAUNCHERS / name for name in ('permanent_launch.c', 'boot_identity.c', 'sha256.c')]
+    menu = []
+    if menu_engine is not None:
+        engine = identity(menu_engine)
+        geometry = 'aid-12' if video_backend == AID12_VIDEO_BACKEND else 'aid-10'
+        menu = [f'-DMST2_MENU_ENGINE_BYTES={engine["bytes"]}', f'-DMST2_MENU_ENGINE_SHA="{engine["sha256"]}"',
+                f'-DMST2_MENU_GEOMETRY="{geometry}"']
+        core.append(LAUNCHERS / 'menu_boot.c')
     for name, source, flags in (
         ('AndroidAuto', 'aa_launcher.c', ['-Wall', '-Wextra']),
         ('Most', 'most_launcher.c', []),
     ):
         target = out / name
-        toolchain.qnx('-O2', '-std=gnu11', *flags, '-Wl,--build-id=none', '-I', out,
-                      '-I', LAUNCHERS, LAUNCHERS / source, *core, '-o', target)
+        launcher_sources = [*core]
+        if name == 'Most' and menu_engine is not None:
+            launcher_sources.append(MOST_COMMON / 'process_identity.c')
+        toolchain.qnx('-O2', '-std=gnu11', *flags, *menu, '-Wl,--build-id=none', '-I', out,
+                      '-I', LAUNCHERS, LAUNCHERS / source, *launcher_sources, '-o', target)
         toolchain.elf(target, launcher=True)
 
 
@@ -156,7 +167,7 @@ def build(args):
                         experimental_aa_cluster_turn_card=args.experimental_aa_cluster_turn_card)
     probe.replace(out / 'probe.so')
     build_media(out, oem_dir / 'libc.so.3', media_profile, toolchain)
-    build_launchers(out, oem, runtime, toolchain)
+    build_launchers(out, oem, runtime, toolchain, getattr(args, 'menu_engine', None), args.video_backend)
     outputs = {}
     for name, mode in ARTIFACT_MODES.items():
         path = out / name
@@ -172,6 +183,10 @@ def build(args):
                  PROJECT / 'tools/aa_media_probe.py', PROJECT / 'tools/aa_media_inputs.py',
                  PROJECT / 'tools/qnx_cc.sh'):
         sources[path.relative_to(PROJECT).as_posix()] = identity(path)['sha256']
+    if getattr(args, 'menu_engine', None) is not None:
+        for name in ('process_identity.c', 'process_identity.h', 'menu_reboot_hold.h'):
+            path = MOST_COMMON / name
+            sources[path.relative_to(PROJECT).as_posix()] = identity(path)['sha256']
     if args.speed_limit_overlay:
         for path in sorted((PROJECT / 'src/video/speed-limit').glob('speed_limit.[ch]')):
             sources[path.relative_to(PROJECT).as_posix()] = identity(path)['sha256']
@@ -195,28 +210,29 @@ def main():
     parser.add_argument('--video-backend', choices=VIDEO_BACKEND_FLAGS, default=DEFAULT_VIDEO_BACKEND,
                         help='select compile-time video geometry')
     parser.add_argument('--speed-limit-overlay', action='store_true',
-                        help='sample the main AA frame for the portable AID 10 map')
+                        help='sample the main AA frame for the portable AID 10.25 map')
     parser.add_argument('--without-speed-limit', action='store_true',
-                        help='disable speed-limit capture in the portable AID 10 control')
+                        help='disable speed-limit capture in the portable AID 10.25 control')
     parser.add_argument('--experimental-aa-cluster-turn-card', action='store_true',
-                        help='enable the AA 4.3 cluster turn-card experiment on MU0879 AID10')
+                        help='enable the AA 4.3 cluster turn-card experiment on MU0879 10.25-inch AID')
     parser.add_argument('--rebuilt-codec-sha256', help='expected digest of the freshly rebuilt portable codec')
     parser.add_argument('--rebuilt-aavideo-sha256', help='expected digest of the freshly rebuilt portable MOST sender')
     parser.add_argument('--rebuilt-runtime-pins-sha256', help='expected digest of the generated runtime pins')
+    parser.add_argument('--menu-engine', type=Path, help='pin the installed menu transaction helper')
     parser.add_argument('--output', type=Path, required=True, help='New directory outside the project')
     args = parser.parse_args()
     if args.experimental_aa_cluster_turn_card and (
             args.mu != '0879' or args.video_backend != 'delphi-1010x376-input-480p'):
-        parser.error('--experimental-aa-cluster-turn-card requires MU0879 and the AID10 480p input backend')
+        parser.error('--experimental-aa-cluster-turn-card requires MU0879 and the 10.25-inch AID 480p input backend')
     if (args.rebuilt_codec_sha256 is None) != (args.rebuilt_runtime_pins_sha256 is None):
         parser.error('rebuilt codec and runtime pin digests must be given together')
     if args.video_backend != DEFAULT_VIDEO_BACKEND and args.rebuilt_codec_sha256 is None:
         parser.error('alternative video geometry requires rebuilt codec and runtime pin digests')
     if args.speed_limit_overlay and (args.video_backend == AID12_VIDEO_BACKEND
                                     or args.rebuilt_codec_sha256 is None):
-        parser.error('--speed-limit-overlay requires the portable AID 10 geometry')
+        parser.error('--speed-limit-overlay requires the portable AID 10.25 geometry')
     if args.without_speed_limit and not args.speed_limit_overlay:
-        parser.error('--without-speed-limit requires the portable AID 10 overlay build')
+        parser.error('--without-speed-limit requires the portable AID 10.25 overlay build')
     try:
         build(args)
     except (OSError, ValueError, KeyError) as error:

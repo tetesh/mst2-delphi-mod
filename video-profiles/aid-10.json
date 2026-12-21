@@ -35,7 +35,7 @@
   },
   "fps_target": 20,
   "encoder_bit_rate": 6000000,
-  "role": "Shared portable build layout for the 10-inch AID on all supported HU profiles.",
+  "role": "Shared portable build layout for the 10.25-inch AID on all supported HU profiles.",
   "ui_insets": {
     "left": 222,
     "right": 222,

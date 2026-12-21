@@ -14,7 +14,8 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
-from build import (AA_PROBE, AID10_480P_VIDEO_BACKEND, AID12_ID, PROCMAN_CONFIG, ROOT, RUNTIME,
+from build import (AA_PROBE, AID10_480P_VIDEO_BACKEND, AID10_ID, AID12_ID, PROCMAN_CONFIG, ROOT, RUNTIME,
+                   MENU_BANK, MENU_ENGINE, MENU_HMI, MENU_MARKER, MENU_SKINS,
                    check_carplay_selection, check_carplay_startup, load_profile,
                    select_video_backend, select_video_profile, sha, source_path, with_portable_hashes)
 
@@ -39,6 +40,7 @@ INSTALLER_FILES = {
     'installer/diagnostics-default.json': ('installer/diagnostics-default.json', 0o644),
     'installer/unpack_diagnostics.py': ('tools/unpack_diagnostics.py', 0o644),
     'installer/unpack_guidance_history.py': ('tools/unpack_guidance_history.py', 0o644),
+    'installer/unpack_tx_keyframe.py': ('tools/unpack_tx_keyframe.py', 0o644),
 }
 CONFIG = (ROOT / 'installer/config.ini').read_bytes()
 
@@ -102,16 +104,45 @@ def manual_carplay_entries(profiles, launcher):
     }
 
 
-def release_docs(version, docs_dir, *, carplay=False):
+def release_docs(version, docs_dir, *, carplay=False, mod_menu=False, source_ref=None):
+    if source_ref is not None and not re.fullmatch(r'[0-9a-f]{40}', source_ref):
+        raise ValueError('documentation source reference must be a full Git commit')
+    reference = source_ref or 'v' + version
     sources = dict(RELEASE_DOCS)
+    if mod_menu:
+        sources.update({'README_EN.md': 'docs/en/PROJECT-sd-package.md',
+                        'README_RU.md': 'docs/ru/PROJECT-sd-package.md',
+                        'CARPLAY_EN.md': 'docs/en/PROJECT-carplay.md',
+                        'CARPLAY_RU.md': 'docs/ru/PROJECT-carplay.md',
+                        'HU_IDENTIFICATION_EN.md': 'docs/en/PROJECT-hu-identification.md',
+                        'HU_IDENTIFICATION_RU.md': 'docs/ru/PROJECT-hu-identification.md',
+                        'PROJECTION_SETTINGS_INTERNALS_EN.md': 'docs/en/PROJECT-projection-settings-internals.md',
+                        'PROJECTION_SETTINGS_INTERNALS_RU.md': 'docs/ru/PROJECT-projection-settings-internals.md',
+                        'MOD_MENU_RU.md': 'docs/ru/PROJECT-mod-menu.md',
+                        'MOD_MENU_EN.md': 'docs/en/PROJECT-mod-menu.md',
+                        'MOD_MENU_DEVELOPMENT_EN.md': 'docs/en/PROJECT-mod-menu-development.md',
+                        'MOD_MENU_DEVELOPMENT_RU.md': 'docs/ru/PROJECT-mod-menu-development.md',
+                        'COMPATIBILITY_EN.md': 'docs/en/PROJECT-compatibility-matrix.md',
+                        'COMPATIBILITY_RU.md': 'docs/ru/PROJECT-compatibility-matrix.md',
+                        'VALIDATION_EN.md': 'docs/en/PROJECT-validation-summary.md',
+                        'VALIDATION_RU.md': 'docs/ru/PROJECT-validation-summary.md'})
     if carplay:
         sources.update({
-            'EXPERIMENTAL_CARPLAY_RU.md': f'docs/ru/PROJECT-release-{version}.md',
+            'RELEASE_NOTES_RU.md': f'docs/ru/PROJECT-release-{version}.md',
             'RELEASE_NOTES_EN.md': f'docs/en/PROJECT-release-{version}.md',
         })
     if docs_dir is not None:
         root = docs_dir.resolve()
-        return {name: read_verified(root, name) for name in sources}
+        supplemental = {'README_EN.md', 'README_RU.md', 'CARPLAY_EN.md', 'CARPLAY_RU.md',
+                        'HU_IDENTIFICATION_EN.md', 'HU_IDENTIFICATION_RU.md',
+                        'PROJECTION_SETTINGS_INTERNALS_EN.md', 'PROJECTION_SETTINGS_INTERNALS_RU.md',
+                        'MOD_MENU_DEVELOPMENT_EN.md', 'MOD_MENU_DEVELOPMENT_RU.md',
+                        'COMPATIBILITY_EN.md', 'COMPATIBILITY_RU.md',
+                        'VALIDATION_EN.md', 'VALIDATION_RU.md'}
+        return {name: read_verified(root, 'EXPERIMENTAL_CARPLAY_RU.md'
+                    if name == 'RELEASE_NOTES_RU.md' and not (root / name).exists()
+                    and (root / 'EXPERIMENTAL_CARPLAY_RU.md').is_file() else name)
+                for name in sources if name not in supplemental or (root / name).exists()}
     if tuple(map(int, version.split('.'))) < (0, 0, 3):
         raise ValueError('a package older than the first public release requires --docs-dir with the original package documents')
 
@@ -125,13 +156,27 @@ def release_docs(version, docs_dir, *, carplay=False):
         if not resolved.is_relative_to(ROOT) or not resolved.exists():
             raise ValueError(f'{source}: unresolved documentation link {match["target"]!r}')
         relative = resolved.relative_to(ROOT).as_posix()
-        destination = local_names.get(relative, f'{PROJECT_URL}/blob/v{version}/{quote(relative)}')
+        route = 'tree' if resolved.is_dir() else 'blob'
+        destination = local_names.get(relative, f'{PROJECT_URL}/{route}/{reference}/{quote(relative)}')
         trailing = urlunsplit(('', '', '', target.query, target.fragment))
         return '](' + destination + trailing
 
     docs = {}
     for name, source in sources.items():
         markdown = read_verified(ROOT, source).decode('utf-8')
+        if source_ref is not None and source.endswith(('/PROJECT-mod-menu-development.md', '/PROJECT-projection-settings-internals.md')):
+            # A local candidate may pin its surrounding docs to a public base
+            # that predates the menu sources. Keep those exact source paths
+            # useful offline instead of linking them to that older commit.
+            def menu_source_path(match):
+                target = urlsplit(match[2])
+                if target.scheme or target.netloc or not target.path:
+                    return match[0]
+                path = (ROOT / source).parent.joinpath(unquote(target.path)).resolve()
+                if any(path.is_relative_to(ROOT / folder) for folder in ('src', 'tools', 'tests')):
+                    return match[1] + ' (`' + path.relative_to(ROOT).as_posix() + '`)'
+                return match[0]
+            markdown = re.sub(r'(?<!!)\[([^\[\]]+)\]\(([^\s()]+)\)', menu_source_path, markdown)
         docs[name] = INLINE_LINK.sub(lambda match: relocate(match, source), markdown).encode('utf-8')
     return docs
 
@@ -163,6 +208,30 @@ def video_asset_overrides(profile, alternate, video):
     return changed
 
 
+def menu_bank(profile, default, output, alternate, alternate_output, installer):
+    """Keep immutable installed copies of the precise two allowed override cohorts."""
+    assets = video_asset_overrides(profile, alternate, AID12_ID)
+    if default != AID10_ID:
+        raise ValueError(f'{profile["id"]}: writable menu requires AID 10.25 as package default')
+    declarations = {item['path']: item for item in profile['files']}
+    files = {MENU_ENGINE: (installer['installer-engine'], 0o755)}
+    for geometry, variant_dir in ((AID10_ID, output), (AID12_ID, alternate_output)):
+        for path, alternate_digest in assets.items():
+            item = declarations[path]
+            digest = item['sha256'] if geometry == AID10_ID else alternate_digest
+            mode = int(item['mode'], 8)
+            data = read_verified(variant_dir, 'runtime-tree' + path, mode, digest)
+            files[MENU_BANK + '/' + geometry + path] = (data, mode)
+    return files
+
+
+def menu_config(config):
+    end = re.search(rb'^diagnostics_duration_sec=[0-9]+\n', config, re.MULTILINE)
+    if end is None:
+        raise ValueError('menu configuration is missing the debug duration')
+    return config[:end.end()].replace(b'diagnostics=basic\n', b'diagnostics=debug\n', 1)
+
+
 def diagnostics_manifest(identifier, profile_dir, defaults):
     profile_file = profile_dir / 'diagnostics.json'
     data = profile_file.read_bytes() if profile_file.is_file() else None
@@ -172,13 +241,19 @@ def diagnostics_manifest(identifier, profile_dir, defaults):
     return data if data is not None else encoded(manifest)
 
 
-def verified_build(identifier, output, binding, components, profile, cm_owner=None, *, experimental_carplay111=False):
+def verified_build(identifier, output, binding, components, profile, cm_owner=None, *, experimental_carplay111=False, mod_menu=False, version=None):
     receipt = json.loads(read_verified(output, 'BUILD_COMPARISON.json'))
     if receipt.get('pass') is not True or receipt.get('profile_id') != identifier:
         raise ValueError(f'expected passing build verification for {identifier}: {output}')
-    if receipt.get('experimental_carplay111', False) is not experimental_carplay111:
-        raise ValueError(f'{identifier}: package and build must agree on --experimental-carplay111')
+    if receipt.get('carplay', receipt.get('experimental_carplay111', False)) is not experimental_carplay111:
+        raise ValueError(f'{identifier}: package and build must agree on --carplay')
+    if receipt.get('mod_menu', False) != mod_menu:
+        raise ValueError(f'{identifier}: package and build must agree on --mod-menu')
+    if mod_menu and receipt.get('package_version') != version:
+        raise ValueError(f'{identifier}: menu build version does not match package version')
     hashes = receipt.get('portable_hashes')
+    if mod_menu and hashes is None:
+        raise ValueError(f'{identifier}: menu requires a portable build with complete hashes')
     if hashes is not None and not isinstance(receipt.get('video_profile'), str):
         raise ValueError(f'{identifier}: portable build report has no explicit video profile')
     video = select_video_profile(binding, receipt.get('video_profile'))
@@ -192,25 +267,80 @@ def verified_build(identifier, output, binding, components, profile, cm_owner=No
     if receipt.get('cm_owner_recovery') != expected_owner:
         raise ValueError(f'{identifier}: build does not match the adapter MOST recovery backend')
     deployed = (with_portable_hashes(profile, hashes, expected_owner, video_profile=video,
-                                     experimental_carplay111=experimental_carplay111)
+                                     experimental_carplay111=experimental_carplay111, mod_menu=mod_menu)
                 if hashes is not None else profile)
     for item in deployed['files']:
         relative = relative_path(item['path'].lstrip('/'))
         data = read_verified(output, f'runtime-tree/{relative}', int(item['mode'], 8), item['sha256'])
+        if mod_menu and item['path'] == MENU_MARKER:
+            expected = ('schema=2\nprofile=' + identifier + '\nversion=' + version + '\n').encode('ascii')
+            if data != expected:
+                raise ValueError(f'{identifier}: installed menu declaration differs from package version')
         if item['path'] == PROCMAN_CONFIG:
             check_carplay_startup(data, experimental_carplay111)
     helpers = {name: read_verified(output, f'installer/{name}', digest=digest)
                for name, digest in components['installer'].items()}
+    for name, digest in components.get('sd_installer', {}).items():
+        helpers[name] = read_verified(output, f'installer/{name}', digest=digest)
     return video, hashes, deployed, helpers
+
+
+def shared_video_entries(files, video_profiles):
+    """Pool only byte/mode-identical video blobs; keep all HU destinations intact.
+
+    The SD-only engine resolves this sidecar before reading a profile source.
+    Legacy installed/menu engines continue to use their unchanged local banks.
+    """
+    groups = {}
+    for name, (data, mode) in sorted(files.items()):
+        parts = PurePosixPath(name).parts
+        if len(parts) < 5 or parts[0] != 'profiles' or parts[2] != 'payload':
+            continue
+        basename = parts[-1]
+        if basename not in ('aa-live-codec', 'test.ts'):
+            continue
+        profile = parts[1]
+        source = '/'.join(parts[2:])
+        if parts[3] == 'video':
+            video = parts[4]
+        elif 'mst2-menu-bank' in parts:
+            video = parts[parts.index('mst2-menu-bank') + 1]
+        else:
+            video = video_profiles[profile]
+        digest = hashlib.sha256(data).hexdigest()
+        groups.setdefault((video, basename), {}).setdefault((digest, mode), []).append(
+            (name, profile, source))
+    additions = {}
+    aliases = {}
+    for (video, basename), versions in sorted(groups.items()):
+        for (digest, mode), sources in sorted(versions.items()):
+            # Distinct future implementations must never be merged by filename.
+            suffix = '' if len(versions) == 1 else f'{digest}-{mode:04o}/'
+            target = f'video/{video}/{suffix}{basename}'
+            shared = 'shared/' + target
+            relative_path(shared)
+            if shared in files or shared in additions:
+                raise ValueError(f'duplicate shared video path: {shared}')
+            data = files[sources[0][0]][0]
+            for name, profile, source in sources:
+                if files[name] != (data, mode):
+                    raise ValueError(f'shared video bytes or mode differ: {name}')
+                aliases.setdefault(profile, {})[source] = target
+                del files[name]
+            additions[shared] = (data, mode)
+    if aliases:
+        additions['shared/payloads.json'] = (encoded({'schema': 1, 'profiles': aliases}), 0o644)
+    return additions
 
 
 def build_entries(args):
     files = {}
     dirs = {}
     experimental_carplay111 = getattr(args, 'experimental_carplay111', False)
+    mod_menu = getattr(args, 'mod_menu', False)
     launcher = getattr(args, 'manual_carplay_launcher', None)
     if experimental_carplay111 and launcher is not None:
-        raise ValueError('--experimental-carplay111 cannot be combined with a manual launcher')
+        raise ValueError('--carplay cannot be combined with a manual launcher')
 
     def add(name, data, mode):
         if name in files or name in dirs:
@@ -229,7 +359,8 @@ def build_entries(args):
         add(dest, read_verified(ROOT, source), mode)
     defaults = json.loads(files['installer/diagnostics-default.json'][0])
     add('release.json', encoded({'version': args.version}), 0o644)
-    for name, data in release_docs(args.version, args.docs_dir, carplay=experimental_carplay111).items():
+    for name, data in release_docs(args.version, args.docs_dir, carplay=experimental_carplay111, mod_menu=mod_menu,
+                                   source_ref=getattr(args, 'docs_source_ref', None)).items():
         add('docs/' + name, data, 0o644)
 
     profiles = {}
@@ -247,7 +378,7 @@ def build_entries(args):
         cm_owner = json.loads((adapter / 'adapter.json').read_text()).get('cm_owner_recovery') if adapter else None
         relative = (profile_dir / binding['components']).resolve().relative_to(ROOT)
         components = json.loads(source_path(relative).read_bytes())
-        profile_helpers = components['installer']
+        profile_helpers = {**components['installer'], **components.get('sd_installer', {})}
         if helpers is None:
             helpers = profile_helpers
         elif helpers != profile_helpers:
@@ -255,7 +386,8 @@ def build_entries(args):
         builds = {}
         for output in outputs:
             video, hashes, deployed, current = verified_build(identifier, output, binding, components, profile,
-                                                               cm_owner, experimental_carplay111=experimental_carplay111)
+                                                               cm_owner, experimental_carplay111=experimental_carplay111,
+                                                               mod_menu=mod_menu, version=args.version)
             if video in builds:
                 raise ValueError(f'{identifier}: duplicate build for video profile {video}')
             builds[video] = (output, hashes, deployed)
@@ -280,6 +412,7 @@ def build_entries(args):
                 raise ValueError('portable builds require release 0.0.3 or later')
         prefix = f'profiles/{identifier}'
         profile = selected_profile
+        menu_payloads = {}
         if portable:
             profile['video_profile'] = default
             if default != binding['video_profile']:
@@ -296,6 +429,18 @@ def build_entries(args):
             if alternatives:
                 profile['video_variants'] = alternatives
             video_choices[identifier] = [default, *alternatives]
+        if mod_menu:
+            if set(builds) != {AID12_ID}:
+                raise ValueError(f'{identifier}: writable menu requires both AID geometries')
+            alternate_output, _, alternate_profile = builds[AID12_ID]
+            menu_payloads = menu_bank(profile, default, output, alternate_profile, alternate_output, installer)
+            bank = [
+                {'path': path, 'payload': 'payload' + path, 'mode': f'{mode:04o}',
+                 'sha256': hashlib.sha256(data).hexdigest(),
+                 'description': 'Pinned installed menu helper or video profile asset'}
+                for path, (data, mode) in menu_payloads.items()
+            ]
+            profile = {**profile, 'files': [*bank, *profile['files']]}
         profile_data = encoded(profile) if portable else (profile_dir / 'profile.json').read_bytes()
         add(f'{prefix}/profile.json', profile_data, 0o644)
         add(f'{prefix}/diagnostics.json', diagnostics_manifest(identifier, profile_dir, defaults), 0o644)
@@ -306,7 +451,10 @@ def build_entries(args):
                     or payload.parts[1].lower() == 'video'):
                 raise ValueError(f'{identifier}: invalid payload path: {payload}')
             mode = int(item['mode'], 8)
-            data = read_verified(output, 'runtime-tree/' + dest, mode, item['sha256'])
+            if item['path'] in menu_payloads:
+                data = menu_payloads[item['path']][0]
+            else:
+                data = read_verified(output, 'runtime-tree/' + dest, mode, item['sha256'])
             add(f'{prefix}/{payload}', data, mode)
         for directory in profile['directories']:
             path = relative_path(directory['path'].lstrip('/')).as_posix()
@@ -314,7 +462,16 @@ def build_entries(args):
             if name not in dirs:
                 raise ValueError(f'{identifier}: missing payload directory: {name}')
             dirs[name] = int(directory['mode'], 8)
+    shared = {}
+    if 'installer-engine-sd' in installer and portable_build:
+        shared = shared_video_entries(files, video_profiles)
+        for name, (data, mode) in shared.items():
+            add(name, data, mode)
     for name, data in installer.items():
+        if name == 'installer-engine-sd':
+            continue
+        if name == 'installer-engine' and 'installer-engine-sd' in installer:
+            data = installer['installer-engine-sd']
         add(f'installer/{name}', data, 0o755)
     if launcher is not None:
         for name, (data, mode) in manual_carplay_entries(profiles, launcher).items():
@@ -323,17 +480,19 @@ def build_entries(args):
     if includes_widget_font:
         add('docs/WIDGET_FONT_LICENSE.txt', read_verified(ROOT, 'src/video/codec/widget_font.LICENSE'), 0o644)
     config = CONFIG
-    # Keep a concrete choice for full and alternative-only packages. A custom
-    # package with different HU defaults still needs the legacy per-HU selector.
+    # First installation uses the packaged layout by default. Keep a concrete
+    # SD selector for a single shared default; legacy auto means per-HU default.
     defaults = {value for value in video_profiles.values() if value is not None}
     default_video = next(iter(defaults)) if len(defaults) == 1 else 'auto'
     if default_video != 'aid-10':
-        config = config.replace(b'# aid-10: 10-inch AID (default).\n',
-                                b'# aid-10: 10-inch AID.\n', 1)
+        config = config.replace(b'# aid-10: 10.25-inch AID (default).\n',
+                                b'# aid-10: 10.25-inch AID.\n', 1)
     config = config.replace(b'video_profile=aid-10\n',
                             f'video_profile={default_video}\n'.encode(), 1)
     if experimental_carplay111:
         config = config.replace(b'diagnostics=basic\n', b'diagnostics=debug\n', 1)
+    if mod_menu:
+        config = menu_config(config)
     add('config.ini', config, 0o644)
 
     hashes = {name: hashlib.sha256(files[name][0]).hexdigest() for name in sorted(files)}
@@ -342,8 +501,16 @@ def build_entries(args):
     if portable_build:
         manifest['video_profiles'] = video_profiles
         manifest['video_profile_choices'] = video_choices
+    if getattr(args, 'mod_menu', False):
+        manifest['mod_menu'] = {
+            'mode': 'staged-settings',
+            'profiles': {identifier: {'hmi_version': MENU_HMI[identifier], 'skin_ids': list(MENU_SKINS)}
+                         for identifier in profiles},
+        }
+    if shared:
+        manifest['shared_payloads'] = {'schema': 1, 'index': 'shared/payloads.json'}
     if experimental_carplay111:
-        manifest['experimental_carplay111'] = True
+        manifest['carplay'] = True
     add('MANIFEST.json', encoded(manifest), 0o644)
     hashes['MANIFEST.json'] = hashlib.sha256(files['MANIFEST.json'][0]).hexdigest()
     add('SHA256SUMS', ''.join(f'{digest}  {name}\n' for name, digest in hashes.items()).encode(), 0o644)
@@ -410,14 +577,17 @@ def zip_date(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version', required=True)
+    parser.add_argument('--mod-menu', action='store_true', help='package the native menu and both AID geometries')
     parser.add_argument('--build', nargs=2, action='append', required=True, metavar=('PROFILE', 'BUILD_DIR'))
     parser.add_argument('--zip-date', type=zip_date, required=True, help='fixed YYYY-MM-DD member timestamp')
+    parser.add_argument('--docs-source-ref', help='full published commit for links outside a local candidate ZIP')
     parser.add_argument('--docs-dir', type=Path, help='use archived bundled Markdown filenames (six common, eight with CarPlay)')
     parser.add_argument('--reference', type=Path, help='require byte equality against a local accepted ZIP')
     parser.add_argument('--manual-carplay-launcher', type=Path,
                         help='bundle an optional QNX ELF launcher as a manual file for each selected profile')
-    parser.add_argument('--experimental-carplay111', action='store_true',
-                        help='package experimental CarPlay for all selected HU and AID builds')
+    parser.add_argument('--carplay', dest='experimental_carplay111', action='store_true',
+                        help='package CarPlay for all selected HU and AID builds')
+    parser.add_argument('--experimental-carplay111', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:

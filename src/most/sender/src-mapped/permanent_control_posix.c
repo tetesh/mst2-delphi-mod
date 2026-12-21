@@ -5,6 +5,7 @@
 #define _DARWIN_C_SOURCE
 #endif
 #include "permanent_control.h"
+#include "../../common/menu_reboot_hold.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -15,7 +16,7 @@
 
 #include <unistd.h>
 
-_Static_assert(sizeof(struct aa_perm_page) == 632u, "APC6 layout");
+_Static_assert(sizeof(struct aa_perm_page) == 680u, "APC8 layout");
 _Static_assert(__atomic_always_lock_free(4, 0), "APC1 requires lock-free aligned words");
 
 static int is_qnx_shm(const char *path)
@@ -193,6 +194,58 @@ int aa_perm_publish_started(const char *path, const void *bytes, size_t length)
     const unsigned char *expected = bytes;
     for (size_t i = 0; i < length; ++i) if (expected[i] != actual[i]) return 0;
     return 1;
+}
+
+/* An uncommitted exclusive write or an invalid record still blocks admission.
+ * The installer owns the request and its cancellation. */
+int aa_perm_menu_hold_read(struct aa_menu_reboot_hold *hold, uint64_t boot)
+{
+    const char *path = AA_MENU_REBOOT_HOLD_PATH;
+    struct stat entry, opened, current;
+    if (lstat(path, &entry) != 0) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(entry.st_mode) || entry.st_uid != geteuid() ||
+        (entry.st_mode & 07777) != 0600 || (!is_qnx_shm(path) && entry.st_nlink != 1))
+        return -1;
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return -1;
+    char record[AA_MENU_REBOOT_RECORD_BYTES];
+    int match = fstat(fd, &opened) == 0 && opened.st_dev == entry.st_dev &&
+        opened.st_ino == entry.st_ino && S_ISREG(opened.st_mode) &&
+        opened.st_uid == geteuid() && (opened.st_mode & 07777) == 0600;
+    ssize_t bytes = match ? read(fd, record, sizeof record) : -1;
+    if (close(fd) != 0 || bytes <= 0 || bytes != opened.st_size ||
+        lstat(path, &current) != 0 || current.st_dev != opened.st_dev ||
+        current.st_ino != opened.st_ino || current.st_size != opened.st_size ||
+        !aa_menu_reboot_parse_hold(record, (size_t)bytes, hold) || hold->boot != boot)
+        return -1;
+    return 1;
+}
+
+int aa_perm_menu_held_publish(const struct aa_menu_reboot_hold *hold, uint32_t owner_pid,
+                              uint64_t owner_start, uint32_t leg, uint32_t stamp_ms)
+{
+    char path[AA_MENU_REBOOT_PATH_BYTES], record[AA_MENU_REBOOT_RECORD_BYTES];
+    int bytes = snprintf(record, sizeof record, AA_MENU_REBOOT_HELD_MAGIC
+                         "%016llx %s %u %s %u %016llx %u %s %u\n",
+                         (unsigned long long)hold->boot, hold->txn, (unsigned)hold->stage,
+                         hold->token, (unsigned)owner_pid, (unsigned long long)owner_start,
+                         (unsigned)leg, leg ? "CLEAN" : "IDLE_VERIFIED", (unsigned)stamp_ms);
+    struct aa_menu_reboot_hold current;
+    if (!stamp_ms || bytes <= 0 || (size_t)bytes >= sizeof record ||
+        aa_perm_menu_hold_read(&current, hold->boot) != 1 || !aa_menu_reboot_equal(hold, &current))
+        return 0;
+    aa_menu_reboot_held_path(path, hold);
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0) return 0;
+    int complete = write(fd, record, (size_t)bytes) == bytes;
+    if (close(fd) != 0) complete = 0;
+    /* A cancellation can occur during publication. A racing old worker owns
+     * only this token-specific name and cannot remove a new request's ACK. */
+    if (complete && aa_perm_menu_hold_read(&current, hold->boot) == 1 &&
+        aa_menu_reboot_equal(hold, &current))
+        return 1;
+    unlink(path);
+    return 0;
 }
 
 int aa_perm_disable_requested(const char *path)

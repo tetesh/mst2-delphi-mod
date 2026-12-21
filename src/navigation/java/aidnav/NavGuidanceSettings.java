@@ -7,7 +7,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 
-/** Read the installer's normalized projection settings once per HMI process. */
+/** Snapshot of the installer's normalized projection settings for guidance. */
 final class NavGuidanceSettings {
     private static final String PATH = "/extbin/apps/mst2-projection.conf";
     private static final int CAPACITY = 1536;
@@ -21,14 +21,17 @@ final class NavGuidanceSettings {
     private static final String[] CARPLAY_KEYS = {"scene", "maneuver_layout", "show_speed_limit"};
     private static final String[] SCENES = {"map-only", "app-ui", "map-only-legacy"};
     private static final String[] LAYOUTS = {"topAligned", "leftAligned", "rightAligned", "auto"};
+    private static final String[] PROFILE_SOURCES = {"legacy", "coding", "config", "manual"};
+    private static final String[] PROFILE_CODINGS = {"unknown", "resolution_1", "resolution_2", "resolution_3"};
     private static final int[] WIDTH = {704, 800, 1010, 800};
     private static final int[] HEIGHT = {298, 480, 376, 480};
-    private static NavGuidanceSettings cached;
 
     private final boolean aa, carPlay;
+    private final boolean hasProfile;
     final String diagnostic;
 
     private NavGuidanceSettings(String profile, String aaValue, String carPlayValue, String fallback) {
+        hasProfile = fallback == null;
         aa = !"false".equals(aaValue);
         carPlay = !"false".equals(carPlayValue);
         diagnostic = new StringBuffer("fid20[profile=").append(profile)
@@ -47,9 +50,47 @@ final class NavGuidanceSettings {
                 source == CarPlayGuidanceInput.CARPLAY && carPlay;
     }
 
-    static synchronized NavGuidanceSettings configured() {
-        if (cached == null) cached = read(new File(PATH));
-        return cached;
+    static Monitor configured() {
+        return new Monitor(new File(PATH));
+    }
+
+    /** A boot transaction can replace the file after the first NavSD attach. */
+    static final class Monitor implements Runnable {
+        private static final long POLL_MS = 1000;
+        private volatile NavGuidanceSettings current = defaults("loading");
+        private volatile boolean closed;
+        private final File file;
+        private Thread thread;
+
+        Monitor(File file) {
+            this.file = file;
+            try {
+                thread = new Thread(this, "Guidance settings");
+                thread.setDaemon(true);
+                thread.start();
+            } catch (RuntimeException unavailable) {
+                current = defaults("unreadable-file");
+                thread = null;
+            }
+        }
+
+        NavGuidanceSettings current() { return current; }
+
+        void close() {
+            closed = true;
+            if (thread != null) {
+                try { thread.interrupt(); } catch (SecurityException unavailable) {}
+            }
+        }
+
+        public void run() {
+            while (!closed) {
+                NavGuidanceSettings next = read(file);
+                if (!closed && (next.hasProfile || !current.hasProfile)
+                        && !next.diagnostic.equals(current.diagnostic)) current = next;
+                try { Thread.sleep(POLL_MS); } catch (InterruptedException closed) { return; }
+            }
+        }
     }
 
     private static NavGuidanceSettings defaults(String reason) {
@@ -83,6 +124,7 @@ final class NavGuidanceSettings {
         if (text.indexOf(0) >= 0) return defaults("invalid-settings");
         String[][] fields = new String[SECTIONS.length][];
         int section = -1, profile = -1;
+        boolean sourceSeen = false, codingSeen = false;
         for (int at = 0; at < text.length();) {
             int end = text.indexOf('\n', at);
             if (end < 0) end = text.length();
@@ -100,10 +142,22 @@ final class NavGuidanceSettings {
             int equals = line.indexOf('=');
             if (equals < 0) return defaults("invalid-settings");
             if (section < 0) {
-                if (profile >= 0) return defaults("invalid-settings");
-                if ("active_video_profile=aid-10".equals(raw)) profile = 0;
-                else if ("active_video_profile=aid-12".equals(raw)) profile = 1;
-                else return defaults("invalid-profile");
+                if (!line.equals(raw)) return defaults("invalid-settings");
+                String key = line.substring(0, equals);
+                String value = line.substring(equals + 1);
+                if ("active_video_profile".equals(key) && profile < 0) {
+                    if ("aid-10".equals(value)) profile = 0;
+                    else if ("aid-12".equals(value)) profile = 1;
+                    else return defaults("invalid-profile");
+                } else if ("active_video_profile_source".equals(key) && !sourceSeen
+                        && indexOf(PROFILE_SOURCES, value) >= 0) {
+                    sourceSeen = true;
+                } else if ("active_video_profile_coding".equals(key) && !codingSeen
+                        && indexOf(PROFILE_CODINGS, value) >= 0) {
+                    codingSeen = true;
+                } else {
+                    return defaults("invalid-settings");
+                }
                 continue;
             }
             String key = trim(line.substring(0, equals));
@@ -122,6 +176,7 @@ final class NavGuidanceSettings {
             if (i == 3 && fields[i] == null) continue;
             if (!valid(fields[i], i)) return defaults("invalid-settings");
         }
+        if (sourceSeen != codingSeen || (sourceSeen && profile < 0)) return defaults("invalid-settings");
         if (profile < 0) return defaults("missing-profile");
         String[] cpFields = fields[2 + profile];
         return new NavGuidanceSettings(profile == 0 ? "aid-10" : "aid-12",

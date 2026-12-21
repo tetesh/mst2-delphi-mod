@@ -21,7 +21,8 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
     private final GuidanceOutput output;
     private final GuidanceFileInput input;
     private final CarPlayGuidanceInput carPlay;
-    private final NavGuidanceSettings settings;
+    private final NavGuidanceSettings.Monitor settingsMonitor;
+    private NavGuidanceSettings renderedSettings;
     private final GuidanceTrace trace;
     private long generation, epoch, eventTime;
     private long revision, publicationTime, aaOpened;
@@ -45,17 +46,36 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
                                     wire.guidanceMarshaller(), this, trace);
         input = GuidanceFileInput.configured();
         carPlay = CarPlayGuidanceInput.configured();
-        settings = NavGuidanceSettings.configured();
+        settingsMonitor = NavGuidanceSettings.configured();
     }
 
     void closeInput() {
         if (input != null) input.close();
         if (carPlay != null) carPlay.close();
+        settingsMonitor.close();
         if (trace != null) trace.close();
     }
 
+    long selectionReceived(long now, int datatype, int value, long token) {
+        if (trace == null) return 0;
+        try {
+            return trace.selectionReceived(now, datatype, value, token);
+        } catch (RuntimeException unavailable) {
+            return 0;
+        }
+    }
+
+    void selectionResult(long now, int datatype, int value, long token, long call, String result) {
+        if (call == 0) return;
+        try {
+            trace.selectionResult(now, datatype, value, token, call, result);
+        } catch (RuntimeException unavailable) {
+            // A missing event cannot change the SetGet outcome.
+        }
+    }
+
     String diagnostic() {
-        StringBuffer value = new StringBuffer(api.diagnostic()).append(' ').append(settings.diagnostic)
+        StringBuffer value = new StringBuffer(api.diagnostic()).append(' ').append(settingsMonitor.current().diagnostic)
                 .append(' ').append(textDiagnostic).append(" routeAuthority=").append(authorityDiagnostic);
         if (trace != null) value.append(" fid20Trace[").append(trace.diagnostic()).append(']');
         return value.toString();
@@ -133,8 +153,10 @@ final class NavGuidance implements GuidanceOutput.Authority, AaGuidance.StartTra
             selected = next;
             authorityDiagnostic = next != null ? next.reason : aaLive ? "aa-direct" : "aa-unavailable";
             int phone = next == null ? CarPlayGuidanceInput.AA : next.source;
-            if (newContext || inputSnapshot != snapshot) {
+            NavGuidanceSettings settings = settingsMonitor.current();
+            if (newContext || inputSnapshot != snapshot || settings != renderedSettings) {
                 inputSnapshot = snapshot;
+                renderedSettings = settings;
                 GuidanceSnapshot rendered = snapshot.presented(++revision, settings.showStreetName(phone));
                 if (newContext || !rendered.sameTextDiagnostic(presentation)) {
                     String phoneName = phone == CarPlayGuidanceInput.AA ? "aa" :

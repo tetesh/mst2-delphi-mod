@@ -33,6 +33,7 @@ jobs:
       - name: Verify source inventory, links and profiles
         run: |
           python3 -B tools/check_source_tree.py
+          python3 -B src/mod-menu/catalog/generate.py --check
           for profile in profiles/*/profile.json; do
             profile_dir=$(dirname "$profile")
             python3 -B tools/build.py --profile "${profile_dir##*/}" --check-startup
@@ -42,6 +43,8 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests -p test_build_release.py
           python3 -B -m unittest discover -s tests/installer
+          python3 -B -m unittest discover -s tests/mod-menu
+          python3 -B -m unittest discover -s tests/navigation
           python3 -B -m unittest discover -s tests/video
           python3 -B -m unittest discover -s tests/aa_media
           python3 -B tests/carplay/run_host.py

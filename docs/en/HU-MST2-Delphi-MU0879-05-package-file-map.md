@@ -4,11 +4,13 @@ This map covers `delphi-mst2-eu-vw-p0879d-std2plus-variant-17263`. Vehicle valid
 
 ## Placement convention
 
-SD profile files reside under `profiles/<ID>/payload/`, retaining the relative HU path hierarchy. For example, `payload/ffs/etc/rc` installs as `/ffs/etc/rc`. `profile.json` supplies exact paths, SHA256, modes and required SystemManager CRC32/size conditions. This article explains responsibilities; the profile remains the machine-readable authority.
+Most SD profile files reside under `profiles/<ID>/payload/`, retaining the relative HU path hierarchy. The shared video assets are stored under `shared/video/` and resolved through `shared/payloads.json`. For example, `payload/ffs/etc/rc` installs as `/ffs/etc/rc`. `profile.json` supplies exact paths, SHA256, modes and required SystemManager CRC32/size conditions. This article explains responsibilities; the profile remains the machine-readable authority.
 
 Before first replacement, the installer saves the destination's actual bytes, presence and supported metadata. Full removal restores pre-existing files and removes added ones. Updates preserve the first backup. A runtime copy named “original” is therefore not necessarily the user's restoration source: the installer restores their actual backup.
 
-## All 35 shipped HU files
+## The 35 files in the base HU profile
+
+This table covers the 35 entries in the source profile’s `profile.json` `files` list. The full CarPlay/toolbox package adds the files listed below; this base source table is not its complete ZIP inventory. Shared components such as the Java JAR are also built with the selected options. For paths and hashes in a specific ZIP, see its [`MANIFEST.json`](#package-manifest).
 
 “ELF” denotes an ARM/QNX native executable or library; descriptions identify code origin. “Shell” includes variable tables using shell syntax. Executable permissions alone do not turn data into a program.
 
@@ -50,6 +52,21 @@ Before first replacement, the installer saves the destination's actual bytes, pr
 | `/extbin/apps/bin/.aa-live-permanent-r1/enabled` | Data | Permanent-runtime enable state consumed by launchers; mutable data. |
 | `/ffs/etc/rc` | Shell | Early startup hook invoking the NavSD helper. Mutable runtime-cycle file, not a new persistent bootloader. |
 
+## Full CarPlay/toolbox additions
+
+| HU path | Purpose |
+|---|---|
+| `/extbin/apps/bin/CarPlayAIDLauncher`, `/extbin/apps/lib/libcp111-hooks.so` | CarPlay startup and the additional video stream for the selected AID. |
+| `/extbin/apps/bin/mm-ipod`, `/extbin/apps/lib/libcp-route-ipod.so`, `/extbin/apps/cfg/iap2.cfg`, `/extbin/apps/cfg/cp-route-stock.cfg` | Structured CarPlay guidance integration and iAP2 configuration. |
+| `/extbin/apps/hmi/Resources/skin<ID>/Images/mst2-delphi-mod-{grid,flow,back}.png` | Three menu images for each supported skin ID: 1, 4, 5, 6, 8. |
+| `/extbin/apps/mst2-menu-info.conf` | Installed-profile and HU identification information. |
+| `/extbin/apps/mst2-menu-bank/installer-engine` | Installed settings/application and AID-switching helper, built separately from the SD engine. |
+| `/extbin/apps/mst2-menu-bank/aid-10/`, `/extbin/apps/mst2-menu-bank/aid-12/` | Pinned sets for both layouts: codec, probe, runtime pins, AA/MOST launchers, CarPlay hooks and slate. Inner paths mirror the HU destinations. |
+
+The installer creates `/extbin/apps/mst2-projection.conf` from validated settings; the menu then manages it. It is not a ready-made file to find and edit on SD. The additions and extended JAR are included with `--carplay --mod-menu`. [SD structure](PROJECT-sd-package.md#sd-structure) · [Menu and settings](PROJECT-mod-menu.md)
+
+<a id="package-manifest"></a>
+
 ## Shared SD files
 
 These are not additional HU video-runtime components.
@@ -64,14 +81,19 @@ These are not additional HU video-runtime components.
 | `installer/entry.sh` | Profile selection, installation/update/removal and automatic-diagnostics orchestration |
 | `installer/identity-reader` | C program reading HU facts; no supported-variant allowlist |
 | `installer/package-io` | C helper for profile selection, SD file operations and result/backup publication |
-| `installer/installer-engine` | C transaction engine, backup, update, rollback and full removal |
+| `installer/installer-engine` | SD transaction engine for shared-source reads, backup, updates, rollback and removal; separate from the installed menu helper |
 | `installer/diag-collector` | Bounded C diagnostics collector; one failed source does not cancel the others |
 | `installer/diagnostics-default.json` | Common fallback diagnostic sources without a verified profile |
-| `installer/unpack_diagnostics.py` | Computer-side Python diagnostic-bundle unpacker; HU Python is not required |
+| `installer/unpack_diagnostics.py` | Unpacks diagnostic bundles on the computer; Python is not required on the HU |
+| `installer/unpack_guidance_history.py` | Decodes phone guidance and native AID publication history on the computer |
+| `installer/unpack_tx_keyframe.py` | Extracts a captured keyframe from debug data on the computer |
 | `profiles/<ID>/profile.json` | Admission conditions, payload paths and installation metadata |
+| `shared/payloads.json` | Mapping from profile-relative payload paths to common files on SD |
+| `shared/video/<AID>/aa-live-codec`, `shared/video/<AID>/test.ts` | Shared codec and test slate for each AID layout |
 | `profiles/<ID>/diagnostics.json` | Profile diagnostic sources and local-readiness criteria |
 | `docs/RUNBOOK_RU.md`, `docs/RUNBOOK_EN.md` | Installation/update/removal instructions in two languages |
 | `docs/PROFILE_SCHEMA_RU.md`, `docs/PROFILE_SCHEMA_EN.md` | Declarative profile-identity schema |
+| Other `docs/*_RU.md`, `docs/*_EN.md`, `docs/WIDGET_FONT_LICENSE.txt` | Release notes, toolbox, settings, CarPlay, compatibility, validation, developer guide and font license; [index](PROJECT-sd-package.md) |
 
 ## Runtime-created files
 
@@ -83,15 +105,15 @@ The recovery writer creates `/persistence/mst2-delphi-mod/recovery-0.txt` and `r
 
 ## Where the package files come from
 
-`profiles/<ID>/build.json` selects the HU adapter and component map. MU0879 uses `src/platform/delphi/mu0879-std2plus/`. MU0883 uses `src/platform/delphi/mu0883-std2plus/`, including the NAR → EU profile. The tables below cover all shipped HU and SD files. [Component map](../../src/components.json) · [Profile builder](../../tools/build.py) · [SD packager](../../tools/package_sd.py) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
+`profiles/<ID>/build.json` selects the HU adapter and component map. MU0879 uses `src/platform/delphi/mu0879-std2plus/`. MU0883 uses `src/platform/delphi/mu0883-std2plus/`, including the NAR → EU profile. The tables below trace the base-profile files and common SD files to their sources. [Component map](../../src/components.json) · [Profile builder](../../tools/build.py) · [SD packager](../../tools/package_sd.py) · [Build guide](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
 
 ### Installed HU files
 
-The first column gives destination paths on the HU. Inside the ZIP they are under `profiles/<ID>/payload/`, without the leading `/`. Adapter text sources live under its `runtime/` at the same relative paths.
+The first column gives destination paths on the HU. Inside the ZIP, most corresponding files are under `profiles/<ID>/payload/`, without the leading `/`. The shared-source map resolves the codec and test slate. Adapter text sources live under its `runtime/` at the same relative paths.
 
 | Package files | Source and build inputs |
 |---|---|
-| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java source and generators in `src/navigation/`, built by `tools/build_java.py`. Inputs include the external factory HMI Java API and selected transformed factory classes. The profile binding enables optional compass only for NAR to EU MU0883/17264. |
+| `/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar` | Java source and generators in `src/navigation/` and `src/mod-menu/`, built by `tools/build_java.py`. Inputs include the external factory HMI Java API and selected transformed factory classes. The profile binding enables optional compass only for NAR to EU MU0883/17264. |
 | `/extbin/apps/bin/.aa-second-probe-live-r1/probe.so` | AA probe source in `src/android-auto/`; built by `tools/build_aa_media.py` and `tools/aa_media_probe.py` with inputs for the selected firmware. |
 | `/extbin/apps/lib/aavideo.so` | Sender source in `src/most/sender/` and shared MOST modules; built by `tools/build_video.py`. |
 | `/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so` | C source in `src/media/`; built by `tools/build_aa_media.py` with configuration for the selected firmware. |
@@ -119,13 +141,14 @@ Paths in this table are relative to the `mst2-delphi-mod-<version>/` root inside
 | Package files | Source and build inputs |
 |---|---|
 | `delphi.sh`<br>`installer/entry.sh` | Copies of `installer/delphi.sh` and `installer/entry.sh` from the repository. |
-| `installer/installer-engine` | C source in `installer/install_engine.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
+| `installer/installer-engine` | `installer/install_engine.c`, `installer/sha256.c` and `src/most/common/process_identity.c`; `tools/build_installer.py --component engine-sd` enables `MST2_SD_SHARED_PAYLOADS`. The helper installed in the bank uses `--component engine` without that flag. |
 | `installer/identity-reader` | `installer/identity_reader.c`, installer headers and zlib from the QNX SDK; built by `tools/build_installer.py`. |
 | `installer/package-io` | `installer/package_io.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
 | `installer/diag-collector` | `installer/diagnostics.c` and `installer/sha256.c`; built by `tools/build_installer.py`. |
 | `installer/diagnostics-default.json` | Copy of `installer/diagnostics-default.json` from the repository. |
-| `installer/unpack_diagnostics.py` | Copy of repository file `tools/unpack_diagnostics.py` at its package destination. |
-| `config.ini` | `tools/package_sd.py` uses `installer/config.ini`. The full package selects `video_profile=aid-10` explicitly; an alternative-only package selects its included base profile. The comments describe AID sizes in inches and the experimental status of `aid-12`. A custom package with different defaults for different HUs retains the per-HU `auto` selector. |
+| `installer/unpack_diagnostics.py`<br>`installer/unpack_guidance_history.py`<br>`installer/unpack_tx_keyframe.py` | Copies of the same-named files in `tools/`, run on the computer after collection. |
+| `shared/payloads.json`<br>`shared/video/<AID>/aa-live-codec`<br>`shared/video/<AID>/test.ts` | The packager pools identical video bytes and modes, builds a map of their original logical sources and preserves their hashes. Profile destination fields stay unchanged. |
+| `config.ini` | The packager uses `installer/config.ini` and retains six installation/diagnostics fields in a full toolbox package. First installation uses `video_profile=aid-10` for 10.25 inches or explicit `aid-12` for experimental 12.3-inch layout. Updates preserve the installed choice; projection settings are edited in the menu. |
 | `release.json` | `tools/package_sd.py` writes the version supplied with `--version`. |
 | `MANIFEST.json`<br>`SHA256SUMS` | `tools/package_sd.py` generates the inventory from the actual files and selected profiles. `SHA256SUMS` includes the hash of `MANIFEST.json`, but not its own hash. |
 | `profiles/<ID>/profile.json` | Based on repository file `profiles/<ID>/profile.json`. The build substitutes the hashes of rebuilt components. The packager adds the selected video profile and alternative-file hashes. |
@@ -133,9 +156,9 @@ Paths in this table are relative to the `mst2-delphi-mod-<version>/` root inside
 | `docs/RUNBOOK_RU.md`<br>`docs/RUNBOOK_EN.md` | `tools/package_sd.py` uses `docs/ru/PROJECT-user-guide.md` and `docs/en/PROJECT-user-guide.md`. Links to bundled documents stay local; other repository links point to the release tag. |
 | `docs/PROFILE_SCHEMA_RU.md`<br>`docs/PROFILE_SCHEMA_EN.md` | Similarly produced from `docs/ru/PROJECT-profile-schema.md` and `docs/en/PROJECT-profile-schema.md`, with links relocated. |
 
-### Additional AID 12 files
+### Additional 12.3-inch AID files
 
-For each HU profile, the full package includes six alternative files under `profiles/<ID>/payload/video/aid-12/`. A CarPlay-enabled package includes a seventh file, `extbin/apps/lib/libcp111-hooks.so`, compiled for 800×480. Both video profiles share the CarPlay launcher. Paths in this table are relative to that directory. These are outputs of a separate build using `video-profiles/aid-12.json`. Other files are shared with the main video profile. `profile.json` contains the override hashes used by the installer to select the required bytes.
+For each HU profile, the full package declares six alternatives whose logical sources are under `profiles/<ID>/payload/video/aid-12/`. The codec and test slate resolve to `shared/video/aid-12/`. A CarPlay-enabled package includes a seventh alternative, `extbin/apps/lib/libcp111-hooks.so`, compiled for 800×480. Both video profiles share the CarPlay launcher. The table gives paths relative to the logical variant directory. These are outputs of a separate build using `video-profiles/aid-12.json`. Other files are shared with the main video profile. `profile.json` contains the override hashes used by the installer to select the required bytes.
 
 | Package files | Source and build inputs |
 |---|---|

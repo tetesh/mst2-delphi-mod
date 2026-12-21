@@ -114,7 +114,7 @@ static int record_info(const struct aa_ring_record *record, unsigned large_au, i
             for (unsigned b = offset; b < PACKET_BYTES; ++b) {
                 if ((nal & 0xffffffu) == 1u) {
                     unsigned type = p[b] & 31u;
-                    /* AID 10 can reject startup pictures preceded by AUD. */
+                    /* AID 10.25 can reject startup pictures preceded by AUD. */
                     if (carplay && type == 9u) return 0;
                     if (type == 7u && startup == 0u) startup = 1u;
                     else if (type == 8u && startup == 1u) startup = 2u;

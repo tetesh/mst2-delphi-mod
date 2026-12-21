@@ -27,19 +27,33 @@ CM_OWNER_OUTPUTS = {'/extbin/apps/lib/aavideo.so', '/extbin/apps/bin/gfxclient',
 AID10_ID = 'aid-10'
 AID12_ID = 'aid-12'
 AA_PROBE = '/extbin/apps/bin/.aa-second-probe-live-r1/probe.so'
+MENU_MARKER = '/extbin/apps/mst2-menu-info.conf'
+MENU_SKINS = (1, 4, 5, 6, 8)
+MENU_FILES = ((MENU_MARKER, 'Menu installation declaration'),) + tuple(
+    (f'/extbin/apps/hmi/Resources/skin{skin}/Images/mst2-delphi-mod-{view}.png',
+     f'Original MOD {view} icon for stock skin {skin}')
+    for skin in MENU_SKINS for view in ('grid', 'flow', 'back')
+)
+MENU_BANK = '/extbin/apps/mst2-menu-bank'
+MENU_ENGINE = MENU_BANK + '/installer-engine'
+MENU_JAR = '/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar'
 CARPLAY_PROFILE = 'delphi-mst2-eu-vw-p0879d-std2plus-variant-17263'
 CARPLAY_PROFILES = frozenset((CARPLAY_PROFILE,
     'delphi-mst2-eu-vw-p0883d-std2plus-variant-17263',
     'delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264'))
+MENU_HMI = {
+    profile: 'H29.319.115-201909261449' if profile == CARPLAY_PROFILE else 'H29.319.120-202003251528'
+    for profile in CARPLAY_PROFILES
+}
 CARPLAY_LAUNCHER = '/extbin/apps/bin/CarPlayAIDLauncher'
 CARPLAY_LIBRARY = '/extbin/apps/lib/libcp111-hooks.so'
 PROCMAN_CONFIG = '/ffs/etc/procman_core.cfg'
 CARPLAY_FILES = (
-    (CARPLAY_LAUNCHER, '0755', 'Experimental CarPlay111 service launcher'),
-    (CARPLAY_LIBRARY, '0644', 'Experimental CarPlay111 session adapter'),
-    ('/extbin/apps/lib/libcp-route-ipod.so', '0644', 'Experimental CarPlay iAP2 route adapter'),
+    (CARPLAY_LAUNCHER, '0755', 'CarPlay111 service launcher'),
+    (CARPLAY_LIBRARY, '0644', 'CarPlay111 session adapter'),
+    ('/extbin/apps/lib/libcp-route-ipod.so', '0644', 'CarPlay iAP2 route adapter'),
     ('/extbin/apps/cfg/cp-route-stock.cfg', '0644', 'Fallback iAP2 NowPlaying configuration'),
-    ('/extbin/apps/bin/mm-ipod', '0755', 'Experimental CarPlay iAP2 route launcher'),
+    ('/extbin/apps/bin/mm-ipod', '0755', 'CarPlay iAP2 route launcher'),
     ('/extbin/apps/cfg/iap2.cfg', '0644', 'CarPlay NowPlaying and route guidance configuration'),
 )
 VIDEO_BACKENDS = {
@@ -118,7 +132,7 @@ def video_profile_data(binding, requested=None):
     if backend is None:
         raise ValueError(f'{path}: unsupported video backend {backend_id!r}')
     if (selected == AID10_ID) != (backend_id == AID10_480P_VIDEO_BACKEND):
-        raise ValueError(f'{path}: AID 10 video identity and backend must match')
+        raise ValueError(f'{path}: AID 10.25 video identity and backend must match')
     if (selected == AID12_ID) != (backend_id == AID12_VIDEO_BACKEND):
         raise ValueError(f'{path}: AID 12 video identity and backend must match')
     if any(geometry.get(key) != value for key, value in backend.items()):
@@ -168,7 +182,7 @@ def check_startup(profile, runtime, reference_profile=None, *, stock=False):
 
 def check_carplay_selection(profile_id, video_profile, *, portable):
     if not portable or profile_id not in CARPLAY_PROFILES or video_profile not in (AID10_ID, AID12_ID):
-        raise ValueError('--experimental-carplay111 requires a supported portable HU/AID profile')
+        raise ValueError('--carplay requires a supported portable HU/AID profile')
 
 
 def carplay_build_inputs(config, profile_id, video_profile, native_recipe):
@@ -184,13 +198,23 @@ def check_carplay_startup(data, enabled):
     launcher = CARPLAY_LAUNCHER.encode()
     if enabled and not re.search(rb'^[ \t]*-f[ \t]+' + re.escape(launcher) + rb'[ \t]+-n"carplay"',
                                  data, re.MULTILINE):
-        raise ValueError('experimental CarPlay111 requires a prepared procman CarPlay service entry')
+        raise ValueError('CarPlay requires a prepared procman CarPlay service entry')
     if not enabled and launcher in data:
-        raise ValueError('the prepared procman CarPlay launcher requires --experimental-carplay111')
+        raise ValueError('the prepared procman CarPlay launcher requires --carplay')
 
 
-def profile_files(profile, *, experimental_carplay111=False):
+def profile_files(profile, *, experimental_carplay111=False, mod_menu=False):
     files = profile['files']
+    if mod_menu:
+        if profile['id'] not in MENU_HMI:
+            raise ValueError('--mod-menu requires a supported VW STD2Plus profile')
+        paths = [item['path'] for item in files]
+        if paths.count(MENU_JAR) != 1 or any(path in paths for path, _ in MENU_FILES):
+            raise ValueError('invalid optional menu extension')
+        index = paths.index(MENU_JAR)
+        additions = [{'path': path, 'payload': 'payload' + path, 'mode': '0644', 'description': text}
+                     for path, text in MENU_FILES]
+        files = [*files[:index], *additions, *files[index:]]
     if not experimental_carplay111:
         return files
     paths = [item['path'] for item in files]
@@ -198,14 +222,14 @@ def profile_files(profile, *, experimental_carplay111=False):
         raise ValueError('invalid CarPlay111 runtime extension')
     index = paths.index(PROCMAN_CONFIG)
     if 'systemmanager' not in files[index]:
-        raise ValueError('experimental CarPlay111 requires a pinned startup contract')
+        raise ValueError('CarPlay requires a pinned startup contract')
     # Stage dependencies before committing the service entry that refers to them.
     additions = [{'path': path, 'payload': 'payload' + path, 'mode': mode, 'description': description}
                  for path, mode, description in CARPLAY_FILES]
     return [*files[:index], *additions, *files[index:]]
 
 
-def portable_outputs(cm_owner=None, *, video_profile=None, experimental_carplay111=False):
+def portable_outputs(cm_owner=None, *, video_profile=None, experimental_carplay111=False, mod_menu=False):
     if cm_owner not in (None, CM_OWNER_BACKEND):
         raise ValueError(f'unknown MOST recovery backend: {cm_owner}')
     owner_outputs = CM_OWNER_OUTPUTS if cm_owner else set()
@@ -215,17 +239,19 @@ def portable_outputs(cm_owner=None, *, video_profile=None, experimental_carplay1
     media_outputs = {'/extbin/apps/bin/.aa-companion-media-r1/libaa-companion-cs.so',
                      '/extbin/apps/bin/ClusterServices', '/extbin/apps/bin/AndroidAuto',
                      '/extbin/apps/hmi/HMI/jar/mst2-delphi-mod.jar'} if experimental_carplay111 else set()
-    return PORTABLE_OUTPUTS | owner_outputs | video_outputs | carplay_outputs | media_outputs
+    menu_outputs = ({path for path, _ in MENU_FILES} | {MENU_JAR}) if mod_menu else set()
+    return PORTABLE_OUTPUTS | owner_outputs | video_outputs | carplay_outputs | media_outputs | menu_outputs
 
 
-def with_portable_hashes(profile, hashes, cm_owner=None, *, video_profile=None, experimental_carplay111=False):
+def with_portable_hashes(profile, hashes, cm_owner=None, *, video_profile=None, experimental_carplay111=False, mod_menu=False):
     if experimental_carplay111:
         check_carplay_selection(profile['id'], video_profile, portable=True)
-    expected = portable_outputs(cm_owner, video_profile=video_profile, experimental_carplay111=experimental_carplay111)
+    expected = portable_outputs(cm_owner, video_profile=video_profile, experimental_carplay111=experimental_carplay111,
+                                mod_menu=mod_menu)
     if (not isinstance(hashes, dict) or set(hashes) != expected or
             any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value) for value in hashes.values())):
         raise ValueError('portable build must declare exactly the regenerated file hashes')
-    files = profile_files(profile, experimental_carplay111=experimental_carplay111)
+    files = profile_files(profile, experimental_carplay111=experimental_carplay111, mod_menu=mod_menu)
     if not expected.issubset(item['path'] for item in files):
         raise ValueError('profile is missing a portable runtime file')
     files = [{**item, 'sha256': hashes[item['path']]} if item['path'] in hashes else item
@@ -250,6 +276,13 @@ def refresh_runtime_pin(path, artifact):
 def build(args):
     profile_dir, profile, binding, adapter = load_profile(args.profile)
     mu = profile['target']['mu_version']
+    mod_menu = getattr(args, 'mod_menu', False)
+    if mod_menu:
+        if not args.portable or args.profile not in MENU_HMI:
+            raise ValueError('--mod-menu requires a supported portable VW STD2Plus profile')
+        if (not args.package_version or not re.fullmatch(r'(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}', args.package_version)
+                or max(map(int, args.package_version.split('.'))) > 0xffffffff):
+            raise ValueError('--mod-menu requires --package-version with three uint32 components')
     requirement, _ = adapter_inputs(adapter, profile['target'], binding)
     compass = requirement.get('compass', False)
     native_recipe = requirement['native_recipe']
@@ -269,9 +302,9 @@ def build(args):
         raise ValueError('--experimental-aa-cluster-turn-card requires a portable build')
     speed_limit_overlay = args.portable and video_id == AID10_ID
     if args.without_speed_limit and not speed_limit_overlay:
-        raise ValueError('--without-speed-limit requires the portable AID 10 profile')
+        raise ValueError('--without-speed-limit requires the portable AID 10.25 profile')
     if args.pipeline_aid10 and not speed_limit_overlay:
-        raise ValueError('--pipeline-aid10 requires the portable AID 10 profile')
+        raise ValueError('--pipeline-aid10 requires the portable AID 10.25 profile')
     if not args.portable and video_backend != DEFAULT_VIDEO_BACKEND:
         raise ValueError('alternative video geometry requires a portable build')
     check_startup(profile, startup_dir)
@@ -313,8 +346,12 @@ def build(args):
             subprocess.run(command, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'},
                            stdout=log, stderr=subprocess.STDOUT, check=True)
 
-    run('installer', 'build_installer.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
-                                          '--output', output / 'installer'])
+    installer_options = ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
+                         '--output', output / 'installer']
+    if components.get('sd_installer'):
+        for component in ('engine', 'identity', 'io', 'diagnostics', 'engine-sd'):
+            installer_options += ['--component', component]
+    run('installer', 'build_installer.py', installer_options)
     helper_options = ['--mu', native_recipe, '--toolchain-bin', toolchain,
                       '--target-libc', config['target_libc'], '--output', output / 'helpers']
     if compass_helper is not None:
@@ -333,9 +370,10 @@ def build(args):
     if speed_limit_overlay:
         video_options.append('--speed-limit-overlay')
     if experimental_carplay111:
-        video_options.append('--experimental-carplay111')
+        video_options.append('--carplay')
+        menu_options = ['--menu-engine', output / 'installer/installer-engine'] if mod_menu else []
         run('carplay', 'build_carplay.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
-                                          '--output', output / 'carplay', *cp_options])
+                                          '--output', output / 'carplay', *cp_options, *menu_options])
         run('iap2-route', 'build_iap2_route.py', ['--qnx-sysroot', sdk, '--toolchain-bin', toolchain,
                                                 '--output', output / 'iap2-route', *cp_options])
     run('video', 'build_video.py', video_options)
@@ -345,7 +383,16 @@ def build(args):
         options += ['--' + key.replace('_', '-'), java[key]]
     if compass:
         options.append('--compass')
+    if mod_menu:
+        options.append('--mod-menu')
     run('java', 'build_java.py', options)
+    if mod_menu:
+        menu = output / 'menu'
+        menu.mkdir()
+        (menu / 'mst2-menu-info.conf').write_text('schema=2\nprofile=' + args.profile + '\nversion=' + args.package_version + '\n')
+        for variant in ('grid', 'flow', 'back'):
+            name = 'mst2-delphi-mod-' + variant + '.png'
+            shutil.copyfile(ROOT / 'src/mod-menu/resources' / name, menu / name)
 
     flat = output / 'runtime-inputs'
     flat.mkdir()
@@ -378,13 +425,15 @@ def build(args):
         options.append('--without-speed-limit')
     if experimental_aa_cluster_turn_card:
         options.append('--experimental-aa-cluster-turn-card')
+    if mod_menu:
+        options += ['--menu-engine', output / 'installer/installer-engine']
     run('aa-media', 'build_aa_media.py', options)
 
     tree = output / 'runtime-tree'
     rows = []
-    expected_outputs = (portable_outputs(cm_owner, video_profile=video_id, experimental_carplay111=experimental_carplay111)
+    expected_outputs = (portable_outputs(cm_owner, video_profile=video_id, experimental_carplay111=experimental_carplay111, mod_menu=mod_menu)
                         if args.portable else set())
-    for item in profile_files(profile, experimental_carplay111=experimental_carplay111):
+    for item in profile_files(profile, experimental_carplay111=experimental_carplay111, mod_menu=mod_menu):
         destination = item['path']
         if 'systemmanager' in item:
             source = startup_dir / destination.lstrip('/')
@@ -425,18 +474,23 @@ def build(args):
         if path.name in ('installer-engine', 'identity-reader', 'package-io', 'diag-collector'):
             installer[path.name] = sha(path)
     installer_equal = installer == components['installer']
+    sd_installer = {name: sha(output / 'installer' / name)
+                    for name in components.get('sd_installer', {})}
+    sd_installer_equal = sd_installer == components.get('sd_installer', {})
     portable_hashes = {row['path']: row['sha256'] for row in rows if row['path'] in expected_outputs}
     if args.portable:
         with_portable_hashes(profile, portable_hashes, cm_owner, video_profile=video_id,
-                             experimental_carplay111=experimental_carplay111)
-    passed = installer_equal and all((row['equal'] or row['path'] in portable_hashes)
+                             experimental_carplay111=experimental_carplay111, mod_menu=mod_menu)
+    passed = installer_equal and sd_installer_equal and all((row['equal'] or row['path'] in portable_hashes)
                  and (row.get('whole_file_equal', True) or row['path'] in portable_hashes)
                  and row.get('reference_mode_equal', True)
                  for row in rows)
     report = {'schema': 1, 'profile_id': args.profile, 'mu': mu, 'pass': passed,
               'runtime_files': rows, 'installer': installer, 'installer_equal': installer_equal,
-              'expected_installer': components['installer'], 'video_profile': video_id, 'video_backend': video_backend,
+              'expected_installer': components['installer'], 'sd_installer': sd_installer,
+              'sd_installer_equal': sd_installer_equal, 'video_profile': video_id, 'video_backend': video_backend,
               'video_configuration': 'fixed video geometry; per-session AA/CarPlay settings from managed INI',
+              'mod_menu': mod_menu, 'package_version': args.package_version if mod_menu else None,
               'package_created': False,
               'physical_execution': False, 'git_actions': False}
     if args.portable:
@@ -449,7 +503,7 @@ def build(args):
     if cm_owner:
         report['cm_owner_recovery'] = cm_owner
     if experimental_carplay111:
-        report['experimental_carplay111'] = True
+        report['carplay'] = True
     if experimental_aa_cluster_turn_card:
         report['experimental_aa_cluster_turn_card'] = True
     (output / 'BUILD_COMPARISON.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -462,9 +516,11 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--mod-menu', action='store_true', help='include the native settings menu')
+    parser.add_argument('--package-version', help='release version for the menu installation declaration')
     parser.add_argument('--video-profile', help='select an allowed video profile for this build')
     parser.add_argument('--without-speed-limit', action='store_true',
-                        help='build the portable AID 10 control with speed-limit capture disabled')
+                        help='build the portable AID 10.25 control with speed-limit capture disabled')
     parser.add_argument('--pipeline-aid10', action='store_true',
                         help=argparse.SUPPRESS)
     parser.add_argument('--config', type=Path, help='local external-input configuration, required for a full build')
@@ -474,8 +530,9 @@ def main():
     parser.add_argument('--startup-dir', type=Path, help='root of the prepared SystemManager files (defaults to the adapter runtime tree)')
     parser.add_argument('--stock-startup-dir', type=Path, help='optional root of original startup files to check against accepted sizes and CRC32 values')
     parser.add_argument('--portable', action='store_true', help='use portable FFmpeg and generate the test clip')
-    parser.add_argument('--experimental-carplay111', action='store_true',
-                        help='build CarPlay111 for supported portable HU/AID profiles')
+    parser.add_argument('--carplay', dest='experimental_carplay111', action='store_true',
+                        help='build CarPlay for supported portable HU/AID profiles')
+    parser.add_argument('--experimental-carplay111', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--experimental-aa-cluster-turn-card', action='store_true',
                         help='compatibility alias; portable runtime settings select the AA turn-card capability')
     args = parser.parse_args()

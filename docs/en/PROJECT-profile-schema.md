@@ -25,13 +25,19 @@ In `build.json`, `video_profile` sets the default ID. The optional `video_profil
 
 `video-profiles/aid-10.json` defines the portable build’s encoder, input and composition parameters. The `aid-10` installer choice uses the same layout for all supported head units. Nonportable builds for comparison against historical artifacts use the legacy video backend.
 
-In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The packager stores the assets under `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. A package built with CarPlay adds the geometry-specific session library `/extbin/apps/lib/libcp111-hooks.so` to the variant. The CarPlay launcher is shared between video profiles. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. Packages with CarPlay set `experimental_carplay111` in `MANIFEST.json`. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
+In the packaged `profile.json`, `video_variants` maps each alternate ID to the SHA-256 of changed assets by their HU destination. The logical source for a variant is `payload/video/<ID>/` inside the HU profile directory. For `aid-12` the alternate files are the codec, the Android Auto probe, the AndroidAuto and Most launchers, the runtime pin table and `test.ts`. A package built with CarPlay adds the geometry-specific session library `/extbin/apps/lib/libcp111-hooks.so` to the variant. The CarPlay launcher is shared between video profiles. Modes and file roles come from the base profile. Startup files and shared navigation components use the same files for either choice. Packages with CarPlay set `carplay` in `MANIFEST.json`. If a test package ships an alternative as its only option, `video_profile_default` records the HU's original default ID.
+
+## Shared SD sources
+
+`shared/payloads.json` has `schema: 1` and a `profiles` object keyed by profile `id`. Each profile entry maps a profile-relative source, such as `payload/video/aid-12/extbin/aavideo/test.ts`, to a path relative to `shared/`, such as `video/aid-12/test.ts`. This mapping can cover the base files, alternate files and files used to populate the installed toolbox video bank. Each alias changes only where the SD engine reads the bytes. The selected profile still supplies the HU destination, expected SHA-256 and installed mode. Older packages without the map use profile-local sources.
+
+## Diagnostic sources
+
+`diagnostics.json` lists the sources available for the profile. It defines `previous-recovery` as an optional source in both diagnostic modes. Its fixed logical path resolves to the mod’s two bounded persistent slots. [Record and collection](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md#persistent-recovery-record)
 
 ## Optional compass binding
 
 The boolean `compass` in `build.json` defaults to `false`. Only the NAR to EU MU0883 factory variant `17264` may enable it. Selection is checked against the profile ID and target identity. It selects a compass-enabled Java build and a pinned external early helper; it does not change HU identification or video permissions. The same selection applies to both AID geometries. [Profile input details](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md)
-
-`diagnostics.json` defines `previous-recovery` as an optional source in both diagnostic modes. Its fixed logical path resolves only to the mod’s two bounded persistent slots. [Record and collection](HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md#persistent-recovery-record)
 
 ## Backup and update
 
@@ -39,7 +45,7 @@ Updating preserves the first actual backup. Full removal restores its files and 
 
 ## Component placement and removal
 
-- `files` describes shipped files: destination on the HU, payload source, permissions, SHA256 and, where required by SystemManager, size/CRC32. The installer saves each destination's actual original state before replacement.
+- `files` describes shipped files: destination on the HU, logical payload source, permissions, SHA256 and, where required by SystemManager, size/CRC32. The installer saves each destination's actual original state before replacement.
 - `directories` declares required directories. The specified `mode`, such as `0700` for owner-only access, applies to newly created directories. Existing real directories keep their owners and permissions; the installer does not claim them for removal.
 - `managed_paths` lists files created by the running mod rather than shipped payloads: logs, state and temporary files. Installation records their original presence and saves existing file contents. Full removal restores the original state, restoring a previous file or removing one created after installation. These are component runtime data, not additional installer journals.
 - `deactivate_paths` is a subset of tracked files restored to their original state during the first removal phase. This disables automatic startup before reboot; the next boot removes the remaining components. Listing the factory `rc`, `runHMI.sh` or `AndroidAuto` means restoring its actual backup, not unconditionally deleting the factory program.
@@ -55,4 +61,4 @@ Updating preserves the first actual backup. Full removal restores its files and 
 
 The `r1` suffixes are historical internal directory names, not the current package version. Renaming requires updating all references in the runtime components; changing only the JSON is unsafe.
 
-[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; apply with repeat installation and phone reconnection.
+[AA and CarPlay projection settings](PROJECT-projection-settings.md): DPI, turn-card visibility, layout and safe-area; configure in nextGet toolbox on the HU, save and restart, then reconnect the phone.

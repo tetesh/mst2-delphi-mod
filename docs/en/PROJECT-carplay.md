@@ -2,7 +2,7 @@
 
 [Implementation: stock launchers, second-stream transport, iAP2 steps and native AID fields](PROJECT-carplay-internals.md).
 
-CarPlay-enabled builds offer a separate map display on AID for EU 17263 / MU0879, EU 17263 / MU0883 and NAR → EU 17264 / MU0883. They keep the main CarPlay display on the HU. In an SD package, check `experimental_carplay111: true` and your HU’s `video_profile_choices` in `MANIFEST.json`. [Compatibility and evidence](PROJECT-compatibility-matrix.md#carplay-availability) · [Install and select a video profile](PROJECT-user-guide.md#configuration)
+Apple CarPlay provides a separate AID map for EU 17263 / MU0879, EU 17263 / MU0883 and NAR → EU 17264 / MU0883 while keeping the main CarPlay display on the HU. CarPlay is included in complete packages for all supported profiles. [Compatibility and evidence](PROJECT-compatibility-matrix.md) · [Install and select a video profile](PROJECT-user-guide.md#configuration)
 
 ## Video and layout
 
@@ -11,11 +11,11 @@ CarPlay-enabled builds offer a separate map display on AID for EU 17263 / MU0879
 | `aid-10` | 1024×384 | 1010×376 | 244×91 mm | 1010×298 at (0,38) |
 | `aid-12` | 800×480 | 800×480 | 193×116 mm, experimental | 546×346 at (127,52) |
 
-The head unit checks the separate H.264 stream’s coded and visible geometry, converts its NAL framing to Annex B and carries it in MPEG-TS over MOST without re-encoding. Both offers advertise up to 25 FPS. The 193×116 mm AID12 declaration scales the pixel pitch of the existing AID10 offer. Physical viewport calibration is pending.
+The head unit checks the separate H.264 stream’s coded and visible geometry, converts its NAL framing to Annex B and carries it in MPEG-TS over MOST without re-encoding. Both offers advertise up to 25 FPS. The 193×116 mm 12.3-inch AID declaration scales the pixel pitch of the existing 10.25-inch AID offer. Physical viewport calibration is pending.
 
-> EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
+> EXPERIMENTAL: 12.3-inch AID has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 
-The default scene is map-only with top-aligned navigation layout and the speed limit request off. The default `[carplay.aid-12]` insets are 127 left, 127 right, 52 top and 82 bottom. Change the CarPlay section for your AID, apply the configuration and reconnect the phone. On the tested `aid-10` layout, the defaults place Google Maps and Apple Maps in the intended central area between the gauges. Yandex Maps uses that area differently and offsets its marker. For Yandex, try `safe_area_left=490` and `safe_area_right=260` manually, retaining top/bottom `38/40`. This is a shared CarPlay safe area: the workaround also moves Google Maps and Apple Maps, which were already positioned correctly with the defaults. There is no automatic per-app switching. [Settings and Yandex Maps example](PROJECT-projection-settings.md)
+The default view is Map only, with the turn-card position at the top and the speed-limit sign request off. Open **MENU → mst2-delphi-mod → AA/CarPlay projection on AID → CarPlay → Map** to change map settings for the selected AID, then save and restart. Choose the AID itself at the toolbox root. For Yandex Maps on 10.25-inch AID, the menu offers an inset preset. It also shifts Google Maps and Apple Maps, whose layout already matches the defaults. There is no automatic per-app switching. [Menu settings and Yandex Maps preset](PROJECT-projection-settings.md)
 
 ## Sessions, metadata and recovery
 
@@ -46,7 +46,7 @@ Session keys and picture slices are not logged. [Troubleshooting](PROJECT-user-g
 
 ## App and device validation
 
-Vehicle testing of 1.0.2 on EU 17263 / MU0879 / AID10 confirmed maps, native maneuvers, arrival time and street or instruction text in Yandex Maps, Google Maps and Apple Maps. Reconnection, track titles and artwork worked with both phone protocols, and CarPlay returned directly to the map after switching to music and back. Waze displayed a map without native maneuver guidance in the recorded CarPlay test. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 and AID12 await physical testing. [EU0879 vehicle results](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) · [NAR → EU vehicle results](PROJECT-validation-summary.md#vehicle-102-nar2eu0883)
+Vehicle testing of 1.0.2 on EU 17263 / MU0879 / 10.25-inch AID confirmed maps, native maneuvers, arrival time and street or instruction text in Yandex Maps, Google Maps and Apple Maps. Reconnection, track titles and artwork worked with both phone protocols, and CarPlay returned directly to the map after switching to music and back. Waze displayed a map without native maneuver guidance in the recorded CarPlay test. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 and 12.3-inch AID await physical testing. [EU0879 vehicle results](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) · [NAR → EU vehicle results](PROJECT-validation-summary.md#vehicle-102-nar2eu0883)
 
 Navigation arrows depend on the app sending structured maneuver data. Waze 5.23.0.1 and 5.24.0.1 did not opt in to those data in the analyzed builds. The map can be available while the native AID arrow is absent. Check the installed version before applying that finding. Playback text and artwork depend on the data supplied by the active app. [App evidence and settings](PROJECT-projection-settings.md)
 

@@ -12,7 +12,7 @@ enum release_delivery {
 enum release_lane_id {
     MUT_REG_CD, MUT_REG_F0, MUT_REG_CM, MUT_REG_D6, MUT_ALLOCATE, MUT_CONNECT,
     MUT_DISCONNECT, MUT_RELEASE, MUT_UNREG_CD, MUT_UNREG_F0, MUT_UNREG_CM,
-    MUT_UNREG_D6, MUT_TX, MUT_COUNT
+    MUT_UNREG_D6, MUT_TX, MUT_MAP, MUT_COUNT
 };
 
 struct release_record {

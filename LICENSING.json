@@ -57,21 +57,21 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "67173122f58d078d7959fc046d1ea7e8e2462b1d087f939cbcc418c91a8ee86e"
+      "sha256_at_inventory": "1355614dc0ca511874328b367115a451cb83a62ba04653376cae73a8616e916f"
     },
     {
       "path": ".gitignore",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "07dbb406f288c9672f3800756629e00da5598ed50453ff8051d4dddf8c0b42ae"
+      "sha256_at_inventory": "7bf97c54a6f35bf956d5af798e2dee5a44bba2655a00b35e2139538173ebc157"
     },
     {
       "path": "AGENTS.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "4114f56c4611357dd215418ee765a5f418d3c180c658b8ba0ed72b7189592e88"
+      "sha256_at_inventory": "02ee6841cd7496441e9a65e2ae02894205811bab5a83bf83fab9d000bf0e4af8"
     },
     {
       "path": "COMMERCIAL-POLICY.md",
@@ -154,14 +154,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "4e030953586df0eaed732eb95ecd6c15437808c6ed9384f21ba61ad5dcc8e83a"
+      "sha256_at_inventory": "5af986a11439d571eee6900d4e694b7f9871b7a42cb9c7615427902c8b830ffa"
     },
     {
       "path": "README.ru.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b465ab0df527756b1e7a34cc37c6f6ada4d3a4e31c45add1df8aad6c0b83442d"
+      "sha256_at_inventory": "d76ad6c0e40491ee8e2b87a98002ad43b178511123d702d6522792ee0d8caaff"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -189,7 +189,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "72655dc2aa44f73f8028d53d307534694a6f56c014309382d59486113cd5a42e"
+      "sha256_at_inventory": "b1a952a9a9445a2665a8433210f6902d2a46688baec005450da991ddb7224d21"
     },
     {
       "path": "docs/en/AID-5NA920790D-02-coding-carscanner.md",
@@ -210,7 +210,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b9d9279e171c1fb37fbe0f3197994cf805f23ac157dfa79a8511f85e642d3f2f"
+      "sha256_at_inventory": "49600eaa66f25af20fcc6b6da9446f26001b9c656bc50046a3ad668ba9e1dbb5"
     },
     {
       "path": "docs/en/AID-5NA920790D-05-troubleshooting.md",
@@ -245,14 +245,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0cda7b53ad47b76841bac9b4a619b430b2bcbe63581ed163edb29ea942997814"
+      "sha256_at_inventory": "e5d0b090021ae5c2bf3668f5096c75ddb3076da74f29a79be52e4460981b785b"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md",
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "87f860277a50c37c953a396fed0e675405d172ee1b25d6a77dbb5a60387f021d"
+      "sha256_at_inventory": "d5395cb35c099c81d68d3d4ffd2b9308a28eb47f482864be09f0fe1284f2691d"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md",
@@ -273,28 +273,28 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "2889e062323e9a32dda6f0b70333828cdd160a2175ff5e034e8ccee0d7364d1c"
+      "sha256_at_inventory": "8d9755e55f8c9948535406e8b3cb5b8b05608656cb969c821302caa2dfa7ee29"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "ecb0ce3f117430d7cc67aec4306c903dde3d5e4d87a10c7ccf68673b9b7f7398"
+      "sha256_at_inventory": "da326fb7f75009ef4390a27496235a53cd755f1d60cf5812be22af45d916c85e"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "fc2f879bec9130a851be2c0fac9410a1b4875845ded26a1f138f6be0ea592e8e"
+      "sha256_at_inventory": "b9bf5d4eb6b6f5986984f9bcf2a13319d51ed301c714a238f4b916d47ac5f0c6"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "cddd94c0d87cb9e343f04c1c57416a0532e5225fac841efb529fb02742fd8d10"
+      "sha256_at_inventory": "2983cebb9a04208ed57b336d4e55ab2cf05a90b4e8380fe68a1ad8e39b5a1f26"
     },
     {
       "path": "docs/en/HU-MST2-Delphi-STD2Plus-overview.md",
@@ -308,77 +308,98 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "423c52980ee9792e0034e4f3cafb6847083c686c1dab333e868797bcaf96c347"
+      "sha256_at_inventory": "1e88001b7c48dda341dad6da6f78ddda0cf454051c8b55aa6bff4310af8607fb"
     },
     {
       "path": "docs/en/PROJECT-carplay-internals.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "fa8a9f437e6522d0c6b8db78199c4f7f54e0c6adc60933b306222ad16d33b30f"
+      "sha256_at_inventory": "99a4756b19a6714ea3dfa97741305fba8fdbb20d374b3de4248390d410ffb184"
     },
     {
       "path": "docs/en/PROJECT-carplay.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b06f4fb7b60f7d5c0661f3d097c3f14246a869f565ad31a1c2beb4dabba25d74"
+      "sha256_at_inventory": "d06270571d2c90b9885586dd978939a1e6ad327701152ac8f7e6df02a430d7eb"
     },
     {
       "path": "docs/en/PROJECT-compatibility-matrix.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "1a6bd179a7e27091290577c9c7ca8bec2a53010b93000bef2bd23c0bc267d049"
+      "sha256_at_inventory": "385a34dac95429c021c141c2b432a6d9bb99a9643689849059c29116fb915f56"
     },
     {
       "path": "docs/en/PROJECT-contributing.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "ca6089c41f1ae9dd82a8d253a24c397b01a5412edb0986562425bf28a4956a53"
+      "sha256_at_inventory": "95e5a5157768f556cf88e10f21fd5ab7943b5aa22f392821c3f0f734f5dda76c"
     },
     {
       "path": "docs/en/PROJECT-developer-workflow.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0ffafa9e4a9168ad81ccbc6d4ae4e46c625b1baa36e7eb7270a59f829aa3e5a6"
+      "sha256_at_inventory": "187d68ce2fdd84f9f1a0b74cf7fff3a0354888de14f4a114f14f1d8587467d0a"
     },
     {
       "path": "docs/en/PROJECT-hu-identification.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "37408e8810f1241fc7e04b5b6c98b229a3448e5dfdf7f6ee573be46b40a43fbc"
+      "sha256_at_inventory": "968930d3c3ce771e8a09e0e08b5e9c5f1dd48f7c8737ffe05b53b154cc3cdecb"
+    },
+    {
+      "path": "docs/en/PROJECT-mod-menu-development.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "0d98ce54f694369cbb42b49c8b0e23c94f450bb46e4d82bd68ccfd58d0601131"
+    },
+    {
+      "path": "docs/en/PROJECT-mod-menu.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "1ef11d9287458539d6d9c7c4108d48a9681ff9c60617712eaf5a954a1a150208"
     },
     {
       "path": "docs/en/PROJECT-profile-schema.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0c06d21d3b66b6d282e3acf7e8a900cdb665322cbf865f8959bdfdf8ce758765"
+      "sha256_at_inventory": "14dd3c875224d17bcb7601a33498cad9fae75c354661e8fead9f4c2d636f7530"
+    },
+    {
+      "path": "docs/en/PROJECT-projection-settings-internals.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "5eb5ab9a86ffd06433453a3292d79d02e17ea5363858106bf9cc698d5215aa41"
     },
     {
       "path": "docs/en/PROJECT-projection-settings.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "dd1a24aeac776b0dc940a53785cb3be87e98f1dc2e451c3130b21aa31fab685b"
+      "sha256_at_inventory": "6f76bbba974f625d0121280969f72bb38c002cab972f5599e7eed9c643aa56cc"
     },
     {
       "path": "docs/en/PROJECT-release-0.0.4.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "49b8032775e6836a53435836fc68da8a4c59f06a7c209c4cb3ab10e618291f83"
+      "sha256_at_inventory": "d600f6d63dc8e78fbed0352f1ccb43837b20e6479a9b90c21f24a8ee7113b1bf"
     },
     {
       "path": "docs/en/PROJECT-release-0.0.6.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "38ee203afb40f59d1ccb7699a6d736ac8ca7d7fa4a82e76487f5f4ab59afcc70"
+      "sha256_at_inventory": "93c2156ecfba63b7d267dc5034e38f71d1e1e517c7cdf19bcd017f630722f289"
     },
     {
       "path": "docs/en/PROJECT-release-0.0.7.md",
@@ -392,35 +413,49 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "9993ec3959dec574478a7cbff79f204f71344cd61ed231c3443285305b57c91d"
+      "sha256_at_inventory": "d64f55989149a516e8e4c96a186c58b1de07d1561fb834eda7f9afe9f47a7c57"
     },
     {
       "path": "docs/en/PROJECT-release-1.0.2.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "331f7d76e9a8d1e681bb1c16685139bb1ff9987c678be72970b2d410d9ec6f7a"
+      "sha256_at_inventory": "732c33c0a60df3d2129f6a4992add2ee4410e2be3d087d9d952895e77105489b"
+    },
+    {
+      "path": "docs/en/PROJECT-release-1.0.3.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c8bd6f28c38f3262500c3d2933fd5aef49713d4fa9d64d2d2831b37f0e41b41f"
+    },
+    {
+      "path": "docs/en/PROJECT-sd-package.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "3a6f7b86fcad26701337eb18a1299ee185c99b27170b360175007e306a92fd57"
     },
     {
       "path": "docs/en/PROJECT-user-guide.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "ba0271bf3584ec1d5e5949613e5fa5f6bc19d2ff8221ed68db39cb542bcce5e2"
+      "sha256_at_inventory": "232657b3c035c480b9e475b8101f55a82222f307bc18cfa6bb779377edcd95ef"
     },
     {
       "path": "docs/en/PROJECT-validation-summary.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "de1d61daa37b217798cdb62d24a9fb117fc07f86e2d1d74f1b5bd18dc8ebfcd7"
+      "sha256_at_inventory": "c9792b572621e9bf089e5d61ab38e954bbdbf82e46c921c37f48cfcc7cb9ff5f"
     },
     {
       "path": "docs/en/README.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "da652b34cfc6fd927c9b2c5d021f90bd28d0e803f3a150e9eba7fe5da0bb3559"
+      "sha256_at_inventory": "3ed278d93d5bb354cece57ca49f2b7935f8f27c94e7f5c070e0d3b5b997198ac"
     },
     {
       "path": "docs/images/aid-carplay-apple-gauges.jpg",
@@ -547,11 +582,53 @@
       "sha256_at_inventory": "836178143767ca0c9513996c2724c57190da0e7f9f5c9a57065fc752e9485eed"
     },
     {
+      "path": "docs/images/toolbox/METADATA.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "f43e8faab9ed4794965bb75cb07864fe2092fc34d4a86d78bb501ed2321b6599"
+    },
+    {
+      "path": "docs/images/toolbox/README.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "8d57a7d534c63221b82eba2811131826fe0c3cee68dfc60cf5dcd4fbe34e0130"
+    },
+    {
+      "path": "docs/images/toolbox/menu-grid-highlighted-en.svg",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original MOD interface contributions in a interface screenshot only; pre-existing OEM visual rights are not granted or overridden.",
+      "sha256_at_inventory": "5da6146e33377f375affbb972259529f75ff8becd9823b0dd92c3c9340d4a2f8"
+    },
+    {
+      "path": "docs/images/toolbox/menu-grid-highlighted-ru.svg",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original MOD interface contributions in a interface screenshot only; pre-existing OEM visual rights are not granted or overridden.",
+      "sha256_at_inventory": "2d93ed13aaad56ac5e42e5af8bfc8d9643f3c8b712def65d4326312e6e08ec0d"
+    },
+    {
+      "path": "docs/images/toolbox/mod-main-en.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original MOD interface contributions in a interface screenshot only; pre-existing OEM visual rights are not granted or overridden.",
+      "sha256_at_inventory": "5c9fee498b076987a8e34c952ec8a90fd3777984c769c156c34a99f6b843472a"
+    },
+    {
+      "path": "docs/images/toolbox/mod-main-ru.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original MOD interface contributions in a interface screenshot only; pre-existing OEM visual rights are not granted or overridden.",
+      "sha256_at_inventory": "51a85b834a4e00f3a39db21e5dc7f024fe6553b5b993fec7b9125dccfa60e1a5"
+    },
+    {
       "path": "docs/ru/AID-5NA920790D-01-identification-and-evidence.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "09bc8169ed61a061bb2733955947100709fe6f93808dac658e0c278f5ccab4ed"
+      "sha256_at_inventory": "8dd31191698a53e12250ced44dbd617002b361ff43b3c28a28b2285c0bd4625c"
     },
     {
       "path": "docs/ru/AID-5NA920790D-02-coding-carscanner.md",
@@ -572,7 +649,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "309fcdd5d002707ddb25d4439698b8b5c731454901a703c803280a2c623e929b"
+      "sha256_at_inventory": "583b1509b9a2c355321509f1fc63638bda98cf7e8c603a8b37bbe9854f9d75bb"
     },
     {
       "path": "docs/ru/AID-5NA920790D-05-troubleshooting.md",
@@ -607,14 +684,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "bbc8ed559b797b8c1c4fb1f9798f197b99ecc11b736b7998d4f5ce2295f0566e"
+      "sha256_at_inventory": "3c0cf15c2db7c98d280ef6ea86525a064a7a4a1b191f2d87c97dad0adb51c140"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md",
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "4bbd8696087079f1303ba98d61004b4f6d8fe790217e258117303d88bda7b457"
+      "sha256_at_inventory": "70671cfc54c67814dc95a94208a7c111c8949575b1e501145dff1221ac81d5f9"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md",
@@ -635,28 +712,28 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "6795fe135a0180c15d131f577a6745984832244cf380762c9791a4711ab0f1ea"
+      "sha256_at_inventory": "ce91f92ff328ae178f10cd0a893f86c97d3e84acee27fec5c35fc917c0b8c3ee"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "855393fdfd3e4328c92305eab1688f13be6ed843522f44047cac008238f7da34"
+      "sha256_at_inventory": "554cfa350f8135d6bdfda2d40ec6fed95fb757b9bcf9e2c699fee187db99b59c"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "af7be89245963ee21d9f810574310753c366cf9d5eb32f488634f3da710b0f8e"
+      "sha256_at_inventory": "18a0f32e47fa4cbce9ba21ed4c03d4907a6340a00888b7a64b30855450af895b"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "62195c228a2e0f14bbf916fcfd541d344a1b687b1d9474c39ced40574a4b6a0c"
+      "sha256_at_inventory": "0c7e851843b49d6f5600195cbfc4dadb1547d8f8f9271a5e4ff213c0ea9d969f"
     },
     {
       "path": "docs/ru/HU-MST2-Delphi-STD2Plus-overview.md",
@@ -670,77 +747,98 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "d34b7024686d84d36696293c6fa8c485e22175a3d998f8262d14b1c4bbd154f8"
+      "sha256_at_inventory": "f20749f104044d3fd1c7a95f767639a0ec3c2e0e0f1f656986dda67c111ca576"
     },
     {
       "path": "docs/ru/PROJECT-carplay-internals.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "47400ab907e23dd10a76fa095706dea22d7eb37003510392f90c7ad4259a614d"
+      "sha256_at_inventory": "4b1d99f7568ede508bf4d15492ab426c7be4e63b54b4a4a941f48296c7c350aa"
     },
     {
       "path": "docs/ru/PROJECT-carplay.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "2042f69a763367f4f2eb7fd11c67ff7feaf36dbe82e6d93d44426490d2d463b1"
+      "sha256_at_inventory": "dfe03defa7f1c7b8b1f3b7d602533f8fdbcb9dd6235f1f5dd5d935670bf5bafa"
     },
     {
       "path": "docs/ru/PROJECT-compatibility-matrix.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "8fdb389f434d631849b91c963d0cfdcbd800d665c85e9f668947abd1a01d82aa"
+      "sha256_at_inventory": "b221a47ca5306610709d205313028d325953006670370f0cffebad136fb2e04d"
     },
     {
       "path": "docs/ru/PROJECT-contributing.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "fd3d81810da5b0c433f81511b29d524718cc902fb28cd99ff814497d5e0de7db"
+      "sha256_at_inventory": "dbf964b7eae11af158a45730b76d94ebb47cd1f8fc7e6c620e0f19110fb6f218"
     },
     {
       "path": "docs/ru/PROJECT-developer-workflow.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "1399e5ca889289ca14addfc2c83bfae0ebeb9563a8c60bc0022659d37091c261"
+      "sha256_at_inventory": "060d9c9807510c26a9ce1927b39cdf915cc107ddc8f5e1e8b59d61bd011215b9"
     },
     {
       "path": "docs/ru/PROJECT-hu-identification.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "9ce22c7afa2d4e3242defb9d4bbe522b497559ac21640dd265b939492c1bf2fe"
+      "sha256_at_inventory": "00c20a6d129e8e990fe3b2a14b2d74051c9a176df55d7034cbc023a4d9b13c36"
+    },
+    {
+      "path": "docs/ru/PROJECT-mod-menu-development.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "ff97c6703a9d338ffb7104e8ebd733d1a075d82d97a90ff436c38ba7b6bc7b9d"
+    },
+    {
+      "path": "docs/ru/PROJECT-mod-menu.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c9347e2cd6994eaf13c57362bc6324a8974541efd5256b36ff62749ac6602a4d"
     },
     {
       "path": "docs/ru/PROJECT-profile-schema.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "026e2a580921ca89b459951aca701514fc575f1e4e9e6b712d87061e8f8c32a5"
+      "sha256_at_inventory": "1015132c6b3ab20c393a4b611e9ee4e3ea21b14bf0ccf72d03e201410764be62"
+    },
+    {
+      "path": "docs/ru/PROJECT-projection-settings-internals.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "6c4c96d95ef65dd1c4e19a7d442ac6096168c1fd011d35f3af19caa13801e579"
     },
     {
       "path": "docs/ru/PROJECT-projection-settings.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "a2ee8ae11f556bdd817658cedf09dde38aac477a2bc89e720302674ccd4b0484"
+      "sha256_at_inventory": "c378a18bd211f5049c7a287978313fbdb26d917498ffe089d40a1ad5daa8b4f2"
     },
     {
       "path": "docs/ru/PROJECT-release-0.0.4.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c4d5a19e9dff8d6084bd27d0a89054a3333f6f33034bbcad0439fc0ddb443ef2"
+      "sha256_at_inventory": "a162dd299bcbf34b5fd427176a768020909cac59ff81f26931832e96b444494f"
     },
     {
       "path": "docs/ru/PROJECT-release-0.0.6.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f17f104d77b12b38403bf66edb25f74b7391a71d4582f9a0a99f4fc34146e9b2"
+      "sha256_at_inventory": "0efb80b05a540b24de1e1dc406a53f7295a365de6a5a4835ae41ce0a06a4a496"
     },
     {
       "path": "docs/ru/PROJECT-release-0.0.7.md",
@@ -754,42 +852,56 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "d109f22e72ea3e1e5c1d8041a73b6401827e3017eebf17f53c0ef83e5a87e4d8"
+      "sha256_at_inventory": "d3866113be492986da2f7f0b40695bfb1118f9897b2925c6245b519a3635aca2"
     },
     {
       "path": "docs/ru/PROJECT-release-1.0.2.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "750fe812a618bd3dc259cb0cdb2f43bb66c2713df1185eb34f4d2100c98f2c3a"
+      "sha256_at_inventory": "410489135e6e4b6717f273feaaabaec0bc557ec7e3f702829802dbba97326115"
+    },
+    {
+      "path": "docs/ru/PROJECT-release-1.0.3.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "81273715c0095086a451d9a9cbad28f73220adcab83506a53290acda4ca30717"
+    },
+    {
+      "path": "docs/ru/PROJECT-sd-package.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "632d8154beb3a5eac0e00a1b8bc18abde596716dc0c3cc012c0b5dd89b2739ed"
     },
     {
       "path": "docs/ru/PROJECT-user-guide.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "a7be94a191b1037d9f3b9bd250284423e5b7acab21dc0711b6c43b89cdcd3a0c"
+      "sha256_at_inventory": "f5732e0f6ebe4ee2a14ce613a8f7a366782e4d59f1a318372fb1fd62bd08cbeb"
     },
     {
       "path": "docs/ru/PROJECT-validation-summary.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f07685e7cbd3ba8cfde56553501252906cb66dbc5266492306738e18f6b72a3e"
+      "sha256_at_inventory": "c092477051bdebe4c53d3dced31eace137d620cdfdac33b766e8b1d93e474853"
     },
     {
       "path": "docs/ru/README.md",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0eeafd1a211bc4dc19b94e3f3203fe071edac2447df7d217d98e6c9763a7394f"
+      "sha256_at_inventory": "27b9e79969bd8f9832f1d768208c2af8171b5884039d7179c690391b6a8275fc"
     },
     {
       "path": "installer/config.ini",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b824680dffae9a73ea4d9577a9f74fdd7041d9d83775e44b29a956232dd67981"
+      "sha256_at_inventory": "f9e9b2f57a2539f63e5d17616874b5823f0b69385a8947abf2ce5a930762e0e8"
     },
     {
       "path": "installer/delphi.sh",
@@ -803,42 +915,42 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "04cd50be809898812f95834bbf9fa28f2288231a893c68face2c98cccc2a780e"
+      "sha256_at_inventory": "73136b953df86225259a429ec5c98ba8631935283311b24e405d7406b57b914f"
     },
     {
       "path": "installer/diagnostics.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "7d055c5c12898d9a6993e91475ab6bf5a61fdb7a7a6f31fc603cf9ac55cbfef4"
+      "sha256_at_inventory": "78bc238ab881cc060e1e84bf01755db35b769b4b0e10b47c40dc8764cd67da6e"
     },
     {
       "path": "installer/entry.sh",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3baf9dad35d0cb725762b75ce9e33e40c26b8b8c302739f47bf90f176217def1"
+      "sha256_at_inventory": "9d488cd6cc06d1b4c00b8f16f14cc4046023c3624609afd06e3cf124d56ffc3c"
     },
     {
       "path": "installer/identity_match.h",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "665fdda707b6901d27537b9f93f51cf4b57550e0dc2459a947e432cb5304a37a"
+      "sha256_at_inventory": "2dc20ced059eb7c703dc8ce4ab4adbea099dc5ce5dbf0121ad07fe1aa5ca89df"
     },
     {
       "path": "installer/identity_reader.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "1705bba1a2c1279379ff1e318f829d1b86c9c186bcb5aa0fa6bd4c7822e3600a"
+      "sha256_at_inventory": "3cc5977564d62411fc0bcd9df2fb1dc679afa5540af1000818fd56e934b4a800"
     },
     {
       "path": "installer/install_engine.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "4e28c7ad95f461862dfe32b4271625333a69372312370e87743c695a02d381fd"
+      "sha256_at_inventory": "666923596c9f0d48e3fc8f9b33afbeeb08a0202ac39cda7808a0186229087263"
     },
     {
       "path": "installer/json.h",
@@ -846,6 +958,13 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "72fd53c0e4591e7411ca04d3a125590a6bc42461d9ef489f7d108dfed481ab8b"
+    },
+    {
+      "path": "installer/menu_reboot_handoff.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "257ebaef88c51959f1bddc581112bb072893d6cfb329a26ed3b62716ec5b3daf"
     },
     {
       "path": "installer/package_io.c",
@@ -869,6 +988,13 @@
       "sha256_at_inventory": "a9bf3bd50619c24016420830cc5cac2fa381436fed2f8bec592d1558b9de075d"
     },
     {
+      "path": "installer/vip_database.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "46ba7a2e4bf4d33cfe3071d20ca32023a9e589ef5732bf1f4aa14b99618d3c0c"
+    },
+    {
       "path": "profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/build.json",
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
@@ -887,7 +1013,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "5ba8ded84a64c602530efdbd6d8653750581e33178a660b0aa8bc71bb24c5e79"
+      "sha256_at_inventory": "381a31b724d675c1d5a57ba2cd4fdbc49bb14b1eed38c0c27150c3282271565c"
     },
     {
       "path": "profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json",
@@ -1347,7 +1473,7 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original project contributions; protocol identifiers and target ABI are compatibility information.",
       "origin_kind": "project-source",
-      "sha256_at_inventory": "7096bcecd2b1dc40ae5f7d8da5dda4335bdf354cb20cd75607eeec7e9bbe0e6d"
+      "sha256_at_inventory": "acff759627c7f74578d47ccb2e557580543db48ce956e06107a04ce82716c200"
     },
     {
       "path": "src/carplay/integration/session_gate.h",
@@ -1643,7 +1769,7 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "e294514ee2b80b5137aaa9fdf029fe1a80f1308fe07be6856aadd1a32a8f43fc"
+      "sha256_at_inventory": "766d44bdddc563d58aee02d7257554f176d262a1c8d55f355381c8a4a38d5090"
     },
     {
       "path": "src/common/r14_focus_wire.h",
@@ -1674,6 +1800,13 @@
       "sha256_at_inventory": "904fad6edd8c691cae8db0384bc3809d3fc1d6cec7ff86029a5188d9775697a5"
     },
     {
+      "path": "src/common/tx_keyframe_format.h",
+      "classification": "project-shared-dual",
+      "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
+      "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
+      "sha256_at_inventory": "fb1318a85328cae23185875e82edb0b95c39229ba0b0aabfdf42277be003e78c"
+    },
+    {
       "path": "src/common/util/entry.S",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -1699,14 +1832,14 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "41b49aa6a32a540f199b3856ea5a4bdbfc447e3fd76490ffa79caa58a5dbd6eb"
+      "sha256_at_inventory": "623fe718c7fd8a5151037e0d5aa8efe82ac9a8ae8ed7e6cacd2e26b3ba9960fc"
     },
     {
       "path": "src/launchers/aa_launcher.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "41b18a0fa2a979bfe94f9971f1e5ff43118af62900523214ec2520bde03cbadf"
+      "sha256_at_inventory": "bdb1c748fa4cf865368575bf08652a90984ec956a6842ff741ea147c63450526"
     },
     {
       "path": "src/launchers/boot_identity.c",
@@ -1727,7 +1860,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3b47670df40282e2971a3ac877526eb24f8baa09c2a1dfe424e5ca34157f5ef0"
+      "sha256_at_inventory": "374e5616a1cc9db52ab0420a06e8a0d05588fc40eb04b1b8c5ab51c2c62fa533"
     },
     {
       "path": "src/launchers/cs_launcher.c",
@@ -1735,6 +1868,20 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "154b0f1e967785f1ea0180e062e91a6f9a5049a12bef056cdcd1f45fd8aad2ff"
+    },
+    {
+      "path": "src/launchers/menu_boot.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "af901101a10795c4b7c0a0239af0edcd3728abb99a4c4ad418e54dbace407c61"
+    },
+    {
+      "path": "src/launchers/menu_boot.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "6232fe5ce04226962ae81cf0ed74f06610922fdcb307934a4f3b1180947f1ec0"
     },
     {
       "path": "src/launchers/mm_ipod_launcher.c",
@@ -1745,11 +1892,18 @@
       "sha256_at_inventory": "27ba620cf45e87c055db9661d3b0547b4e5889f2578ddb8f4ca8d09900e66230"
     },
     {
+      "path": "src/launchers/most_launch_status.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "188b497d5742eac2ac0547b8fa42ca17b69fc9eb6a420d049196db50e66c9c72"
+    },
+    {
       "path": "src/launchers/most_launcher.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "8c1ffe4e7fc5e48817b860535325bc36f5688d80f6e8918bce032a17812ed927"
+      "sha256_at_inventory": "91030cf5c82903e9e66a231adfc8f232ec5adda9eb1404e7cb17bb0cfb72bc9a"
     },
     {
       "path": "src/launchers/permanent_launch.c",
@@ -1836,6 +1990,153 @@
       "sha256_at_inventory": "b6b9ea54ecdd26a9c4c89e283a2ab0d5541bfaa5441d1f28f7a82d1982bdf126"
     },
     {
+      "path": "src/mod-menu/catalog/00-core.yaml",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "4e9298296992c614cd7d8efd039cc45c34b8e79d92ae7e526b941887a98e10ce"
+    },
+    {
+      "path": "src/mod-menu/catalog/10-android-auto.yaml",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "fe0f71e2f0cdb98528b6d988cf8d37bd731e0f3f34753253f7fe0e15dfb71ea3"
+    },
+    {
+      "path": "src/mod-menu/catalog/20-carplay.yaml",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "3af3d7da38f0c9ab2bce1340cf17a785339e2adaea2d74c8399ca95a68223439"
+    },
+    {
+      "path": "src/mod-menu/catalog/30-media.yaml",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "e22e57e566be3e47822b60e662a530af8a74de3babd85e224212ab68c8cd502b"
+    },
+    {
+      "path": "src/mod-menu/catalog/generate.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "421b76f40736a013cbaf5be3a9cd72402b4d86a535915cfa22d9de87c161b9ec"
+    },
+    {
+      "path": "src/mod-menu/catalog/i18n/en.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "858005b1d21a1960458a276f691e0b2b82af57e7edb3da2680ccca21aa6219e4"
+    },
+    {
+      "path": "src/mod-menu/catalog/i18n/ru.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "d19ac15c72d9dff9f4d9e0057590b4b3800f0d11af708931c32611a413562a5b"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuBootReboot.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "961b6b230bd0b5b1de3b6d6524585fd0aabb6b26e41695ad57f99502b22b1c2a"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuBootstrap.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "eba6009f111e5fb8bfdcd39db890489d18f2407279a81b23bedd16f5e25f71cf"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuCatalog.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "12b6ac4cfa718c1188560625bac9135237cab31f5dd9c6a11040452d866bb847"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuDiagnostics.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "8db5c9ebba2d3ab27b16d4a03edfb3f568f8a865829e29a2971d8d48c8829164"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuInformation.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c32aaf0b1aaba35bfb0bae42eccff1419dc02e898fde517354be824946b2ef81"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuReboot.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c98cee379984e24e97f3915255cc7fbd93d58631bb899f00a883fd1e1d923f3a"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuService.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "e4f05ae32ae9fd73acbebf8f73ce8458406bada18863083be57c8c2d6f54e474"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/MenuSettings.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "61923c5e508667aa925a66adc980d2883a79189caeb0dfcb65fb1c32f77ee2cd"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/NativeModMenu.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "886826afd512c5b5545db55f34c77cd1d758f27798b79933b3e6af4755ce8395"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/SkinResources.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "d8b53d04af92dc54105b9863dfed7beac61348ff8b2fa779e10fd40bb16d1e5f"
+    },
+    {
+      "path": "src/mod-menu/java/de/vw/mib/modmenu/StockSettingsStyle.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "7927ed7a9b064d62ccae986a5007d9525c3e64a707f5eabde0fc0d9c9c5f2fd2"
+    },
+    {
+      "path": "src/mod-menu/resources/mst2-delphi-mod-back.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c7842804d6015b1b2ce96aa75567bff6206a8681459811413166e03a494a8395"
+    },
+    {
+      "path": "src/mod-menu/resources/mst2-delphi-mod-flow.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "af33a7ec0e348198111b3a00564725700b053ac1ac93bc48cc670c9f7bf69b9e"
+    },
+    {
+      "path": "src/mod-menu/resources/mst2-delphi-mod-grid.png",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "bf5478731b4aaf69fdcdfad63394406f4afbd5d50df8a6ddc8b406599904ae02"
+    },
+    {
       "path": "src/most/client/link/dt_link_shim.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -1917,14 +2218,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c19d7476fdd604207b55055e752665979802407b6dcc6efb5ae987790736a580"
+      "sha256_at_inventory": "2d789d5fc3820f3c6f0217e4d90b765e4f1aa7511c8612d969455e0312d7440a"
     },
     {
       "path": "src/most/client/src/gfx_codec.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "d9188d0505490edb6cb5d11ba795cfc992524a98976e1ead238ecd79d42169ad"
+      "sha256_at_inventory": "a4600aed9e64db297c63d29e5e796ee6bcfd9da29c662963df67a0a8271cd93b"
     },
     {
       "path": "src/most/client/src/gfx_codec.h",
@@ -2001,14 +2302,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "7c2f4e62911b422999e76f6156567d999ea2f69989bf8b075bf9085c48c80c1f"
+      "sha256_at_inventory": "38f450be88468f176b7fe4070ed04be17b4c1320937be7dd98c4f199ee2e78b1"
     },
     {
       "path": "src/most/client/src/nav_ram_io.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "97d6ddafc64f4c48596376d7d37eafc380131e467d7a1cf26ba2bc1a3225c002"
+      "sha256_at_inventory": "77dae1decdea6f11b1da76cec2190e391a171a968e209dd2337d6fc10ea1e5b1"
     },
     {
       "path": "src/most/client/src/nav_ram_wire.c",
@@ -2029,7 +2330,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3c60476675041821a696eed6c95a958cb36bcbb59157a2fddf4af4906b7d582b"
+      "sha256_at_inventory": "efcce9fdae5d014e671c7384670a39327c4e974472e5c37d61dd916beeaede5f"
     },
     {
       "path": "src/most/client/src/nav_source_probe.inc",
@@ -2155,7 +2456,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "9bdb6692f4ed992b983ff58708baaca3e8967094f90e1ef4c28d863d389181fa"
+      "sha256_at_inventory": "42e602b47f2d5076324d8bcf596731ba01e0cafdff74096e3cc321d9c03d8e17"
+    },
+    {
+      "path": "src/most/common/menu_reboot_hold.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "42c974826f9fa8f270516335708815630c45e4a650e91d9284fb3e806c289c8e"
     },
     {
       "path": "src/most/common/owner_lease.c",
@@ -2170,6 +2478,13 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "db5c029e5a4d2e9bb2855172d8c14475b5429e45f0f20bab055bc95c7fda1570"
+    },
+    {
+      "path": "src/most/common/park_intent.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "2bdda9978374a0704411c05fa079d813f1ee3e8c8092861b759afbfe2dbe9091"
     },
     {
       "path": "src/most/common/process_identity.c",
@@ -2190,7 +2505,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c0a37e0301516a05e2be4a70a6c3173db2075dd22db4bca6b884c929d25c77f1"
+      "sha256_at_inventory": "6d299b34d0a4a7d682b3d24f904657081635ce6b0028b6d0c9b21544a7f4835c"
     },
     {
       "path": "src/most/common/ring_posix.c",
@@ -2428,7 +2743,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f9955dc22a79094f073d850a4490f1fdd58d9b9eb57b2a01b453e5cf8b309a32"
+      "sha256_at_inventory": "93ad78b51df845435f7086e36d58b41f509b5919f27da77ce9f0967f1352f7d3"
     },
     {
       "path": "src/most/sender/src-mapped/carplay_selection.h",
@@ -2570,21 +2885,21 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0fbd2ef88a0bc42d821b8f1e63cc6ca8335fd7fbd84bb3ba1bc8c6e98e1e6ff9"
+      "sha256_at_inventory": "dce500e42d1a1f76bfdd0c4adb9f3db31d19a1483b0e9c600d88a9d1e2c7be4c"
     },
     {
       "path": "src/most/sender/src-mapped/permanent_control_posix.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3b442505bff7c8537eb81e7d688b9751af770501993af92b77ba9daf50165304"
+      "sha256_at_inventory": "d7ccc90cfff9a48e18e99f6705e9a2c198d3171de2205865578a883f08b3f9b3"
     },
     {
       "path": "src/most/sender/src-mapped/permanent_media.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "05a6f50864ac3a769d19015b06a748664a023feb5ebdc6e26a3ed94f7b468318"
+      "sha256_at_inventory": "1a70fdf92129639a77cbb2c03e6277d4bd0b0e671fe9dd89c4a624cd20d6b317"
     },
     {
       "path": "src/most/sender/src-mapped/permanent_media.h",
@@ -2598,14 +2913,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "234d5dbc447dc1c73276ed8768c6542510b7e94a942dd5f3ceda9e17d37bf6b2"
+      "sha256_at_inventory": "44d7e1b270453f54d6025d9046bc1f25d4e69226cb4c064d84974956249e6611"
     },
     {
       "path": "src/most/sender/src-mapped/progress_watchdog.h",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "e2914e4bc456136d0e3549608df08b93eb4732b476252c0c9c230661cfc7a857"
+      "sha256_at_inventory": "b52600f15d70e1eed40e6f3bc1e1e6643a222004e6533e005f1ff70682e9e8f2"
     },
     {
       "path": "src/most/sender/src-mapped/pump_core.c",
@@ -2633,14 +2948,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "99c2683f9f0dc2718eeee9a8cee3324a548aff3aaec47712743019a9a6b01d0e"
+      "sha256_at_inventory": "e2749a4d27c95ec6772809c7b0644a8a33fc8ee06187d100d881363c9245ad23"
     },
     {
       "path": "src/most/sender/src-mapped/recovery_fault_writer.h",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "59bc40273e457a71cb6f0399148e4933d5bf95de35ef7fc50bab0eace6028949"
+      "sha256_at_inventory": "d2138208af73d40b515d268553aba01df02c6ae44817c9064654357917faf204"
     },
     {
       "path": "src/most/sender/src-mapped/tx_executor.c",
@@ -2655,6 +2970,13 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "df85d2ef1c86a83eb84f8d678d52d4243af57bbe0a6593586495f0561e940b66"
+    },
+    {
+      "path": "src/most/sender/src-mapped/tx_keyframe.h",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "eae36461b15e677e2a47fe9cec787c56f69152dbd07abedd0d222e51dd1e75f4"
     },
     {
       "path": "src/navigation/README.md",
@@ -2675,7 +2997,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "bc76898c6451c0f4d19ef124e8add437bdd24b6fff5d8843d61dbf31d40d4d44"
+      "sha256_at_inventory": "08e62fc30fa7f8603c53131263393ac711999b0f5755c61d5d1b1b1a1136b03a"
     },
     {
       "path": "src/navigation/bytecode/CompanionMediaPatcher.java",
@@ -2745,7 +3067,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "6fdc505030f9aad183da36db17058ee5ab53c691e76f9503ed22ef3e0b708aba"
+      "sha256_at_inventory": "107af45608d76a2ea011c8495e867cbdbfe4993f6546be65b78b924f480c305b"
     },
     {
       "path": "src/navigation/java/aidnav/NavCompass.java",
@@ -2759,28 +3081,28 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "cce35cb15dc074c6d99dbc5b3b0a6d4caf6d12cd863c4485d68efff72b57b71e"
+      "sha256_at_inventory": "6963e6c1426809a092be20a1206353df09ba3a9e7729ac681a8bc80a4501f6bc"
     },
     {
       "path": "src/navigation/java/aidnav/NavGuidance.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "991e7a2b801f4b81728fef6bd05f552f31d9963816fca5f01b979bc1fe52059c"
+      "sha256_at_inventory": "595081052ceb858208ae8e6d5ef0d1a8ea817877e08a9851f5b01deb45a4a515"
     },
     {
       "path": "src/navigation/java/aidnav/NavGuidanceSettings.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "757f0af41572eb398f754c94737d814797226127a3f01d95949d79803629b419"
+      "sha256_at_inventory": "a2ab0df31d60e390f43174dce0f18de24da4f716930bdd40bff647d896405f20"
     },
     {
       "path": "src/navigation/java/aidnav/NavHmiUnit.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "9761236a7febf14b73bdfd64929253eef7acb1abca2be3a81a2e3a14b2910c84"
+      "sha256_at_inventory": "5f174fa0b6378efea87b18153b9385409dbcc9522208378ac030adb9394b37da"
     },
     {
       "path": "src/navigation/java/aidnav/NavMonotonicClock.java",
@@ -2790,18 +3112,32 @@
       "sha256_at_inventory": "2029751a7b441973f76bbfce5b1fd716c65524163f60f9a9457031498f61c08e"
     },
     {
+      "path": "src/navigation/java/aidnav/NavParkedMap.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c021205588e35f5db5055ab030a9e2df496e9e8af27d610c4cf2c71934828b03"
+    },
+    {
+      "path": "src/navigation/java/aidnav/NavPhaseWriter.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "0caf1daba9c599525f9285c0ca3fa660d5e21d0d0c49e1108e209a1ca06474ad"
+    },
+    {
       "path": "src/navigation/java/aidnav/NavRamTransport.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f4359ebc1f421ae47bc76d78ec1676a54422b8f1d53a7bfb423717b4be2e5d80"
+      "sha256_at_inventory": "e2ebbe5f3c382538400644b691a680eb8d34121dbfe5b92a5931d277107b4a62"
     },
     {
       "path": "src/navigation/java/aidnav/NavSession.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "c23e674e81e65a57b983c9bc50dcc19da2022bd9b409e4b59079b0ea43ec1937"
+      "sha256_at_inventory": "42172c76cf0fb042036d01843b40ac50bac9884e45e93c236f67d138e3f813c5"
     },
     {
       "path": "src/navigation/java/aidnav/NavSource.java",
@@ -2822,7 +3158,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "962e6184e6d02174c37390da302cef45b93c80107eb230c4b2a7bc7a97ed717f"
+      "sha256_at_inventory": "72d39551b73aec0938419311a0a2b507a74b99c31a673c7c633526eb327988e5"
     },
     {
       "path": "src/navigation/java/aidnav/NavVideoLease.java",
@@ -2917,7 +3253,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f7d82d5c9051674c44666b6c17cfe5ff4e5f762a5655a21e241ec8cfd42ccf73"
+      "sha256_at_inventory": "9a073e1189bc08958e358a5c203ee59f9dbcdffcd239c32947662e321f055e7f"
     },
     {
       "path": "src/navigation/java/aidnav/guidance/Maneuver.java",
@@ -3017,7 +3353,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3a1b40a3905233c9a71afa67e8c88417d7600dbd270eca6fac9811b779b2efa6"
+      "sha256_at_inventory": "aadb16621ee276fcb8e84b60c377f6acf8cb08d3ed65289e84001e1b7f805e3e"
     },
     {
       "path": "src/platform/delphi/common/early/boot_gate.c",
@@ -3939,6 +4275,13 @@
       "sha256_at_inventory": "4b86d7609ae655a94056eeee50287c823b0c96aed7ef0fe7b14575192e09789d"
     },
     {
+      "path": "tests/aa_media/most_launch_status_test.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "d1b2793ea0da45c876d9d211d1f22cd4a154d20c0082079d1bad41b693b62a0e"
+    },
+    {
       "path": "tests/aa_media/owner_observation.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
@@ -4070,14 +4413,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "84d36ecabcc35abedcac42c4157fd5192617df7313d19f8b93527213f86230c7"
+      "sha256_at_inventory": "6c479a416c8f1715c0424c20130604e6af8d38c024ec08f7516b7307993a0247"
     },
     {
       "path": "tests/installer/test_engine.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "786424c7c668c657281634ddd8a911d576851c8ac4978cb7cf08d814a6c747f5"
+      "sha256_at_inventory": "039bf6cfd61e099a45884d173f608444bef66b3625939099da24f24e9f8e2045"
     },
     {
       "path": "tests/installer/test_identity.py",
@@ -4098,14 +4441,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "7abeb16c5998d5a57f1441d5ead8dc5c586f53541326668ae550a0be913fe0b7"
+      "sha256_at_inventory": "5dad10b53d7a5e7cf664b71b1f128c53d267061c6b8241409e21726a3b2c5255"
     },
     {
       "path": "tests/installer/test_package_io.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "a4bf184e77942fc9d4f0943657ee70307c7c802c293347ca5ed648f7a073232e"
+      "sha256_at_inventory": "4e4285b5d05d7a0825ffe71c1c83c88ea4a08750d73e3a8fcf366cc353687bf1"
     },
     {
       "path": "tests/installer/test_projection_defaults.py",
@@ -4120,6 +4463,69 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "a69c5b08c39cd7e88a2677b4e83921250fcfac29184fd1b59c191b4d9f371afa"
+    },
+    {
+      "path": "tests/mod-menu/data/MenuBootRebootTest.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "6e5c923c86fc2bd9577140da7f0e7132925550618c4aeb9a3ffd24ffa16d2bbf"
+    },
+    {
+      "path": "tests/mod-menu/data/MenuInformationTest.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "90519bf6d997d80a73c68ffdf530ed652552f7ee62784bc4397e7ab95fea58ee"
+    },
+    {
+      "path": "tests/mod-menu/data/normalize.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "088f84870099d8f3072ff6a998d2cf47de91ba8024e034e8121a5ed3aa857591"
+    },
+    {
+      "path": "tests/mod-menu/data/run.sh",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "91b08edbef0193a92a3b4663fef3138868c641a7514a784e77941adc6ee65868"
+    },
+    {
+      "path": "tests/mod-menu/test_build_contract.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "1659eb0d047f9366b029a8bd97ed806705e8f270621f1d5caa6941bbc107ae84"
+    },
+    {
+      "path": "tests/mod-menu/test_catalog.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "d7d216140bcaa8f2841da63bab8c38dabb1f8b88eb84abbe5f3b34646103982c"
+    },
+    {
+      "path": "tests/mod-menu/test_preview.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "0889a51c08d78c64c958a9611d98735501bf7e5c2a1fb6df4626b76becdc57b1"
+    },
+    {
+      "path": "tests/mod-menu/ui/MenuUiTest.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "4b943a7dd702aff684dd6095ef59f44c2caca23953cdb09124b87be718dc5a52"
+    },
+    {
+      "path": "tests/mod-menu/ui/run.sh",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "c2cc2a8baa4518535c66fe3a3fe103643282c24c6c106081e2f093fc00c1d09a"
     },
     {
       "path": "tests/navigation/GuidanceTraceTest.java",
@@ -4140,14 +4546,21 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b80587ea23528eb755e8b28b748bf359fba8bc461c87ddae581539a3820a66ad"
+      "sha256_at_inventory": "39cba3f3bc6dde7e1225447545c909e075c58925ad29afbdb7c92ff431fd27e8"
     },
     {
       "path": "tests/navigation/NavGuidanceTextTest.java",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "f617841865361e12c3cb88412809e15496ee99452d009d960828fa42ae93eeb6"
+      "sha256_at_inventory": "a6487deedf2270a4e9ac9f8719f58533444e5395eec56e038468e5efec32cfcc"
+    },
+    {
+      "path": "tests/navigation/NavRamRecoveryTest.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "5579857d748cb11fcc626ccabfa329225d46509171a35915528c1598e89ca4b2"
     },
     {
       "path": "tests/navigation/NavReceiverRecoveryTest.java",
@@ -4162,6 +4575,13 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "23364b4bf244afe47c890c617da4e49585a4abd0098c018697964aede24366d1"
+    },
+    {
+      "path": "tests/navigation/NavStartupRetryTest.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "43d8d19ebe663ae00c440f559738ad84669e33e61a84dbdb433c3bc0d67cf042"
     },
     {
       "path": "tests/navigation/NavVideoFreshnessTest.java",
@@ -4189,7 +4609,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "35d3caca906ab96eaaa06093f1a19ed67690de3611e229f3ea39e06e8fda022f"
+      "sha256_at_inventory": "31d224767745f028eb3b286e6d531c21827c5b0829600ca557b0ff8fefc5be66"
     },
     {
       "path": "tests/speed-limit/run.sh",
@@ -4231,7 +4651,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Project-authored checks using synthetic test inputs.",
-      "sha256_at_inventory": "7208bd93c0d310509ae50f54de4f3b1dbfc3e3f7b34330f6e254cd2bedfccdd1"
+      "sha256_at_inventory": "8cca21c7bccea06772345109c07bfd5649a38cc56b78b2d848d69462677c27c0"
     },
     {
       "path": "tests/video/run_codec_pipeline.sh",
@@ -4276,11 +4696,25 @@
       "sha256_at_inventory": "945346abbbacb4b812cd0448feecf1264aa721d5b286f56474d4241e400911e6"
     },
     {
+      "path": "tests/video/test_clean_recovery.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "611a14082e8c532123b60c2b4d4c51d09a5e59b660ca440743f6afcc4833f919"
+    },
+    {
+      "path": "tests/video/test_clean_recovery.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "4f9d9b89ce0172006bb3b6a53c0e37fb09a9e05a5b00080aec506ccaf685293f"
+    },
+    {
       "path": "tests/video/test_client_loop.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "d1fb6edde127beb057ace42ec1b2b8d2d2e1d29a6f5096bc2d00397cb0018b37"
+      "sha256_at_inventory": "c204db6373fcbed891447a98e59788950df081947d4546b530e5eb2f3c29b783"
     },
     {
       "path": "tests/video/test_client_loop.py",
@@ -4350,7 +4784,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "1612dbe9e536672dba69b329a671b659c0f6011c791c131fc99c41d19004b656"
+      "sha256_at_inventory": "483c5aa84f05071163c56c0381849677f22ed5cdbb8f7b60ffd23cb9c18f3662"
     },
     {
       "path": "tests/video/test_discovery.c",
@@ -4392,21 +4826,35 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "dedad9f39ffad22a90d616c483cbfbf836a4ad0f1b6d840abd9ab50cc25162e9"
+      "sha256_at_inventory": "33431c64379491f82bbb450f555397d74cf0502efa4ac8bf054dbcd19338a0c1"
+    },
+    {
+      "path": "tests/video/test_manual_map_return.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "3e6d7f9cb64f4de61c76dc3b4d02d9f1450fd92ba20df8cc708f1ea6273eb0e5"
+    },
+    {
+      "path": "tests/video/test_manual_map_return.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "6af3906a15cecb6b1d3ae5ea5aa926f23e57f4b365c5db5d16904281a02198f3"
     },
     {
       "path": "tests/video/test_nav_observation.c",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "d02ad01dffc1b42e6de0cdd51c51a268a5b3a39ecfeb21f18b578cc5b0841c55"
+      "sha256_at_inventory": "20973dfb08355c58b72289992c56f2ff59109c6f545e4ec7b5b4e1c5c4cd431e"
     },
     {
       "path": "tests/video/test_nav_observation.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "0f2679b4cb12c238206261445523644c9343604d0a4f49f4b0eeaf672cfd0afb"
+      "sha256_at_inventory": "c8d8a69e2b7ff5fa82ac8bfbe137178b71f572500cc2fe240aeaa7dd0ca38735"
     },
     {
       "path": "tests/video/test_nv12_480p.c",
@@ -4441,7 +4889,7 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "b3c9de9d846be687417c2e2c04e067be2d2b1a1bdf98907464e1d1006793b93e"
+      "sha256_at_inventory": "80bf793ad0a47b4fc0c01faa0acf3db9f5974b84d3b62c6ceafabf33bc95ab03"
     },
     {
       "path": "tests/video/test_progress_watchdog.py",
@@ -4456,6 +4904,20 @@
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
       "sha256_at_inventory": "941ea5a82ece25292f703d72db7defcd6c6b179717494c5cfe300fdc969ad1b6"
+    },
+    {
+      "path": "tests/video/test_tx_keyframe.c",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "77048320ad751985d49fb5ec4e7bfc723f1c7f239949f0b46f16aae067a1ca46"
+    },
+    {
+      "path": "tests/video/test_tx_keyframe.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "6358c1df9a5d46a09e2b780410b5b2c85b22cb5b537b9be52d04063a757202da"
     },
     {
       "path": "tests/video/test_tx_priority.c",
@@ -4532,21 +4994,21 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "cedb3cecee46f6a3169ff5edc190f5c07fddfa6380d1480de6774ae4edde3da0"
+      "sha256_at_inventory": "25bfb78e53ff32c0fd7013a5b89854383ac5d23d9ec2c4909215b7ef7c82642e"
     },
     {
       "path": "tools/build_aa_media.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3a7963b1e8ac548b26dbbd93c7634330a1d6397d1a20c2b31569dd2f10deae17"
+      "sha256_at_inventory": "d8b70e98dd811e95e617cc940bb8fe113a72ea3f0fd521cb0277d4270ac609a7"
     },
     {
       "path": "tools/build_carplay.py",
       "classification": "provenance-pending",
       "license_expression": null,
       "scope": "Private experimental CarPlay source or metadata; source origin and inherited notices retained. No new complete-file redistribution clearance is asserted.",
-      "sha256_at_inventory": "ae62e1bcf60d4b5784bbe1a9fc6053ffcd0ff1794515448a744cb7fc082a7f6b",
+      "sha256_at_inventory": "cad93fdb4c3340ff958a2b18b2a8bb40a901a09720b5455f788f731fa339144e",
       "origin_kind": "local-experimental-input"
     },
     {
@@ -4576,14 +5038,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "bbe8dde5742ca77e1d09535f23335afdaedfb7802daf941561b4ec425ee00762"
+      "sha256_at_inventory": "f030daa228dd20640a9e42f80317d5af9797e3a80ee09acbed23b5251c0fa111"
     },
     {
       "path": "tools/build_java.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "e28ea225d8716aa2eb96a3ccc39758df464bf2250252aeb81cdcafe9e2040b90"
+      "sha256_at_inventory": "14b1f6a0e5021a292f387e0979226edc879ec2d85260ab5cbbae2e168ad7b060"
     },
     {
       "path": "tools/build_overlay.py",
@@ -4597,7 +5059,7 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "d01981a1e8f61e13a4d9615a3f252d7e0653969b29b5b3bd59ceac84b62cb2f8"
+      "sha256_at_inventory": "6a432e252419051a5bf87dc3e46ccce7080c2966602c1873778ae18be3ee4bc4"
     },
     {
       "path": "tools/build_speed_limit.py",
@@ -4611,7 +5073,7 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "3d4e0f44fc0dc065cd8166017d378cadfc5390d079d83495a5a4a10ac8306657"
+      "sha256_at_inventory": "0218513abfa38d92308505a7db3bbd5dec19279fa424c23d08844dd3d2df3ea9"
     },
     {
       "path": "tools/carplay_inputs.py",
@@ -4636,11 +5098,46 @@
       "sha256_at_inventory": "c1c8489a52363e4c21e657bdf1211c998006b50da2a5913ec565ec557f67f101"
     },
     {
+      "path": "tools/mod-menu-preview/PreviewBackend.java",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original project preview integration only; no rights are granted to separately supplied OEM, SDK or emulator inputs.",
+      "sha256_at_inventory": "3fd3f39ed98acb346d00c7aadaecdc830fb04070e7bd6f05afa9b721c96cab54"
+    },
+    {
+      "path": "tools/mod-menu-preview/README.md",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original project preview integration only; no rights are granted to separately supplied OEM, SDK or emulator inputs.",
+      "sha256_at_inventory": "a2a5b545b69f2690b73bc02f3f456fb86d799a01faf09739327568223d1c3cf6"
+    },
+    {
+      "path": "tools/mod-menu-preview/config.example.json",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original project preview integration only; no rights are granted to separately supplied OEM, SDK or emulator inputs.",
+      "sha256_at_inventory": "88f0b702dd6d17618eab8b2c6108712000128b5a107af458b21c3ca7a8fd6756"
+    },
+    {
+      "path": "tools/mod-menu-preview/virtual_menu.java.inc",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original project preview integration only; no rights are granted to separately supplied OEM, SDK or emulator inputs.",
+      "sha256_at_inventory": "3f46899491a087767dab04bd2e448edc127de144032b75fba48256a5fd3cc106"
+    },
+    {
+      "path": "tools/mod_menu_preview.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original project preview integration only; no rights are granted to separately supplied OEM, SDK or emulator inputs.",
+      "sha256_at_inventory": "de6f69d83d82afb070cf470c31244c4cb98c9d602f2830efabeb13ae34aa09b9"
+    },
+    {
       "path": "tools/package_sd.py",
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "29cbd4b86a0c718100d3a9cca82503cb0eebcc24f7fc01a55d15f120e04670be"
+      "sha256_at_inventory": "d021219b8ba0c2441d34ba5dfd131557926e34b568d83aeb1552f995e3a9ab03"
     },
     {
       "path": "tools/prepare_java_input.py",
@@ -4690,7 +5187,14 @@
       "classification": "project-independent-nc",
       "license_expression": "PolyForm-Noncommercial-1.0.0",
       "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
-      "sha256_at_inventory": "3bf5afec233e73f331e4e1bf62c3e0a56e988a923f6afda0248efd9ebcd24389"
+      "sha256_at_inventory": "c2968624fbc0730af103f830698a91d75aa63ed0daffab8210e55dc536d9d551"
+    },
+    {
+      "path": "tools/unpack_tx_keyframe.py",
+      "classification": "project-independent-nc",
+      "license_expression": "PolyForm-Noncommercial-1.0.0",
+      "scope": "Original independent tetesh contributions only; pre-existing third-party rights are not granted or overridden.",
+      "sha256_at_inventory": "0e2dfc5682be429f59f718d679a9bb87ba27d137eac31af6d1194a9fd24593a2"
     },
     {
       "path": "tools/video_build_ffmpeg.py",
@@ -4725,7 +5229,7 @@
       "classification": "project-shared-dual",
       "license_expression": "GPL-2.0-or-later OR PolyForm-Noncommercial-1.0.0",
       "scope": "Alternative grants for project-owned contributions; personal-equipment permission applies only to NC choice.",
-      "sha256_at_inventory": "15ec70df48732810891b47988c7b141b25064b192a9d031dcbb158fb77346f23"
+      "sha256_at_inventory": "41557ec17815afc7f421fb143e33f5d6b98dfa99591ab1b7e26d95ac12f3aae9"
     },
     {
       "path": "video-profiles/aid-12.json",

@@ -11,7 +11,7 @@ These instructions apply to the Volkswagen Active Info Display (AID) instrument 
 | ASAM family in the recorded identification | `EV_DashBoardVDDMQBA0` |
 | Head unit used for testing | Delphi MST2 STD2Plus, `MST2_EU_VW_P0879D` / `MU0879` |
 
-Use the part number, software version, and hardware revision when choosing coding or video settings, even if the cluster is described as “AID” or “AID 10”. Bench findings for `KI_5E0920790A` with software `1703` apply to a separate donor cluster.
+Use the part number, software version, and hardware revision when choosing coding or video settings, even if the cluster is described as “AID” or “10.25-inch AID”. Bench findings for `KI_5E0920790A` with software `1703` apply to a separate donor cluster.
 
 ## What each type of evidence shows
 

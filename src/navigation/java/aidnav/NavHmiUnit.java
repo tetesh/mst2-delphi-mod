@@ -173,8 +173,6 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
   }
   if(!applyingVideo||!running){
    readyForSource=running&&(receiverSourceFloor==0||token>receiverSourceFloor);
-   if(!applyingVideo&&persistentTransport&&token>receiverSourceFloor)
-    ((NavRamTransport)control).receiverTokenApplied(token);
   }
   routeGuidanceSnapshot=readyForSource&&(rg==0||(rg==3&&token!=0))?((long)rg<<32)|token:-1;
   /* The trial holdoff belongs to genuine RUNNING, not to a continuously
@@ -219,7 +217,10 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
   applyingVideo=true;
   try{accepted=videoLease.acceptCoveredAt(record,receivedAt,coveredFrom,breakBefore,now);}
   finally{applyingVideo=false;settle();}
-  if(accepted)tryTrialAutoMap();
+  if(accepted){
+   ((NavRamTransport)control).receiverObservationApplied(record,receivedAt,clock.now());
+   tryTrialAutoMap();
+  }
   return accepted;
  }
  void tickVideoCoveredAt(byte[] record,long receivedAt,long coveredFrom,boolean breakBefore){
@@ -260,10 +261,14 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
    // A stale pulse or observation transition within that generation never
    // creates a second automatic intent. APR1 alone identifies a replug.
    if(token>trialSourceToken){trialSourceToken=token;trialRequested=false;}
-   long replugAt=((NavRamTransport)control).replugAtForSource(token);
+   NavRamTransport ram=(NavRamTransport)control;
+   long replugAt=ram.replugAtForSource(token);
    if(token>trialRecoveryToken&&replugAt>0){
     trialRecoveryToken=token;
-    if(trialExplicitWithdraw&&trialWithdrawalAt>=0&&trialWithdrawalAt<replugAt){
+    boolean replugAfterWithdrawal=trialExplicitWithdraw&&trialWithdrawalAt>=0&&trialWithdrawalAt<replugAt;
+    boolean manualAlreadyRequested=!trialExplicitWithdraw&&ram.waitingForParkedMap();
+    if(replugAfterWithdrawal||manualAlreadyRequested){
+     cancelParkedMap();
      trialExplicitWithdraw=false;
      trialRequested=false;
     }
@@ -274,6 +279,14 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
  }
  private void tryTrialAutoMap(){
   try{
+   if(trialBySource&&((NavRamTransport)control).waitingForParkedMap()){
+    if(trialCapable&&readyForSource&&videoLease.currentToken()==trialSourceToken&&
+       ((NavRamTransport)control).parkedMapReady(trialSourceToken)&&session.selectMapForSource(trialSourceToken)){
+     explicitMapQueued();
+     settle();
+    }
+    return;
+   }
    if(!trialAuto||trialRequested||trialAt<0||clock.now()<trialAt||!trialCapable||!readyForSource)return;
    if(trialBySource&&(trialExplicitWithdraw||trialAwaitingObservation||trialSourceToken==0||
        videoLease.currentToken()!=trialSourceToken))return;
@@ -330,6 +343,23 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
    trialWithdrawalAt=clock.now();
   }
  }
+ /** Only a real SetGet following an explicit withdrawal may wake a clean parked leg. */
+ boolean parkExplicitMap(){
+  if(!trialBySource)return false;
+  boolean parked=((NavRamTransport)control).requestParkedMap();
+  // The user selected MAP. A pending manual return is gated by the RAM
+  // transport. Without a native withdrawal, allow the ordinary first source.
+  trialExplicitWithdraw=false;
+  return parked;
+ }
+ boolean cancelParkedMap(){
+  return trialBySource&&((NavRamTransport)control).cancelParkedMap();
+ }
+ void explicitMapQueued(){
+  if(!trialBySource)return;
+  trialExplicitWithdraw=false;
+  if(trialCapable&&trialSourceToken!=0&&videoLease.currentToken()==trialSourceToken)trialRequested=true;
+ }
  public void indication(int lcu,int function,int datatype,int type,int value){
   if(!active())return;
   routeGuidanceSnapshot=-1;
@@ -339,10 +369,6 @@ public final class NavHmiUnit implements BAPFunctionControlUnit,ControlUnitState
    if(value==0||value==255){
     trialExplicitWithdraw=true;
     trialWithdrawalAt=clock.now();
-   }
-   else if(value==3){
-    trialExplicitWithdraw=false;
-    if(trialCapable&&trialSourceToken!=0&&videoLease.currentToken()==trialSourceToken)trialRequested=true;
    }
   }
   session.indication(lcu,function,datatype,type,value);settle();

@@ -1,14 +1,12 @@
 # Delphi MST2 STD2Plus and AID documentation
 
-[CarPlay integration internals](PROJECT-carplay-internals.md).
-
-[Developer workflow: build and add a profile or adapter](PROJECT-developer-workflow.md).
 
 ## Installation and compatibility
 
 - [Compatibility matrix by head unit, AID and mod version](PROJECT-compatibility-matrix.md)
 - [CarPlay on Delphi MST2](PROJECT-carplay.md)
 - [Installation, updates, removal and diagnostics](PROJECT-user-guide.md)
+- [Release 1.0.3: changes and validation](PROJECT-release-1.0.3.md)
 - [Release 1.0.2](PROJECT-release-1.0.2.md)
 - [Release notes for 0.0.7](PROJECT-release-0.0.7.md)
 - [0.0.6 release notes](PROJECT-release-0.0.6.md)
@@ -16,8 +14,19 @@
 - [Validation reports](PROJECT-validation-summary.md)
 - [Features, vehicle photos and known issues](../../README.md)
 
+## nextGet toolbox
+
+- [SD package document index](PROJECT-sd-package.md)
+- [The mst2-delphi-mod HU menu](PROJECT-mod-menu.md)
+- [Projection settings in the menu](PROJECT-projection-settings.md)
+- [Develop modules, adapters, actions and preview in QEMU](PROJECT-mod-menu-development.md)
+- [Configuration and protocol internals](PROJECT-projection-settings-internals.md)
+
+
 ## Shared architecture and development
 
+- [Developer workflow: build and add a profile or adapter](PROJECT-developer-workflow.md).
+- [CarPlay integration internals](PROJECT-carplay-internals.md).
 - [STD2Plus overview, shared components and firmware adapters](HU-MST2-Delphi-STD2Plus-overview.md)
 - [Prepare and check local build inputs](PROJECT-build-inputs.md)
 - [Build from source and package an SD ZIP](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)

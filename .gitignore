@@ -4,7 +4,7 @@ __pycache__/
 .pytest_cache/
 
 # Build outputs and machine-local inputs are never published with the sources.
-/inputs/
+/inputs
 /build/
 /dist/
 /local-build-config.json

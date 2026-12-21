@@ -30,10 +30,48 @@ enum { PATH_FIELD = 1024, LABEL = 64, MAX_FILES = 128, MAX_DIRS = 256,
 #define RETIRED_PATH STATE_PATH ".retired"
 #define CLEANUP_PATH STATE_PATH ".cleanup"
 #define TEMP_PREFIX ".mst2-deploy-"
+#define MENU_MARKER_PATH "/extbin/apps/mst2-menu-info.conf"
+#define MENU_BANK_PATH "/extbin/apps/mst2-menu-bank"
+#define MENU_ENGINE_PATH MENU_BANK_PATH "/installer-engine"
+#define MENU_RAM_MARKER "/dev/shmem/mst2-menu-configure-"
+#define MENU_AA_LAUNCHER "/extbin/apps/bin/AndroidAuto"
+#define MENU_MOST_LAUNCHER "/extbin/apps/bin/Most"
+#define VIDEO_SLATE_PATH "/extbin/aavideo/test.ts"
+#define VIDEO_CODEC_PATH "/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec"
+
+static const char *const variant_paths[] = {
+    VIDEO_SLATE_PATH,
+    VIDEO_CODEC_PATH,
+    "/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh",
+    "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+    MENU_AA_LAUNCHER,
+    MENU_MOST_LAUNCHER,
+    "/extbin/apps/lib/libcp111-hooks.so",
+};
+#define CARPLAY_HOOK_PATH "/extbin/apps/lib/libcp111-hooks.so"
+
 
 enum Kind { ABSENT, REGULAR, SYMLINK, MANAGED };
-enum Operation { NONE, INSTALL, UPDATE, UNINSTALL, ROLLBACK, CANCEL };
+enum Operation { NONE, INSTALL, UPDATE, UNINSTALL, ROLLBACK, CANCEL, CONFIGURE, CONFIGURE_CANCEL };
 enum Defer { NO_DEFER, DEFER_PENDING, DEFER_READY, DEFER_CLEANUP };
+enum RestartIntent { NO_RESTART, RESTART_STAGED, RESTART_READY, RESTART_CLAIMED };
+enum ApplyIntent { NO_APPLY, APPLY_IN_PROGRESS, APPLIED_WAITING_REBOOT };
+
+enum { MENU_APPLY_PROJECTION = 1, MENU_APPLY_RECOVERY = 14 };
+
+static int menu_operation(enum Operation operation)
+{
+    return operation == CONFIGURE || operation == CONFIGURE_CANCEL;
+}
+
+static int variant_path(const char *path)
+{
+    size_t i;
+    for (i = 0; i < sizeof(variant_paths) / sizeof(variant_paths[0]); ++i)
+        if (!strcmp(path, variant_paths[i]))
+            return 1;
+    return 0;
+}
 
 typedef struct {
     char path[PATH_FIELD], link[PATH_FIELD];
@@ -60,6 +98,11 @@ typedef struct {
     char guard_path[PATH_FIELD];
     enum Operation operation;
     enum Defer defer;
+    enum RestartIntent restart;
+    int restart_target;
+    enum ApplyIntent apply_intent;
+    uint64_t apply_boot;
+    char apply_token[LABEL];
     Snapshot base, current, previous, pending;
     int touched[MAX_FILES], deactivate[MAX_FILES];
     size_t n_dirs;
@@ -77,10 +120,23 @@ typedef struct {
 typedef struct {
     char profile[LABEL], version[LABEL], alternate_video[LABEL];
     char guard_path[PATH_FIELD];
+    unsigned char profile_hash[32];
     size_t count, n_dirs;
+    int active_video_profile;
     Payload files[MAX_FILES];
     Directory dirs[MAX_DIRS];
 } Package;
+
+#ifdef MST2_SD_SHARED_PAYLOADS
+/* Two assets per geometry, each used by the active files and menu bank. */
+enum { MAX_SHARED_ALIASES = 8 };
+
+typedef struct {
+    char source[PATH_FIELD];
+    char shared[128];
+    const char *target;
+} SharedAlias;
+#endif
 
 typedef struct {
     char root[PATH_MAX], package[PATH_MAX], state[PATH_MAX], retired[PATH_MAX], cleanup[PATH_MAX];
@@ -88,9 +144,17 @@ typedef struct {
     const char *status, *error, *settings_path;
     char error_path[PATH_FIELD], profile[LABEL], version[LABEL], state_sha256[65];
     char settings_data[PROJECTION_SETTINGS_SERIALIZED_SIZE], settings_sha256[65];
+    char menu_marker[256];
+    unsigned char menu_marker_hash[32];
     struct projection_settings settings;
-    size_t settings_length;
-    int metadata_only;
+    size_t settings_length, menu_marker_length;
+    int metadata_only, menu_boot_lock;
+#ifdef MST2_SD_SHARED_PAYLOADS
+    const char *shared_manifest;
+    char shared_root[PATH_MAX];
+    SharedAlias shared_aliases[MAX_SHARED_ALIASES];
+    size_t shared_count;
+#endif
 } Run;
 
 typedef struct {
@@ -473,10 +537,16 @@ static int read_limited(const char *path, void *buffer, size_t limit, size_t *le
     return 1;
 }
 
-static int read_json(const char *path, Json *json, char *buffer)
+static void hash_bytes(const void *buffer, size_t length, unsigned char output[32]);
+
+static int read_json(const char *path, Json *json, char *buffer, unsigned char *hash)
 {
     size_t length;
-    return read_limited(path, buffer, JSON_LIMIT, &length) && json_parse(json, buffer, length);
+    if (!read_limited(path, buffer, JSON_LIMIT, &length))
+        return 0;
+    if (hash)
+        hash_bytes(buffer, length, hash);
+    return json_parse(json, buffer, length);
 }
 
 static int parse_guard(const Json *json, int object, Payload *entry)
@@ -634,16 +704,7 @@ static int parse_runtime_guard(const Json *json, Package *package)
 /* AID 12 replaces the complete set of assets and launchers that pin them. */
 static int apply_video_assets(const Json *json, int object, const char *id, Package *package)
 {
-    static const char *const aid12_paths[] = {
-        "/extbin/aavideo/test.ts",
-        "/extbin/apps/bin/.aa-live-permanent-r1/aa-live-codec",
-        "/extbin/apps/bin/.aa-live-permanent-r1/runtime.pins.sh",
-        "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
-        "/extbin/apps/bin/AndroidAuto",
-        "/extbin/apps/bin/Most",
-        "/extbin/apps/lib/libcp111-hooks.so",
-    };
-    size_t path_count = sizeof(aid12_paths) / sizeof(*aid12_paths);
+    size_t path_count = sizeof(variant_paths) / sizeof(variant_paths[0]);
     const int aid12 = !strcmp(id, "aid-12");
     unsigned seen = 0;
     int index;
@@ -669,7 +730,7 @@ static int apply_video_assets(const Json *json, int object, const char *id, Pack
         int length;
         Payload *entry;
         if (aid12) {
-            for (i = 0; i < path_count && strcmp(target, aid12_paths[i]); ++i)
+            for (i = 0; i < path_count && strcmp(target, variant_paths[i]); ++i)
                 ;
             if (i == path_count || (seen & (1u << i)))
                 return 0;
@@ -701,13 +762,16 @@ static int select_video(Run *run, Package *package, const Snapshot *installed, c
                            ? (installed ? installed->alternate_video : "") : request;
     Json *json = malloc(sizeof(*json));
     char *buffer = malloc(JSON_LIMIT), path[PATH_MAX];
+    unsigned char profile_hash[32];
     const char *fallback, *canonical, *failure = "INVALID_VIDEO_PROFILE";
     int default_token, canonical_token, variants, variant, active_profile = 0;
     if (!json || !buffer) {
         failure = "OUT_OF_MEMORY";
         goto done;
     }
-    if (!join(path, run->package, "profile.json") || !read_json(path, json, buffer))
+    if (!join(path, run->package, "profile.json") ||
+        !read_json(path, json, buffer, run->metadata_only ? profile_hash : NULL) ||
+        (run->metadata_only && memcmp(profile_hash, package->profile_hash, sizeof(profile_hash))))
         goto done;
     default_token = json_get(json, 0, "video_profile");
     fallback = json_text(json, default_token);
@@ -741,9 +805,123 @@ static int select_video(Run *run, Package *package, const Snapshot *installed, c
 done:
     free(buffer);
     free(json);
-    return failure ? error(run, failure, "video_profile") :
-                     bind_settings_video(run, package, active_profile);
+    if (failure)
+        return error(run, failure, "video_profile");
+    package->active_video_profile = active_profile;
+    return bind_settings_video(run, package, active_profile);
 }
+
+static int prepare_menu_marker(Run *run, const Package *package, const IdentityMatch *identity);
+
+#ifdef MST2_SD_SHARED_PAYLOADS
+static void hex_digest(char hex[65], const unsigned char digest[32]);
+
+static const char *shared_alias_target(const Package *package, const Json *profile,
+                                       const char *source, const char *shared)
+{
+    const char *aid = strncmp(shared, "video/aid-10/", 13) == 0 ? "aid-10" :
+                      strncmp(shared, "video/aid-12/", 13) == 0 ? "aid-12" : NULL;
+    const char *name, *asset, *fallback;
+    char bank[PATH_FIELD], alternate[PATH_FIELD];
+    size_t i;
+    int variant;
+    if (!aid)
+        return NULL;
+    name = strrchr(shared, '/') + 1;
+    if (!strcmp(name, "aa-live-codec"))
+        asset = VIDEO_CODEC_PATH;
+    else if (!strcmp(name, "test.ts"))
+        asset = VIDEO_SLATE_PATH;
+    else
+        return NULL;
+    snprintf(bank, sizeof(bank), "%s/%s%s", MENU_BANK_PATH, aid, asset);
+    snprintf(alternate, sizeof(alternate), "payload/video/%s%s", aid, asset);
+    variant = json_get(profile, json_get(profile, 0, "video_variants"), aid);
+    fallback = json_text(profile, json_get(profile, 0, "video_profile"));
+    for (i = 0; i < package->count; ++i) {
+        const Payload *input = &package->files[i];
+        const char *target = input->file.path;
+        const unsigned char *pin = input->file.hash;
+        unsigned char alternate_hash[32];
+        if (input->file.kind != REGULAR || input->file.mutable || input->file.deactivate ||
+            input->crc_count || (input->file.mode & 07000))
+            continue;
+        if (!strcmp(target, bank)) {
+            if (strcmp(input->source, source))
+                continue;
+        } else if (strcmp(target, asset)) {
+            continue;
+        } else if (!fallback || strcmp(fallback, aid) || strcmp(input->source, source)) {
+            if (strcmp(alternate, source) ||
+                !hex_bytes(json_text(profile, json_get(profile, variant, target)), alternate_hash, 32))
+                continue;
+            pin = alternate_hash;
+        }
+        if (name != shared + 13) {
+            char hex[65], qualified[128];
+            hex_digest(hex, pin);
+            snprintf(qualified, sizeof(qualified), "%s-%04" PRIo32 "/%s", hex, input->file.mode, name);
+            if (strcmp(qualified, shared + 13))
+                continue;
+        }
+        return target;
+    }
+    return NULL;
+}
+
+static int load_shared_payloads(Run *run, const Package *package, const Json *profile)
+{
+    char profiles[PATH_MAX], sd[PATH_MAX], path[PATH_MAX];
+    Json *json;
+    char *buffer;
+    const char *failure = "INVALID_SHARED_PAYLOADS";
+    uint64_t schema;
+    int object, index;
+
+    /* Recovery and read-only state use installed files and journal blobs. */
+    if (!run->shared_manifest || strcmp(run->action, "install"))
+        return 1;
+    if (!parent_of(profiles, run->package) || strcmp(strrchr(profiles, '/'), "/profiles") ||
+        strcmp(strrchr(run->package, '/') + 1, package->profile) ||
+        !parent_of(sd, profiles) || !join(run->shared_root, sd, "shared") ||
+        !join(path, run->shared_root, "payloads.json") ||
+        strcmp(path, run->shared_manifest) || directory(run->shared_root) != 1)
+        return error(run, failure, "shared/payloads.json");
+
+    json = malloc(sizeof(*json));
+    buffer = malloc(JSON_LIMIT);
+    if (!json || !buffer) {
+        failure = "OUT_OF_MEMORY";
+        goto done;
+    }
+    if (!read_json(path, json, buffer, NULL) ||
+        !json_uint(json, json_get(json, 0, "schema"), &schema) || schema != 1)
+        goto done;
+    object = json_get(json, json_get(json, 0, "profiles"), package->profile);
+    if (object < 0 || json->tokens[object].type != J_OBJECT ||
+        json->tokens[object].next == object + 1)
+        goto done;
+    for (index = object + 1; index < json->tokens[object].next; index = json->tokens[index + 1].next) {
+        const char *source = json->tokens[index].text;
+        const char *shared = json_text(json, index + 1);
+        const char *target;
+        SharedAlias *alias;
+        if (run->shared_count == MAX_SHARED_ALIASES ||
+            !clean_path(source, 0) || !clean_path(shared, 0) || strlen(shared) >= sizeof(alias->shared) ||
+            !(target = shared_alias_target(package, profile, source, shared)))
+            goto done;
+        alias = &run->shared_aliases[run->shared_count++];
+        strcpy(alias->source, source);
+        strcpy(alias->shared, shared);
+        alias->target = target;
+    }
+    failure = NULL;
+done:
+    free(buffer);
+    free(json);
+    return failure ? error(run, failure, "shared/payloads.json") : 1;
+}
+#endif
 
 static int load_package(Run *run, Package *package)
 {
@@ -759,7 +937,8 @@ static int load_package(Run *run, Package *package)
         reason = "OUT_OF_MEMORY";
         goto done;
     }
-    if (!join(path, run->package, detail) || !read_json(path, json, buffer))
+    if (!join(path, run->package, detail) ||
+        !read_json(path, json, buffer, run->metadata_only ? package->profile_hash : NULL))
         goto done;
     value = json_text(json, json_get(json, 0, "id"));
     if (!label(value))
@@ -778,6 +957,10 @@ static int load_package(Run *run, Package *package)
         !parse_deactivation(json, package) || !parse_directories(json, package) ||
         !parse_runtime_guard(json, package))
         goto done;
+#ifdef MST2_SD_SHARED_PAYLOADS
+    if (!load_shared_payloads(run, package, json))
+        goto done;
+#endif
     reason = "INVALID_RELEASE";
     detail = "release.json";
     release = run->release;
@@ -786,7 +969,7 @@ static int load_package(Run *run, Package *package)
             goto done;
         release = path;
     }
-    if (!read_json(release, json, buffer))
+    if (!read_json(release, json, buffer, NULL))
         goto done;
     value = json_text(json, json_get(json, 0, "version"));
     if (!version_parts(value, numbers))
@@ -794,12 +977,14 @@ static int load_package(Run *run, Package *package)
     strcpy(package->version, value);
     strcpy(run->version, value);
     if (run->metadata_only && !run->identity) {
-        ok = 1;
+        /* Read-only comparison uses the profile constraint. Only the validated
+         * observation below can provide the installed marker bytes. */
+        ok = prepare_menu_marker(run, package, &policy);
         goto done;
     }
     reason = "INVALID_IDENTITY";
     detail = "";
-    if (!read_json(run->identity, json, buffer))
+    if (!read_json(run->identity, json, buffer, NULL))
         goto done;
     detail = identity_facts_read(json, &facts);
     if (detail)
@@ -810,11 +995,14 @@ static int load_package(Run *run, Package *package)
         detail = identity_fields[mismatch].path;
         goto done;
     }
-    ok = 1;
+    if (run->metadata_only || !strcmp(run->action, "install"))
+        ok = prepare_menu_marker(run, package, &facts);
+    else
+        ok = 1;
 done:
     free(buffer);
     free(json);
-    return ok || error(run, reason, detail);
+    return ok || (run->error ? 0 : error(run, reason, detail));
 }
 
 static uint32_t crc_update(uint32_t crc, const unsigned char *buffer, size_t length)
@@ -1096,6 +1284,74 @@ static void codec_snapshot(Codec *codec, Snapshot *snapshot, int has_video)
     }
 }
 
+static void clear_restart(Journal *journal)
+{
+    journal->restart = NO_RESTART;
+    journal->restart_target = 0;
+}
+
+static int codec_restart(Codec *codec, Journal *journal)
+{
+    const Snapshot *target;
+    journal->restart = (enum RestartIntent)codec_uint(codec, (uint32_t)journal->restart);
+    journal->restart_target = (int)codec_uint(codec, (uint32_t)journal->restart_target);
+    if (codec->failed || journal->restart < RESTART_STAGED || journal->restart > RESTART_CLAIMED ||
+        (journal->restart_target != 1 && journal->restart_target != 2) ||
+        !*journal->transaction || !*journal->current.version || journal->defer != NO_DEFER)
+        return 0;
+    if (journal->restart == RESTART_STAGED) {
+        if (journal->operation != CONFIGURE || !*journal->pending.version)
+            return 0;
+        target = &journal->pending;
+    } else {
+        if (journal->operation != NONE || *journal->pending.version ||
+            journal->pending.count || journal->pending.n_dirs)
+            return 0;
+        target = &journal->current;
+    }
+    return !strcmp(target->alternate_video, journal->restart_target == 1 ? "" : "aid-12");
+}
+
+static void clear_apply(Journal *journal)
+{
+    journal->apply_intent = NO_APPLY;
+    journal->apply_boot = 0;
+    *journal->apply_token = '\0';
+}
+
+static int codec_apply(Codec *codec, Journal *journal)
+{
+    uint32_t module = codec_uint(codec, MENU_APPLY_PROJECTION);
+    uint32_t high, low;
+    size_t i;
+    journal->apply_intent = (enum ApplyIntent)codec_uint(codec, (uint32_t)journal->apply_intent);
+    high = codec_uint(codec, (uint32_t)(journal->apply_boot >> 32));
+    low = codec_uint(codec, (uint32_t)journal->apply_boot);
+    journal->apply_boot = (uint64_t)high << 32 | low;
+    codec_string(codec, journal->apply_token, sizeof(journal->apply_token));
+    if (codec->failed || module != MENU_APPLY_PROJECTION || !journal->apply_boot ||
+        !label(journal->apply_token) || !*journal->transaction || !*journal->current.version ||
+        (journal->apply_intent != APPLY_IN_PROGRESS && journal->apply_intent != APPLIED_WAITING_REBOOT))
+        return 0;
+    /* Cold removal retains both snapshots and the apply intent until it
+     * has restored the base. Older engines must refuse this journal. */
+    if (journal->operation == UNINSTALL)
+        return journal->apply_intent == APPLIED_WAITING_REBOOT ||
+               !strcmp(journal->current.version, journal->pending.version);
+    if (journal->defer != NO_DEFER)
+        return 0;
+    if (journal->apply_intent == APPLY_IN_PROGRESS)
+        return menu_operation(journal->operation) &&
+               !strcmp(journal->current.version, journal->pending.version);
+    if (journal->operation != NONE || *journal->pending.version ||
+        *journal->pending.alternate_video || journal->pending.count || journal->pending.n_dirs)
+        return 0;
+    for (i = 0; i < journal->base.count; ++i)
+        if (journal->touched[i] || journal->deactivate[i])
+            return 0;
+    return 1;
+}
+
 static int codec_journal(Codec *codec, Journal *journal)
 {
     char magic[] = "MSTN0003";
@@ -1111,8 +1367,16 @@ static int codec_journal(Codec *codec, Journal *journal)
     if ((journal->operation == CANCEL || journal->operation == UNINSTALL) &&
         (*journal->pending.version || journal->pending.count))
         magic[7] = '6';
+    /* Use the extended format only while a geometry restart is outstanding. */
+    if (journal->restart != NO_RESTART)
+        magic[7] = '7';
+    if (journal->apply_intent != NO_APPLY) {
+        if (journal->restart != NO_RESTART)
+            return 0;
+        magic[7] = '8';
+    }
     codec_bytes(codec, magic, sizeof(magic) - 1);
-    if (memcmp(magic, "MSTN000", 7) || magic[7] < '3' || magic[7] > '6')
+    if (memcmp(magic, "MSTN000", 7) || magic[7] < '3' || magic[7] > '8')
         return 0;
     has_video = magic[7] >= '5';
     codec_string(codec, journal->profile, sizeof(journal->profile));
@@ -1126,7 +1390,7 @@ static int codec_journal(Codec *codec, Journal *journal)
     } else if (!codec->writing)
         *journal->guard_path = '\0';
     has_guard = *journal->guard_path != '\0';
-    if (codec->failed || !label(journal->profile) || (unsigned)journal->operation > CANCEL ||
+    if (codec->failed || !label(journal->profile) || (unsigned)journal->operation > CONFIGURE_CANCEL ||
         ((*journal->transaction || journal->operation != NONE) && !label(journal->transaction)) ||
         (unsigned)journal->defer > (has_guard ? DEFER_CLEANUP : DEFER_READY) ||
         (journal->defer != NO_DEFER && journal->operation != UNINSTALL))
@@ -1148,6 +1412,14 @@ static int codec_journal(Codec *codec, Journal *journal)
         journal->deactivate[i] = (int)deactivate;
     }
     codec_dirs(codec, journal->dirs, &journal->n_dirs);
+    if (!codec->writing) {
+        clear_restart(journal);
+        clear_apply(journal);
+    }
+    if (magic[7] == '7')
+        return codec_restart(codec, journal);
+    if (magic[7] == '8')
+        return codec_apply(codec, journal);
     return !codec->failed;
 }
 
@@ -1157,6 +1429,45 @@ static void hash_bytes(const void *buffer, size_t length, unsigned char output[3
     sha256_init(&sha);
     sha256_update(&sha, buffer, length);
     sha256_final(&sha, output);
+}
+
+static int prepare_menu_marker(Run *run, const Package *package, const IdentityMatch *identity)
+{
+    const char *variant = identity->values[IDENTITY_FACTORY_VARIANT];
+    unsigned char template_hash[32];
+    size_t i;
+    int length, field_length;
+    for (i = 0; i < package->count; ++i) {
+        const Payload *entry = &package->files[i];
+        if (strcmp(entry->file.path, MENU_MARKER_PATH))
+            continue;
+        length = snprintf(run->menu_marker, sizeof(run->menu_marker),
+                          "schema=2\nprofile=%s\nversion=%s\n",
+                          package->profile, package->version);
+        if (length < 0 || (size_t)length >= sizeof(run->menu_marker))
+            return error(run, "MENU_MARKER_LIMIT", MENU_MARKER_PATH);
+        hash_bytes(run->menu_marker, (size_t)length, template_hash);
+        if (memcmp(template_hash, entry->file.hash, sizeof(template_hash)))
+            return 1; /* Existing schema-1 markers stay ordinary files. */
+        if (entry->file.kind != REGULAR || entry->file.mode != 0644 ||
+            entry->file.deactivate || entry->file.mutable || entry->crc_count)
+            return error(run, "INVALID_MENU_MARKER", MENU_MARKER_PATH);
+        if (!*variant || strlen(variant) > 10 || variant[strspn(variant, "0123456789")])
+            return error(run, "INVALID_IDENTITY", "factory_variant_id");
+        field_length = snprintf(run->menu_marker + length, sizeof(run->menu_marker) - (size_t)length,
+                                "factory_variant_id=%s\n", variant);
+        if (field_length < 0 || (size_t)field_length >= sizeof(run->menu_marker) - (size_t)length)
+            return error(run, "MENU_MARKER_LIMIT", MENU_MARKER_PATH);
+        run->menu_marker_length = (size_t)length + (size_t)field_length;
+        hash_bytes(run->menu_marker, run->menu_marker_length, run->menu_marker_hash);
+        break;
+    }
+    return 1;
+}
+
+static int observed_menu_marker(const Run *run, const char *path)
+{
+    return run->menu_marker_length && !strcmp(path, MENU_MARKER_PATH);
 }
 
 /* Bind only after auto/default/alternate selection is known under the normal
@@ -1199,6 +1510,8 @@ static int load_settings(Run *run, Package *package)
     }
     /* A caller cannot select a raster by injecting runtime metadata. */
     settings.active_video_profile = 0;
+    settings.video_source = PROJECTION_VIDEO_LEGACY;
+    settings.video_coding = PROJECTION_VIDEO_CODING_UNKNOWN;
     run->settings = settings;
     n = projection_settings_serialize(&settings, run->settings_data, sizeof(run->settings_data));
     if (n < 0 || package->count == MAX_FILES)
@@ -1480,14 +1793,14 @@ static int named_lock(int fd, const char *path)
     return named_regular(fd, path, 1);
 }
 
-static int take_lock(int fd, int read_only)
+static int take_lock(int fd, int read_only, int nonblocking)
 {
     struct flock lock = {0};
     int rc;
     lock.l_type = read_only ? F_RDLCK : F_WRLCK;
     lock.l_whence = SEEK_SET;
     do {
-        rc = fcntl(fd, read_only ? F_SETLK : F_SETLKW, &lock);
+        rc = fcntl(fd, read_only || nonblocking ? F_SETLK : F_SETLKW, &lock);
     } while (rc < 0 && errno == EINTR);
     return rc == 0;
 }
@@ -1543,7 +1856,7 @@ static int lock_state(Run *run, const Package *package, Journal *journal, int cr
             if (!create)
                 goto invalid;
         } else {
-            if (run->metadata_only || cleanup_pending(run) ||
+            if (!package || run->metadata_only || cleanup_pending(run) ||
                 load_journal(run->state, journal, NULL) != 1 || strcmp(package->profile, journal->profile))
                 goto invalid;
             memset(journal, 0, sizeof(*journal));
@@ -1556,9 +1869,10 @@ static int lock_state(Run *run, const Package *package, Journal *journal, int cr
         error(run, "UNSAFE_STATE", STATE_PATH);
         return -1;
     }
-    if (!take_lock(fd, run->metadata_only)) {
+    if (!take_lock(fd, run->metadata_only, run->menu_boot_lock)) {
+        int busy = run->menu_boot_lock && (errno == EACCES || errno == EAGAIN);
         close(fd);
-        error(run, "STATE_LOCK", STATE_PATH);
+        error(run, busy ? "MENU_LOCK_BUSY" : "STATE_LOCK", STATE_PATH);
         return -1;
     }
     /* A blocked waiter may have opened a state directory that has been
@@ -1639,7 +1953,7 @@ static int open_cleanup_journal(Run *run, const Package *package, Journal *journ
         !terminal_journal(package, journal) || !retirement_tag(journal->transaction))
         return -1;
     fd = open(run->cleanup, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
-    if (fd >= 0 && named_regular(fd, run->cleanup, 0) && take_lock(fd, 0) &&
+    if (fd >= 0 && named_regular(fd, run->cleanup, 0) && take_lock(fd, 0, 0) &&
         fstat(fd, &opened) == 0 && same_snapshot(&checked, &opened) && named_regular(fd, run->cleanup, 0))
         return fd;
     if (fd >= 0)
@@ -1678,7 +1992,7 @@ static int cleanup_retired(Run *run, const Package *package, Journal *journal, i
             if (!S_ISREG(current.st_mode))
                 goto done;
             fd = open(lock_path, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
-            if (fd < 0 || !named_lock(fd, lock_path) || !take_lock(fd, 0) || !named_lock(fd, lock_path))
+            if (fd < 0 || !named_lock(fd, lock_path) || !take_lock(fd, 0, 0) || !named_lock(fd, lock_path))
                 goto done;
         } else if (errno != ENOENT)
             goto done;
@@ -1813,7 +2127,8 @@ static int stage_blob(const Run *run, const char *source, Content *content, int 
     return ok;
 }
 
-static int stage_settings(const Run *run, const unsigned char hash[32])
+static int stage_generated_file(const Run *run, const unsigned char hash[32],
+                                const char *data, size_t length)
 {
     char path[PATH_MAX];
     struct stat st;
@@ -1821,7 +2136,7 @@ static int stage_settings(const Run *run, const unsigned char hash[32])
         return 0;
     if (lstat(path, &st) == 0)
         return verify_blob(run, hash);
-    return errno == ENOENT && atomic_write(path, run->settings_data, run->settings_length, 1) &&
+    return errno == ENOENT && atomic_write(path, data, length, 1) &&
            verify_blob(run, hash);
 }
 
@@ -1934,6 +2249,26 @@ static int plan_directories(Run *run, const Package *package, Journal *journal)
     return 1;
 }
 
+#ifdef MST2_SD_SHARED_PAYLOADS
+static int package_source(const Run *run, const Payload *input, const char *source, char path[PATH_MAX])
+{
+    size_t i;
+    for (i = 0; i < run->shared_count; ++i) {
+        const SharedAlias *alias = &run->shared_aliases[i];
+        char relative[sizeof(alias->shared) + 1];
+        if (strcmp(input->source, alias->source) || strcmp(input->file.path, alias->target))
+            continue;
+        snprintf(relative, sizeof(relative), "/%s", alias->shared);
+        return directory(run->shared_root) == 1 && parents(run->shared_root, relative, NULL, 0) == 1 &&
+               join(path, run->shared_root, relative);
+    }
+    return parents(run->package, source, NULL, 0) == 1 && join(path, run->package, source);
+}
+#else
+#define package_source(run, input, source, path) \
+    (parents((run)->package, (source), NULL, 0) == 1 && join((path), (run)->package, (source)))
+#endif
+
 static int preflight(Run *run, const Package *package)
 {
     size_t i;
@@ -1961,7 +2296,7 @@ static int preflight(Run *run, const Package *package)
                 return 0;
         }
         snprintf(source, sizeof(source), "/%s", input->source);
-        if (parents(run->package, source, NULL, 0) != 1 || !join(path, run->package, source) ||
+        if (!package_source(run, input, source, path) ||
             !read_content(path, -1, input->crc_count != 0, &content) ||
             memcmp(content.hash, input->file.hash, 32) != 0 ||
             (input->crc_count && (content.size != input->size || content.crc != input->installed_crc)))
@@ -2067,14 +2402,24 @@ static int stage_install(Run *run, const Package *package, Journal *journal, int
                 pending->uid = (uint32_t)geteuid();
                 pending->gid = (uint32_t)getegid();
             }
-            if (!stage_settings(run, pending->hash))
+            if (!stage_generated_file(run, pending->hash, run->settings_data, run->settings_length))
                 return error(run, "SETTINGS_BACKUP_WRITE", target);
             continue;
         }
         pending->uid = actual.kind == ABSENT ? (uint32_t)geteuid() : actual.uid;
         pending->gid = actual.kind == ABSENT ? (uint32_t)getegid() : actual.gid;
         snprintf(source, sizeof(source), "/%s", input->source);
-        if (parents(run->package, source, NULL, 0) != 1 || !join(path, run->package, source) ||
+        if (observed_menu_marker(run, target)) {
+            if (parents(run->package, source, NULL, 0) != 1 || !join(path, run->package, source) ||
+                !read_content(path, -1, 0, &content) ||
+                memcmp(content.hash, input->file.hash, sizeof(content.hash)))
+                return error(run, "PAYLOAD_INTEGRITY", target);
+            memcpy(pending->hash, run->menu_marker_hash, sizeof(pending->hash));
+            if (!stage_generated_file(run, pending->hash, run->menu_marker, run->menu_marker_length))
+                return error(run, "MENU_MARKER_BACKUP_WRITE", target);
+            continue;
+        }
+        if (!package_source(run, input, source, path) ||
             !stage_blob(run, path, &content, input->crc_count != 0, pending->hash) ||
             (input->crc_count && (content.size != input->size || content.crc != input->installed_crc)))
             return error(run, "PAYLOAD_INTEGRITY", target);
@@ -2264,7 +2609,7 @@ static int apply(Run *run, Journal *journal, const File *file, size_t index)
     File old = {0};
     struct stat observed;
     int ancestors, ok;
-    int settings = !strcmp(file->path, PROJECTION_SETTINGS_PATH);
+    int settings = menu_operation(journal->operation) || !strcmp(file->path, PROJECTION_SETTINGS_PATH);
     int creates = file->kind == REGULAR || file->kind == SYMLINK;
     if (!safe_leaf(run, file->path, target, &old, &observed))
         return error(run, "UNSAFE_TARGET", file->path);
@@ -2315,7 +2660,7 @@ static int precheck_target(Run *run, const Journal *journal, const File *desired
     File actual = {0};
     if (!safe_leaf(run, desired->path, path, &actual, NULL))
         return error(run, "UNSAFE_TARGET", desired->path);
-    if (!strcmp(desired->path, PROJECTION_SETTINGS_PATH)) {
+    if (menu_operation(journal->operation) || !strcmp(desired->path, PROJECTION_SETTINGS_PATH)) {
         if (!settings_target_allowed(run, journal, desired))
             return error(run, "FOREIGN_TARGET", desired->path);
     } else if (desired->kind == ABSENT && actual.kind != ABSENT &&
@@ -2351,6 +2696,7 @@ static int prepare(Run *run, Journal *journal, enum Operation operation, const c
     size_t i;
     if (journal->operation == NONE && !new_transaction(run, journal))
         return 0;
+    clear_restart(journal);
     journal->operation = operation;
     for (i = 0; i < journal->base.count; ++i) {
         const char *path = journal->base.files[i].path;
@@ -2361,12 +2707,14 @@ static int prepare(Run *run, Journal *journal, enum Operation operation, const c
     return persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH);
 }
 
-static int execute(Run *run, Journal *journal)
+static int execute(Run *run, Journal *journal, int before_reboot)
 {
     enum Operation operation = journal->operation;
-    const Snapshot *next = operation == CANCEL ? &journal->current : &journal->pending;
+    int menu = menu_operation(operation);
+    int cancel = operation == CANCEL || operation == CONFIGURE_CANCEL;
+    const Snapshot *next = cancel ? &journal->current : &journal->pending;
     int restore_base = operation == UNINSTALL || !*next->version;
-    size_t i;
+    size_t i, settings_index = MAX_FILES;
     if (!check_blobs(run, &journal->base) || (!restore_base && !check_blobs(run, next)))
         return 0;
     for (i = 0; i < journal->base.count; ++i) {
@@ -2375,20 +2723,35 @@ static int execute(Run *run, Journal *journal)
         if (journal->touched[i] && !precheck_target(run, journal, desired ? desired : base))
             return 0;
     }
-    if (!restore_base && !create_explicit_dirs(run, journal, next))
+    if (!restore_base && !menu && !create_explicit_dirs(run, journal, next))
         return 0;
     for (i = 0; i < journal->base.count; ++i) {
         const File *desired, *base = &journal->base.files[i];
         if (!journal->touched[i])
             continue;
+        if (menu && !strcmp(base->path, PROJECTION_SETTINGS_PATH)) {
+            settings_index = i;
+            continue;
+        }
         desired = restore_base ? NULL : find_file(next, base->path);
         if (!apply(run, journal, desired ? desired : base, i))
             return 0;
     }
+    if (settings_index != MAX_FILES &&
+        !apply(run, journal, find_file(next, PROJECTION_SETTINGS_PATH), settings_index))
+        return 0;
     if (restore_base &&
         ((journal->defer == DEFER_CLEANUP && !remove_runtime_guard(run, journal)) ||
          !cleanup_dirs(run, journal)))
         return 0;
+    if (menu && !installed(run, next))
+        return 0;
+    if (menu)
+        clear_restart(journal);
+    if (before_reboot)
+        journal->apply_intent = APPLIED_WAITING_REBOOT;
+    else
+        clear_apply(journal);
     if (operation == UPDATE)
         journal->previous = journal->current;
     else if (operation == ROLLBACK || restore_base) {
@@ -2400,7 +2763,7 @@ static int execute(Run *run, Journal *journal)
         journal->current.count = journal->current.n_dirs = 0;
         *journal->current.version = '\0';
         *journal->current.alternate_video = '\0';
-    } else if (operation != CANCEL) {
+    } else if (!cancel) {
         journal->current = journal->pending;
     }
     journal->pending.count = journal->pending.n_dirs = 0;
@@ -2424,6 +2787,8 @@ static int execute(Run *run, Journal *journal)
     case INSTALL: run->status = "INSTALL_OK"; break;
     case UPDATE: run->status = "UPDATE_OK"; break;
     case UNINSTALL: run->status = "UNINSTALL_OK"; break;
+    case CONFIGURE: run->status = "CONFIGURE_OK"; break;
+    case CONFIGURE_CANCEL: run->status = "CONFIGURE_CANCELLED"; break;
     default: run->status = "ROLLBACK_OK"; break;
     }
     return 1;
@@ -2523,13 +2888,33 @@ static int uninstall(Run *run, Journal *journal)
         if (!prepare(run, journal, UNINSTALL, NULL))
             return 0;
     }
-    return run->defer ? deactivate(run, journal) : execute(run, journal);
+    return run->defer ? deactivate(run, journal) : execute(run, journal, 0);
 }
 
-static int same_declared_snapshot(const Package *package, const Snapshot *current,
+static int package_has_menu_engine(const Package *package);
+static int menu_dispatch_path(const char *path);
+static const char *menu_video_id(int profile);
+static const File *menu_asset(const Snapshot *snapshot, const char *video,
+                              const char *target, char source[PATH_FIELD]);
+
+static int menu_dispatch_bank(const Snapshot *snapshot)
+{
+    char path[PATH_FIELD];
+    for (int profile = 1; profile <= 2; ++profile) {
+        const char *video = menu_video_id(profile);
+        if (!menu_asset(snapshot, video, MENU_AA_LAUNCHER, path) ||
+            !menu_asset(snapshot, video, MENU_MOST_LAUNCHER, path))
+            return 0;
+    }
+    return 1;
+}
+
+static int same_declared_snapshot(const Run *run, const Package *package, const Snapshot *current,
                                   int ignore_settings)
 {
     size_t i, k, count = 0;
+    int menu = ignore_settings && package_has_menu_engine(package) && menu_dispatch_bank(current);
+    unsigned dispatch_profiles = 3;
     if (strcmp(package->version, current->version) ||
         strcmp(package->alternate_video, current->alternate_video) ||
         package->n_dirs != current->n_dirs)
@@ -2537,13 +2922,31 @@ static int same_declared_snapshot(const Package *package, const Snapshot *curren
     for (i = 0; i < package->count; ++i) {
         const File *want = &package->files[i].file;
         const File *recorded = find_file(current, want->path);
+        const unsigned char *expected = observed_menu_marker(run, want->path) ? run->menu_marker_hash : want->hash;
         if (ignore_settings && settings_entry(&package->files[i]))
             continue;
         ++count;
         if (!recorded || recorded->kind != want->kind || recorded->mode != want->mode ||
-            recorded->deactivate != want->deactivate || recorded->mutable != want->mutable ||
-            memcmp(recorded->hash, want->hash, sizeof(want->hash)))
+            recorded->deactivate != want->deactivate || recorded->mutable != want->mutable)
             return 0;
+        if (menu && menu_dispatch_path(want->path)) {
+            /* The stable pair may come from either layout. This same pass
+             * also checks the bank entries against the package declaration. */
+            char path[PATH_FIELD];
+            const char *selected = menu_video_id(package->active_video_profile);
+            const File *declared = selected ? menu_asset(current, selected, want->path, path) : NULL;
+            if (!declared || memcmp(declared->hash, expected, sizeof(want->hash)))
+                return 0;
+            for (int profile = 1; profile <= 2; ++profile) {
+                const File *asset = menu_asset(current, menu_video_id(profile), want->path, path);
+                if (!asset || memcmp(recorded->hash, asset->hash, sizeof(want->hash)))
+                    dispatch_profiles &= ~(1u << (profile - 1));
+            }
+            if (!dispatch_profiles)
+                return 0;
+        } else if (memcmp(recorded->hash, expected, sizeof(want->hash))) {
+            return 0;
+        }
     }
     if (ignore_settings && find_file(current, PROJECTION_SETTINGS_PATH))
         ++count;
@@ -2571,6 +2974,61 @@ static int same_settings(const Package *package, const Snapshot *snapshot)
            !memcmp(recorded->hash, requested->file.hash, sizeof(recorded->hash));
 }
 
+static int menu_settings_pin(Run *run, const Snapshot *snapshot, int on_disk,
+                             struct projection_settings *settings);
+
+static int package_has_menu_engine(const Package *package)
+{
+    size_t i;
+    for (i = 0; i < package->count; ++i)
+        if (!strcmp(package->files[i].file.path, MENU_ENGINE_PATH))
+            return 1;
+    return 0;
+}
+
+/* Resolve once, under the install lock. Existing and staged installations
+ * use the journal-owned receipt and never reselect from vehicle coding. */
+static int select_install_video(Run *run, Package *package, const Journal *journal, int pending)
+{
+    const Snapshot *target = pending ? &journal->pending : &journal->current;
+    const char *requested = run->video;
+    int record_selection = 0;
+    if (package_has_menu_engine(package)) {
+        if (pending || *journal->current.version) {
+            const File *installed_settings = find_file(target, PROJECTION_SETTINGS_PATH);
+            if (installed_settings && run->settings_path) {
+                if (!menu_settings_pin(run, target, !pending, &run->settings))
+                    return 0;
+                requested = menu_video_id(run->settings.active_video_profile);
+            } else {
+                requested = NULL;
+            }
+        } else if (run->settings_path) {
+            run->settings.video_source = PROJECTION_VIDEO_CONFIG;
+            record_selection = 1;
+        }
+    }
+    if (!select_video(run, package, target, requested))
+        return 0;
+    if (record_selection) {
+        const char *selected = menu_video_id(package->active_video_profile);
+        if (!selected)
+            return error(run, "MENU_PROFILE_UNAVAILABLE", PROJECTION_SETTINGS_PATH);
+        const char *reason = requested && strcmp(requested, "auto") ? "explicit_config" : "package_default";
+        fprintf(stderr, "aid_profile_selection profile=%s source=config coding=unknown reason=%s\n",
+                selected, reason);
+    }
+    return 1;
+}
+
+static int menu_apply_same_boot(Run *run, const Journal *journal);
+
+static int finish_applied_boot(Run *run, Journal *journal)
+{
+    clear_apply(journal);
+    return persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH);
+}
+
 static int act_locked(Run *run, Package *package, Journal *journal)
 {
     char path[PATH_MAX];
@@ -2580,12 +3038,30 @@ static int act_locked(Run *run, Package *package, Journal *journal)
         return error(run, "INVALID_STATE", STATE_PATH);
     if (!state && strcmp(run->action, "install"))
         return error(run, "STATE_JOURNAL_MISSING", STATE_PATH);
+    if (menu_operation(journal->operation) && strcmp(run->action, "uninstall")) {
+        /* The SD entry already treats this status as eligible for
+         * two-phase removal. Uninstall retains both ownership snapshots. */
+        return error(run, !strcmp(run->action, "status") ? "TRANSACTION_PENDING" :
+                     "MENU_TRANSACTION_PENDING", STATE_PATH);
+    }
     if (state && strcmp(package->profile, journal->profile) != 0)
         return error(run, "PROFILE_MISMATCH", STATE_PATH);
     /* A journal rename can be visible even when its directory sync failed.
      * Recover, report and discard backups only after that sync succeeds. */
     if (state && !sync_directory(run->state))
         return error(run, "STATE_WRITE", STATE_PATH);
+    if (journal->apply_intent != NO_APPLY) {
+        if (menu_apply_same_boot(run, journal) != 0)
+            return error(run, !strcmp(run->action, "status") ? "TRANSACTION_PENDING" :
+                         "MENU_TRANSACTION_PENDING", STATE_PATH);
+        if (journal->apply_intent == APPLIED_WAITING_REBOOT &&
+            strcmp(run->action, "uninstall") && strcmp(run->action, "status")) {
+            struct projection_settings settings;
+            if (!menu_settings_pin(run, &journal->current, 1, &settings) ||
+                !menu_video_id(settings.active_video_profile) || !finish_applied_boot(run, journal))
+                return 0;
+        }
+    }
     if (*journal->guard_path && strcmp(journal->guard_path, package->guard_path))
         return error(run, "RUNTIME_GUARD_PATH_MISMATCH", STATE_PATH);
     if (bind_guard && journal->operation != NONE)
@@ -2644,20 +3120,20 @@ static int act_locked(Run *run, Package *package, Journal *journal)
         if (journal->operation != NONE) {
             if ((journal->operation == INSTALL || journal->operation == UPDATE) &&
                 !strcmp(package->version, journal->pending.version)) {
-                if (!select_video(run, package, &journal->pending, run->video))
+                if (!select_install_video(run, package, journal, 1))
                     return 0;
                 if (strcmp(package->alternate_video, journal->pending.alternate_video))
                     return error(run, "VIDEO_PROFILE_TRANSACTION_PENDING", STATE_PATH);
                 if (!same_settings(package, &journal->pending))
                     return error(run, "SETTINGS_TRANSACTION_PENDING", PROJECTION_SETTINGS_PATH);
-                if (run->settings_path && !same_declared_snapshot(package, &journal->pending, 0))
+                if (run->settings_path && !same_declared_snapshot(run, package, &journal->pending, 0))
                     return error(run, "SETTINGS_TRANSACTION_PACKAGE_MISMATCH", STATE_PATH);
                 strcpy(run->version, journal->pending.version);
-                return execute(run, journal);
+                return execute(run, journal, 0);
             }
             return error(run, "TRANSACTION_PENDING", STATE_PATH);
         }
-        if (!select_video(run, package, &journal->current, run->video))
+        if (!select_install_video(run, package, journal, 0))
             return 0;
         if (!strcmp(journal->current.version, package->version)) {
             if (strcmp(package->alternate_video, journal->current.alternate_video))
@@ -2669,7 +3145,7 @@ static int act_locked(Run *run, Package *package, Journal *journal)
                 return installed(run, &journal->current) &&
                        (!bind_guard || persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH));
             }
-            if (!same_declared_snapshot(package, &journal->current, 1))
+            if (!same_declared_snapshot(run, package, &journal->current, 1))
                 return error(run, "SETTINGS_UPDATE_PACKAGE_MISMATCH", PROJECTION_SETTINGS_PATH);
             if (!installed(run, &journal->current))
                 return 0;
@@ -2691,19 +3167,19 @@ static int act_locked(Run *run, Package *package, Journal *journal)
         if (!stage_install(run, package, journal, settings_only) ||
             !prepare(run, journal, operation, settings_only ? PROJECTION_SETTINGS_PATH : NULL))
             return 0;
-        return execute(run, journal);
+        return execute(run, journal, 0);
     }
     if (!strcmp(run->action, "uninstall"))
         return uninstall(run, journal);
     if (journal->defer != NO_DEFER)
         return error(run, "TRANSACTION_PENDING", STATE_PATH);
     if (journal->operation == ROLLBACK || journal->operation == CANCEL)
-        return execute(run, journal);
+        return execute(run, journal, 0);
     if (journal->operation != NONE) {
         if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->current) ||
             !prepare(run, journal, CANCEL, NULL))
             return 0;
-        return execute(run, journal);
+        return execute(run, journal, 0);
     }
     if (!*journal->previous.version)
         return error(run, "NO_PREVIOUS_VERSION", STATE_PATH);
@@ -2711,9 +3187,30 @@ static int act_locked(Run *run, Package *package, Journal *journal)
     if (!check_blobs(run, &journal->base) || !check_blobs(run, &journal->pending) ||
         !prepare(run, journal, ROLLBACK, NULL))
         return 0;
-    return execute(run, journal);
+    return execute(run, journal, 0);
 }
 
+
+/* The menu can change active settings and geometry during an unattended boot.
+ * Bind the read-only capture receipt to the complete package declarations
+ * and the first-install backup identity across those menu changes. */
+static int menu_diagnostic_fingerprint(Run *run, Package *package, Journal *journal, unsigned char hash[32])
+{
+    char domain[] = "MST2_MENU_DIAG_READY_V1";
+    Codec codec = {malloc(JOURNAL_LIMIT), 0, JOURNAL_LIMIT, 1, 0};
+    if (!codec.data)
+        return error(run, "OUT_OF_MEMORY", STATE_PATH);
+    codec_bytes(&codec, domain, sizeof(domain));
+    codec_bytes(&codec, package->profile_hash, sizeof(package->profile_hash));
+    codec_string(&codec, journal->profile, sizeof(journal->profile));
+    codec_string(&codec, journal->guard_path, sizeof(journal->guard_path));
+    codec_string(&codec, journal->current.version, sizeof(journal->current.version));
+    codec_snapshot(&codec, &journal->base, 0);
+    if (!codec.failed)
+        hash_bytes(codec.data, codec.pos, hash);
+    free(codec.data);
+    return !codec.failed || error(run, "INVALID_STATE", STATE_PATH);
+}
 
 /* Match declarations in the validated journal. A match says nothing about
  * device identity, deployed file contents, or backup and payload integrity. */
@@ -2733,12 +3230,15 @@ static int diagnostic_state(Run *run, Package *package, Journal *journal)
         run->status = "NOT_INSTALLED";
         return 1;
     }
-    if (!select_video(run, package, &journal->current, run->video))
+    int menu_package = package_has_menu_engine(package);
+    if (!select_video(run, package, &journal->current, menu_package ? NULL : run->video))
         return 0;
     if (strcmp(package->guard_path, journal->guard_path) ||
-        !same_declared_snapshot(package, &journal->current, !run->settings_path))
+        !same_declared_snapshot(run, package, &journal->current, menu_package || !run->settings_path))
         return error(run, "METADATA_MISMATCH", STATE_PATH);
     if (inspect_runtime_guard(run, journal->guard_path, NULL, path) == GUARD_ERROR)
+        return 0;
+    if (menu_package && !menu_diagnostic_fingerprint(run, package, journal, fingerprint))
         return 0;
     hex_digest(run->state_sha256, fingerprint);
     run->status = "DIAGNOSTIC_STATE_ONLY";
@@ -2793,6 +3293,405 @@ static int run_action(Run *run, Package *package, Journal *journal)
     }
     close(lock);
     return ok;
+}
+
+static const char *menu_video_id(int profile)
+{
+    return profile == 1 ? "aid-10" : profile == 2 ? "aid-12" : NULL;
+}
+
+static int menu_dispatch_path(const char *path)
+{
+    return !strcmp(path, MENU_AA_LAUNCHER) || !strcmp(path, MENU_MOST_LAUNCHER);
+}
+
+static int menu_pin(const File *file)
+{
+    return file && file->kind == REGULAR && !file->mutable && !(file->mode & 07022);
+}
+
+static int menu_owner(Run *run, const Journal *journal)
+{
+    char path[PATH_MAX];
+    const File *engine = find_file(&journal->current, MENU_ENGINE_PATH);
+    const File *marker = find_file(&journal->current, MENU_MARKER_PATH);
+    if (!*journal->current.version || journal->defer != NO_DEFER ||
+        !menu_pin(engine) || !menu_pin(marker) || !(engine->mode & 0100) ||
+        !match_file(run, engine) || !match_file(run, marker))
+        return error(run, "MENU_OWNERSHIP", MENU_BANK_PATH);
+    if (inspect_runtime_guard(run, journal->guard_path, NULL, path) != GUARD_ABSENT)
+        return error(run, "MENU_DISABLED", journal->guard_path);
+    return 1;
+}
+
+static int menu_text(const char *text, size_t *length)
+{
+    size_t i;
+    for (i = 0; i < PROJECTION_SETTINGS_SERIALIZED_SIZE && text[i]; ++i) {
+        unsigned char byte = (unsigned char)text[i];
+        if ((byte < 0x20 && byte != '\n') || byte > 0x7e)
+            return 0;
+    }
+    *length = i;
+    return i && i < PROJECTION_SETTINGS_SERIALIZED_SIZE;
+}
+
+static int menu_settings_pin(Run *run, const Snapshot *snapshot, int on_disk,
+                             struct projection_settings *settings)
+{
+    char path[PATH_MAX], data[PROJECTION_SETTINGS_SERIALIZED_SIZE];
+    unsigned char hash[32];
+    size_t n;
+    const File *pin = find_file(snapshot, PROJECTION_SETTINGS_PATH);
+    if (!menu_pin(pin))
+        return error(run, "MENU_SETTINGS_OWNERSHIP", PROJECTION_SETTINGS_PATH);
+    if (on_disk) {
+        if (!match_file(run, pin) || !join(path, run->root, pin->path))
+            return error(run, "MENU_SETTINGS_OWNERSHIP", PROJECTION_SETTINGS_PATH);
+    } else if (!blob_path(path, run, pin->hash)) {
+        return error(run, "MENU_SETTINGS_OWNERSHIP", PROJECTION_SETTINGS_PATH);
+    }
+    if (!read_limited(path, data, sizeof(data) - 1u, &n) || !n || memchr(data, 0, n))
+        return error(run, "MENU_SETTINGS_INVALID", PROJECTION_SETTINGS_PATH);
+    hash_bytes(data, n, hash);
+    data[n] = '\0';
+    if (memcmp(hash, pin->hash, sizeof(hash)) ||
+        projection_settings_parse(data, settings, NULL, NULL, NULL, 0))
+        return error(run, "MENU_SETTINGS_INVALID", PROJECTION_SETTINGS_PATH);
+    return 1;
+}
+
+static const File *menu_asset(const Snapshot *snapshot, const char *video,
+                              const char *target, char source[PATH_FIELD])
+{
+    int n = snprintf(source, PATH_FIELD, "%s/%s%s", MENU_BANK_PATH, video, target);
+    return n > 0 && n < PATH_FIELD ? find_file(snapshot, source) : NULL;
+}
+
+static int menu_cohort(Run *run, Journal *journal, int after, int stage, int check_files)
+{
+    const char *video = menu_video_id(after);
+    size_t i;
+    if (!video)
+        return error(run, "MENU_PROFILE_UNAVAILABLE", PROJECTION_SETTINGS_PATH);
+    for (i = 0; i < sizeof(variant_paths) / sizeof(variant_paths[0]); ++i) {
+        char source[PATH_FIELD], path[PATH_MAX];
+        Content content;
+        const char *target = variant_paths[i];
+        const File *current = find_file(&journal->current, target);
+        const File *next = find_file(&journal->pending, target);
+        if (!current && !strcmp(target, CARPLAY_HOOK_PATH))
+            continue;
+        const File *asset = menu_asset(&journal->current, video, target, source);
+        if (!menu_pin(current) || !menu_pin(next) || !menu_pin(asset) ||
+            asset->mode != next->mode || (check_files && !match_file(run, asset)))
+            return error(run, "MENU_VARIANT_INTEGRITY", asset ? source : target);
+        /* Startup can enter through either installed dispatcher. Leave its
+         * executable in place while it waits for this transaction to commit. */
+        if (menu_dispatch_path(target)) {
+            if (check_files && !match_file(run, current))
+                return error(run, "MENU_DISPATCH_INTEGRITY", target);
+            continue;
+        }
+        if (stage) {
+            if (!join(path, run->root, source) || !stage_blob(run, path, &content, 0, asset->hash))
+                return error(run, "MENU_VARIANT_STAGE", source);
+            memcpy(journal->pending.files[next - journal->pending.files].hash, asset->hash, 32);
+        } else if (memcmp(next->hash, asset->hash, 32)) {
+            return error(run, "MENU_VARIANT_INTEGRITY", target);
+        }
+    }
+    return 1;
+}
+
+static int menu_ram_marker(const struct stat *status)
+{
+    /* QNX shmem also counts open references in st_nlink. The persistent
+     * journal and locks still require an ordinary single-link file. */
+#ifdef __QNXNTO__
+    int links = status->st_nlink > 0;
+#else
+    int links = status->st_nlink == 1;
+#endif
+    return links && S_ISREG(status->st_mode) && (status->st_mode & 07777) == 0600 &&
+           status->st_uid == geteuid() && status->st_size == 0;
+}
+
+static int menu_boot_marker(Run *run, const Journal *journal, int create)
+{
+    struct stat status, opened;
+    char relative[PATH_FIELD], path[PATH_MAX];
+    int fd, ok;
+    int n = snprintf(relative, sizeof(relative), "%s%s", MENU_RAM_MARKER, journal->transaction);
+    if (n <= 0 || (size_t)n >= sizeof(relative) ||
+        parents(run->root, relative, NULL, 0) != 1 || !join(path, run->root, relative))
+        return -1;
+    if (create) {
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0) {
+            ok = fstat(fd, &opened) == 0 && lstat(path, &status) == 0 &&
+                 same_snapshot(&opened, &status) && menu_ram_marker(&opened) && menu_ram_marker(&status);
+            return close(fd) == 0 && ok ? 1 : -1;
+        }
+        return -1;
+    }
+    if (lstat(path, &status) < 0)
+        return !create && errno == ENOENT ? 0 : -1;
+    return menu_ram_marker(&status) ? 1 : -1;
+}
+
+/* Validate the entire allowed delta, including recorded touches, before
+ * exposing a pending transaction to boot replay or cancellation. */
+static int menu_valid_delta(Run *run, Journal *journal, int check_files)
+{
+    const Snapshot *current = &journal->current, *next = &journal->pending;
+    struct projection_settings before, after;
+    size_t i;
+    int changed_settings = 0;
+    if (strcmp(current->version, next->version) || current->count != next->count ||
+        current->n_dirs != next->n_dirs ||
+        !menu_settings_pin(run, current, 0, &before) || !menu_settings_pin(run, next, 0, &after) ||
+        !menu_video_id(before.active_video_profile) || !menu_video_id(after.active_video_profile))
+        return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    int geometry = before.active_video_profile != after.active_video_profile;
+    if (journal->restart == RESTART_STAGED &&
+        (!geometry || after.active_video_profile != journal->restart_target))
+        return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    const char *alternate = geometry ?
+        (after.active_video_profile == 1 ? "" : "aid-12") : current->alternate_video;
+    if (strcmp(next->alternate_video, alternate))
+        return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    for (i = 0; i < current->n_dirs; ++i)
+        if (strcmp(current->dirs[i].path, next->dirs[i].path) || current->dirs[i].mode != next->dirs[i].mode)
+            return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    for (i = 0; i < journal->base.count; ++i)
+        if (journal->deactivate[i] ||
+            (journal->touched[i] && !find_file(current, journal->base.files[i].path)))
+            return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    for (i = 0; i < current->count; ++i) {
+        const File *old = &current->files[i], *new = &next->files[i];
+        const File *base = find_file(&journal->base, old->path);
+        int differs = memcmp(old->hash, new->hash, 32) != 0;
+        int settings = !strcmp(old->path, PROJECTION_SETTINGS_PATH);
+        if (strcmp(old->path, new->path) || strcmp(old->link, new->link) ||
+            old->kind != new->kind || old->mode != new->mode || old->uid != new->uid ||
+            old->gid != new->gid || old->mutable != new->mutable || old->deactivate != new->deactivate ||
+            (base && journal->touched[base - journal->base.files] != differs) ||
+            (differs && (!base || !menu_pin(old) || (!settings &&
+                (!geometry || !variant_path(old->path) || menu_dispatch_path(old->path))))))
+            return error(run, "MENU_TRANSACTION_INVALID", old->path);
+        if (settings) changed_settings = differs;
+    }
+    if (!changed_settings)
+        return error(run, "MENU_TRANSACTION_INVALID", STATE_PATH);
+    return !geometry || menu_cohort(run, journal, after.active_video_profile, 0, check_files);
+}
+
+static int menu_stage(Run *run, Journal *journal, const char *expected, const char *proposed)
+{
+    struct projection_settings current, desired;
+    char input[PROJECTION_SETTINGS_SERIALIZED_SIZE];
+    size_t n, old_n, i;
+    unsigned char hash[32];
+    const File *pin = find_file(&journal->current, PROJECTION_SETTINGS_PATH);
+    if (journal->operation != NONE || journal->restart != NO_RESTART ||
+        (journal->apply_intent == APPLIED_WAITING_REBOOT && menu_apply_same_boot(run, journal) != 0))
+        return error(run, "MENU_TRANSACTION_PENDING", STATE_PATH);
+    if (!menu_text(expected, &old_n) || !menu_text(proposed, &n) ||
+        !menu_settings_pin(run, &journal->current, 1, &current) ||
+        !menu_video_id(current.active_video_profile))
+        return error(run, "MENU_SETTINGS_INVALID", PROJECTION_SETTINGS_PATH);
+    hash_bytes(expected, old_n, hash);
+    if (memcmp(hash, pin->hash, 32))
+        return error(run, "MENU_SETTINGS_CHANGED", PROJECTION_SETTINGS_PATH);
+    memcpy(input, proposed, n + 1u);
+    if (projection_settings_parse(input, &desired, NULL, NULL, NULL, 0) ||
+        !menu_video_id(desired.active_video_profile))
+        return error(run, "MENU_SETTINGS_INVALID", PROJECTION_SETTINGS_PATH);
+    int length = projection_settings_serialize(&desired, input, sizeof(input));
+    if (length < 0 || (size_t)length != n || memcmp(input, proposed, n))
+        return error(run, "MENU_SETTINGS_NOT_CANONICAL", PROJECTION_SETTINGS_PATH);
+    if (!installed(run, &journal->current) || !check_blobs(run, &journal->base) ||
+        !check_blobs(run, &journal->current))
+        return 0;
+    desired.video_source = desired.active_video_profile == current.active_video_profile ?
+                           current.video_source : PROJECTION_VIDEO_MANUAL;
+    desired.video_coding = current.video_coding;
+    length = projection_settings_serialize(&desired, input, sizeof(input));
+    if (length < 0)
+        return error(run, "MENU_SETTINGS_INVALID", PROJECTION_SETTINGS_PATH);
+    n = (size_t)length;
+    hash_bytes(input, n, hash);
+    if (!memcmp(hash, pin->hash, 32))
+        return 1;
+    journal->pending = journal->current;
+    memcpy(journal->pending.files[pin - journal->current.files].hash, hash, 32);
+    if (desired.active_video_profile != current.active_video_profile) {
+        strcpy(journal->pending.alternate_video, desired.active_video_profile == 2 ? "aid-12" : "");
+        if (!menu_cohort(run, journal, desired.active_video_profile, 1, 1))
+            return 0;
+    }
+    if (!stage_generated_file(run, hash, input, n))
+        return error(run, "MENU_SETTINGS_STAGE", PROJECTION_SETTINGS_PATH);
+    for (i = 0; i < journal->base.count; ++i) {
+        const File *old = find_file(&journal->current, journal->base.files[i].path);
+        const File *new = find_file(&journal->pending, journal->base.files[i].path);
+        journal->touched[i] = old && new && memcmp(old->hash, new->hash, 32) != 0;
+    }
+    if (!menu_valid_delta(run, journal, 0) || !new_transaction(run, journal))
+        return 0;
+    if (menu_boot_marker(run, journal, 1) != 1)
+        return error(run, "MENU_BOOT_MARKER", MENU_RAM_MARKER);
+    journal->operation = CONFIGURE;
+    /* Retire a completed cold receipt in the same journal write as the
+     * next Save. A boot admission never depends on writing that receipt. */
+    clear_apply(journal);
+    return persist(run, journal) || error(run, "STATE_WRITE", STATE_PATH);
+}
+
+static int menu_boot(Run *run, Journal *journal, const char *expect, const char *launcher,
+                     int status_only)
+{
+    struct projection_settings settings;
+    int preapplied = journal->apply_intent == APPLIED_WAITING_REBOOT;
+    int preapply_same_boot = 0;
+    if (journal->operation != NONE && !menu_operation(journal->operation)) {
+        error(run, "TRANSACTION_PENDING", STATE_PATH);
+        return 1;
+    }
+    if (journal->apply_intent != NO_APPLY) {
+        preapply_same_boot = menu_apply_same_boot(run, journal);
+        if (preapply_same_boot < 0) {
+            error(run, "MENU_BOOT_MARKER", MENU_RAM_MARKER);
+            return 1;
+        }
+        /* The held, originating boot cannot admit a new mod process,
+         * including when file application was interrupted. */
+        if (preapply_same_boot && !status_only)
+            return MENU_APPLY_RECOVERY;
+    }
+    if (menu_operation(journal->operation)) {
+        int same_boot = status_only ? 1 : menu_boot_marker(run, journal, 0);
+        if (same_boot < 0) {
+            error(run, "MENU_BOOT_MARKER", MENU_RAM_MARKER);
+            return 1;
+        }
+        if (!menu_valid_delta(run, journal, !same_boot))
+            return 1;
+        if (status_only)
+            return journal->apply_intent == APPLY_IN_PROGRESS ? MENU_APPLY_RECOVERY : 10;
+        if (!same_boot) {
+            if (!sync_directory(run->state)) {
+                error(run, "STATE_WRITE", STATE_PATH);
+                return 1;
+            }
+            if (!execute(run, journal, 0)) {
+                if (journal->operation != CONFIGURE)
+                    return 1;
+                clear_restart(journal);
+                journal->operation = CONFIGURE_CANCEL;
+                if (!persist(run, journal) || !execute(run, journal, 0))
+                    return 1;
+            }
+        }
+    }
+    if (!menu_settings_pin(run, &journal->current, 1, &settings))
+        return 1;
+    const char *actual = menu_video_id(settings.active_video_profile);
+    if (!actual)
+        return 1;
+    if (status_only)
+        return preapplied && preapply_same_boot ? 12 : 0;
+    /* A complete receipt in a fresh boot needs no journal write. The
+     * cohort was already verified before reboot, and the settings pin
+     * has just been checked. The next mutation can retire the receipt. */
+    /* Older releases could leave a second-reboot intent after applying
+     * the cohort. Verify that installed state and retire the intent. */
+    if (journal->restart >= RESTART_READY) {
+        if (settings.active_video_profile != journal->restart_target ||
+            !installed(run, &journal->current))
+            return 1;
+        clear_restart(journal);
+        if (!persist(run, journal)) {
+            error(run, "STATE_WRITE", STATE_PATH);
+            return 1;
+        }
+    }
+    if (!strcmp(expect, "any") || !strcmp(expect, actual))
+        return 0;
+    if (launcher) {
+        char path[PATH_FIELD];
+        const File *asset = menu_asset(&journal->current, actual, launcher, path);
+        if (!menu_pin(asset) || !(asset->mode & 0100) || !match_file(run, asset)) {
+            error(run, "MENU_DISPATCH_INTEGRITY", asset ? path : launcher);
+            return 1;
+        }
+    }
+    return 10;
+}
+
+#include "menu_reboot_handoff.h"
+
+static int menu_entry(int argc, char **argv)
+{
+    int configure = !strcmp(argv[1], "--menu-configure");
+    int status_only = !strcmp(argv[1], "--menu-status");
+    int restart_status = !strcmp(argv[1], "--menu-reboot-status");
+    int restart_claim = !strcmp(argv[1], "--menu-reboot-claim");
+    int handoff = !strcmp(argv[1], "--menu-reboot-hold") || !strcmp(argv[1], "--menu-reboot-apply") ||
+                  !strcmp(argv[1], "--menu-reboot-reserve") || !strcmp(argv[1], "--menu-reboot-abort");
+    int restart = restart_status || restart_claim;
+    int boot = !configure && !status_only && !restart && !handoff;
+    if ((handoff && (argc != 4 || (strcmp(argv[2], "1") && strcmp(argv[2], "2")))) ||
+        (configure && argc != 4) || ((status_only || restart) && argc != 2) ||
+        (boot && ((argc != 3 && argc != 4) ||
+                  (strcmp(argv[2], "aid-10") && strcmp(argv[2], "aid-12") && strcmp(argv[2], "any")) ||
+                  (argc == 4 && (!menu_dispatch_path(argv[3]) || !strcmp(argv[2], "any"))))))
+        return 2;
+    Run run = {.action = argv[1], .metadata_only = status_only,
+               .menu_boot_lock = !status_only};
+    const char *root = "/";
+#ifdef MST2_MENU_FIXTURE_ROOT
+    if (getenv("MST2_MENU_FIXTURE_ROOT"))
+        root = getenv("MST2_MENU_FIXTURE_ROOT");
+#endif
+    Journal *journal = calloc(1, sizeof(*journal));
+    int code = 1, lock = -1;
+    umask(0);
+    if (!journal || !realpath(root, run.root) || directory(run.root) != 1 ||
+        !join(run.state, run.root, STATE_PATH) || !join(run.retired, run.root, RETIRED_PATH) ||
+        !join(run.cleanup, run.root, CLEANUP_PATH))
+        goto done;
+    lock = lock_state(&run, NULL, journal, 0);
+    if (lock < 0) {
+        if (run.error && !strcmp(run.error, "MENU_LOCK_BUSY")) code = 11;
+        else if (lock == -2 && restart) code = 0;
+        goto done;
+    }
+    if (load_journal(run.state, journal, NULL) != 1)
+        goto done;
+    if (restart) { /* Compatibility probes have no active second-reboot intent. */
+        code = 0;
+        goto done;
+    }
+    if (!menu_owner(&run, journal))
+        goto done;
+    if (handoff)
+        code = menu_reboot_handoff(&run, journal, argv[1], argv[2], argv[3]);
+    else if (configure)
+        code = !menu_stage(&run, journal, argv[2], argv[3]);
+    else
+        code = menu_boot(&run, journal, status_only ? NULL : argv[2],
+                         boot && argc == 4 ? argv[3] : NULL, status_only);
+done:
+    if (handoff && argc == 4 && journal)
+        menu_reboot_diagnostic(&run, journal, argv[1], argv[2], argv[3], code);
+    if (lock >= 0)
+        close(lock);
+    if ((code == 1 || code == MENU_APPLY_RECOVERY) && run.error)
+        fprintf(stderr, "%s: %s\n", run.error, run.error_path);
+    free(journal);
+    return code;
 }
 
 static void quote(char **output, const char *value)
@@ -2869,6 +3768,9 @@ static int options(Run *run, int argc, char **argv, const char **root, const cha
         {"--action", &run->action}, {"--result", &run->result}, {"--log", &run->log},
         {"--profile", &run->requested}, {"--release", &run->release},
         {"--defer-uninstall", &run->defer}, {"--video-profile", &run->video},
+#ifdef MST2_SD_SHARED_PAYLOADS
+        {"--shared-payloads", &run->shared_manifest},
+#endif
         {"--settings", &run->settings_path}
     };
     for (i = 1; i < argc; i += 2) {
@@ -2900,10 +3802,21 @@ int main(int argc, char **argv)
     Package *package;
     Journal *journal;
     int ok = 0;
+    if (argc > 1 && (!strcmp(argv[1], "--menu-boot") || !strcmp(argv[1], "--menu-configure") ||
+                    !strcmp(argv[1], "--menu-status") || !strcmp(argv[1], "--menu-reboot-status") ||
+                    !strcmp(argv[1], "--menu-reboot-claim") ||
+         !strcmp(argv[1], "--menu-reboot-hold") || !strcmp(argv[1], "--menu-reboot-apply") ||
+         !strcmp(argv[1], "--menu-reboot-reserve") ||
+         !strcmp(argv[1], "--menu-reboot-abort")))
+        return menu_entry(argc, argv);
     if (!options(&run, argc, argv, &root, &package_path)) {
         fputs("usage: installer-engine --package DIR --root ROOT "
               "--action install|uninstall|rollback|status|diagnostic-state --result FILE --log FILE "
-              "[--profile ID] [--video-profile auto|ID] [--release FILE] [--defer-uninstall true] [--settings FILE]\n"
+              "[--profile ID] [--video-profile auto|ID] [--release FILE] [--defer-uninstall true] [--settings FILE]"
+#ifdef MST2_SD_SHARED_PAYLOADS
+              " [--shared-payloads ABS_SD_ROOT/shared/payloads.json]"
+#endif
+              "\n"
               "       --identity FILE is required except for diagnostic-state\n", stderr);
         return 2;
     }

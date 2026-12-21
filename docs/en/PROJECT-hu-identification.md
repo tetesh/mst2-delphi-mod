@@ -10,20 +10,6 @@ Open the software version information on the head unit. Hold **MENU** to enter t
 
 The installed software class and region may differ from the original configuration after conversion. Read the factory Variant from the board report.
 
-<a id="firmware-versions"></a>
-
-## Firmware release order and project recommendation
-
-For the European Delphi MST2 Volkswagen software branch covered here, the MU releases run from oldest to newest in this order:
-
-`0842 → 0867 → 0870 → 0890 → 0891 → 0876 → 0879 → 0883`
-
-MU numbers do not increase chronologically: for example, `0891` is older than `0879` and `0883`.
-
-- **MU0879 is the project's recommended, most stable version.**
-- **MU0883 is the latest version in this sequence, but it has some issues.** The latest version is not the project's default recommendation.
-- **The project currently supports only MU0879 and MU0883**, and only in the configurations listed in the [compatibility matrix](PROJECT-compatibility-matrix.md). A matching MU alone is insufficient: the full train, software class, factory Variant and region must also match. Earlier MU releases in this sequence are unsupported.
-
 ## 2. Factory Variant and installed software from the activator SD card
 
 Open `backup/device_info.txt` and `log.txt` on the Congo and Duke activator SD card. The fields may be distributed differently between files depending on the activator version; identify them by their field names.
@@ -39,13 +25,29 @@ Open `backup/device_info.txt` and `log.txt` on the Congo and Duke activator SD c
 
 This example identifies an original **NAR, Variant 17264** head unit running **EU, STD2 Plus, MU0883** software. These fields were read from a report captured after the NAR → EU conversion. A pre-conversion report was not needed to identify the Variant in this case. The IPL remains `STD2Plus_NAR_VW`, while the other components listed in the report are `STD2Plus_EU_VW`.
 
-**Variant, software class and MU are separate characteristics.** These fields contain no separate numeric “firmware Variant”. An EU train does not establish that the head unit was originally European.
+The numeric Software Variant comes from `[common]` in the factory release's `STD2Plus_EU_VW/metainfo2.txt`. Both EU STD2Plus MU0879 and MU0883 declare `17263`. In the converted NAR to EU example, the board's Factory Variant is `17264` and the installed software package's Variant is `17263`.
+
+The [mod menu](PROJECT-mod-menu.md) identifies Software Variant by matching the observed train, MU and `EXTBIN_APPS` partition type to a known factory release. The `version.txt` string `ZR_BASE4_STD2Plus_EU_VW_AP_20191212_SOP4.1` identifies the application build and helps identify its software class. The separate Factory Variant field shows the numeric observation read from the board report when the mod was installed.
 
 ## 3. Match the data to the matrix
 
 Find the row in the [compatibility matrix](PROJECT-compatibility-matrix.md) matching the factory Variant, factory region, installed software class, region and version. Then open the result for your mod version and check the AID model and tested scenarios.
 
 The listed **STD2 Plus** configurations support Android Auto and have CarPlay-enabled builds. Select the profile using the same HU identity for either protocol. STD2 Standard and STD2 Nav remain outside the supported configurations. [CarPlay availability and tests](PROJECT-carplay.md)
+
+<a id="firmware-versions"></a>
+
+## Firmware release order and project recommendation
+
+For the European Delphi MST2 Volkswagen software branch covered here, the MU releases run from oldest to newest in this order:
+
+`0842 → 0867 → 0870 → 0890 → 0891 → 0876 → 0879 → 0883`
+
+MU numbers do not increase chronologically: for example, `0891` is older than `0879` and `0883`.
+
+- **MU0879 is the project's recommended, most stable version.**
+- **MU0883 is the latest version in this sequence, but it has some issues.** The latest version is not the project's default recommendation.
+- **The project currently supports only MU0879 and MU0883**, and only in the configurations listed in the [compatibility matrix](PROJECT-compatibility-matrix.md). A matching MU alone is insufficient: the full train, software class, factory Variant and region must also match. Earlier MU releases in this sequence are unsupported.
 
 ## Verified combination
 

@@ -1,6 +1,6 @@
 # What changed in 0.0.6
 
-0.0.6 makes map updates more regular for the 10-inch AID, improves wake and session recovery, and adds timing diagnostics for Android Auto video. [Compatibility matrix](PROJECT-compatibility-matrix.md) · [Validation records](PROJECT-validation-summary.md)
+0.0.6 makes map updates more regular for the 10.25-inch AID, improves wake and session recovery, and adds timing diagnostics for Android Auto video. [Compatibility matrix](PROJECT-compatibility-matrix.md) · [Validation records](PROJECT-validation-summary.md)
 
 ## Head units and video profiles
 

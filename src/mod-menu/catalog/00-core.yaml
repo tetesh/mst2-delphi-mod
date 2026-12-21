@@ -1,0 +1,211 @@
+{
+  "root": {
+    "title": "page.root",
+    "items": [
+      [
+        "setting.active_profile",
+        "choice",
+        "settings.active_video_profile",
+        {
+          "group": "settings",
+          "description": "short.active_profile"
+        }
+      ],
+      [
+        "page.projection",
+        "page",
+        "projection",
+        {
+          "group": "settings"
+        }
+      ],
+      [
+        "page.hu_settings",
+        "page",
+        "hu-settings",
+        {
+          "group": "settings"
+        }
+      ],
+      [
+        "page.identity",
+        "page",
+        "identity",
+        {
+          "group": "information"
+        }
+      ],
+      [
+        "page.installed",
+        "page",
+        "installed",
+        {
+          "group": "information"
+        }
+      ],
+      [
+        "page.service",
+        "page",
+        "service",
+        {
+          "group": "information"
+        }
+      ]
+    ]
+  },
+  "hu-settings": {
+    "title": "page.hu_settings",
+    "items": [
+      [
+        "ui.hu_empty",
+        "info",
+        "ui.hu_empty"
+      ]
+    ]
+  },
+  "identity": {
+    "title": "page.identity",
+    "items": [
+      [
+        "identity.software_variant",
+        "value",
+        "identity.software_variant"
+      ],
+      [
+        "identity.firmware_train",
+        "value",
+        "identity.firmware_train"
+      ],
+      [
+        "identity.mu_version",
+        "value",
+        "identity.mu_version"
+      ],
+      [
+        "identity.factory_variant_id",
+        "value",
+        "identity.factory_variant_id"
+      ],
+      [
+        "identity.variant_class",
+        "value",
+        "identity.variant_class"
+      ],
+      [
+        "identity.hw_version",
+        "value",
+        "identity.hw_version"
+      ],
+      [
+        "identity.part_number",
+        "value",
+        "identity.part_number"
+      ],
+      [
+        "identity.hmi_version",
+        "value",
+        "identity.hmi_version"
+      ],
+      [
+        "identity.skin_id",
+        "value",
+        "identity.skin_id"
+      ]
+    ]
+  },
+  "installed": {
+    "title": "page.installed",
+    "items": [
+      [
+        "installed.profile_name",
+        "value",
+        "installed.profile_name"
+      ],
+      [
+        "installed.profile",
+        "value",
+        "installed.profile"
+      ],
+      [
+        "installed.version",
+        "value",
+        "installed.version"
+      ]
+    ]
+  },
+  "service": {
+    "title": "page.service",
+    "items": [
+      ["page.service_projection", "page", "service-projection", {"description": "short.service_projection"}],
+      ["page.service_failure", "page", "service-failure", {"description": "short.service_failure"}]
+    ]
+  },
+  "service-projection": {
+    "title": "page.service_projection",
+    "items": [
+      ["service.projection.phase", "value", "service.projection.phase"],
+      ["service.projection.source", "value", "service.projection.source"],
+      ["service.projection.generation", "value", "service.projection.generation"],
+      ["service.projection.blocks", "value", "service.projection.blocks"]
+    ]
+  },
+  "service-failure": {
+    "title": "page.service_failure",
+    "items": [
+      ["service.failure.reason", "value", "service.failure.reason"],
+      ["service.failure.stage", "value", "service.failure.stage"],
+      ["service.failure.generation", "value", "service.failure.generation"],
+      ["service.failure.boot", "value", "service.failure.boot"]
+    ]
+  },
+  "projection": {
+    "title": "page.projection",
+    "items": [
+      [
+        "ui.no_data",
+        "info",
+        "ui.no_data",
+        {
+          "profile": "unknown"
+        }
+      ],
+      [
+        "link.android-auto",
+        "page",
+        "aa10",
+        {
+          "profile": "aid-10"
+        }
+      ],
+      [
+        "link.android-auto",
+        "page",
+        "aa12",
+        {
+          "profile": "aid-12"
+        }
+      ],
+      [
+        "link.carplay",
+        "page",
+        "cp10",
+        {
+          "profile": "aid-10"
+        }
+      ],
+      [
+        "link.carplay",
+        "page",
+        "cp12",
+        {
+          "profile": "aid-12"
+        }
+      ],
+      [
+        "page.media",
+        "page",
+        "media"
+      ]
+    ]
+  }
+}

@@ -21,10 +21,13 @@
 #include "../src/common/aa_debug_timing.h"
 #include "../src/common/recovery_fault_file.h"
 #include "../src/common/cp111_media_diagnostic_format.h"
+#include "../src/common/tx_keyframe_format.h"
+#include "../src/video/transport/r16_ts.h"
+#include "../src/video/transport/r16_wire.h"
 
 enum {
     MIB = 1024 * 1024, PATH_CAP = 1024, SOURCE_PATH_CAP = 192,
-    NAME_CAP = 64, MAX_SOURCES = 64, MAX_READY = 64, READY_BYTES = 8192,
+    NAME_CAP = 64, MAX_SOURCES = 72, MAX_READY = 64, READY_BYTES = 8192,
     PAYLOAD_CAP = 15 * MIB, RUN_CAP = 16 * MIB, ROOT_CAP = 128 * MIB,
     MAX_RECORDS = 1024, POLL_MS = 250, STATUS_MS = 5000
 };
@@ -59,9 +62,10 @@ static const struct recovery_source *recovery_source_for(const char *path)
     return NULL;
 }
 
-enum SourceStatus { OK, MISSING, BINDING_UNAVAILABLE, READ_ERROR, OVERSIZE, UNSTABLE, RUN_LIMIT };
+enum SourceStatus { OK, MISSING, BINDING_UNAVAILABLE, READ_ERROR, OVERSIZE, UNSTABLE, RUN_LIMIT, STALE_KEYFRAME };
 static const char *const source_status[] = {
-    "ok", "missing", "binding_unavailable", "read_error", "oversize", "unstable", "run_limit"
+    "ok", "missing", "binding_unavailable", "read_error", "oversize", "unstable", "run_limit",
+    "stale_keyframe"
 };
 
 typedef struct {
@@ -75,7 +79,7 @@ typedef struct {
 typedef struct {
     char id[NAME_CAP], group[NAME_CAP], path[SOURCE_PATH_CAP];
     size_t limit, quota, used, guaranteed;
-    int debug_only, event, required, fault_trigger, final_only, has_last;
+    int debug_only, event, required, fault_trigger, final_only, whole_event, has_last;
     Sample last;
 } Source;
 
@@ -228,6 +232,12 @@ static int read_source(const Json *json, int node, Profile *profile)
         (!json_bool(json, final_only, &source->final_only) ||
          (source->final_only && (strcmp(level, "debug") || strcmp(batch, "event") ||
                                  source->required || source->fault_trigger))))
+        return 0;
+    int whole_event = json_get(json, node, "whole_event");
+    if (whole_event >= 0 &&
+        (!json_bool(json, whole_event, &source->whole_event) ||
+         (source->whole_event && (strcmp(batch, "event") || source->final_only ||
+                                  source->required || source->fault_trigger))))
         return 0;
     if (recovery && (strcmp(id, recovery->id) || strcmp(level, "basic") ||
         strcmp(batch, "event") || bound != AA_RECOVERY_FAULT_LIMIT || source->required ||
@@ -525,6 +535,41 @@ static int sealed_diagnostic_complete(const unsigned char *data, size_t bytes,
            aa_recovery_fault_crc(data, body) == expected;
 }
 
+static uint32_t timing_epoch(const Capture *capture)
+{
+    uint32_t epoch = (uint32_t)capture->start;
+    return epoch ? epoch : 1;
+}
+
+static enum SourceStatus keyframe_status(const Capture *capture, uint32_t source,
+                                         const unsigned char *data, size_t bytes)
+{
+    const size_t envelope = TX_KEYFRAME_HEADER + TX_KEYFRAME_TRAILER;
+    if (bytes < envelope + R16_TS_BLOCK_BYTES || bytes > envelope + R16_TS_MAX_BLOCKS * R16_TS_BLOCK_BYTES ||
+        (bytes - envelope) % R16_TS_BLOCK_BYTES ||
+        memcmp(data, TX_KEYFRAME_MAGIC, 4) ||
+        memcmp(data + bytes - TX_KEYFRAME_TRAILER, TX_KEYFRAME_END, TX_KEYFRAME_TRAILER) ||
+        r16_u32(data + TX_KEYFRAME_TOTAL_AT) != bytes ||
+        r16_u32(data + TX_KEYFRAME_TS_BYTES_AT) != bytes - envelope ||
+        r16_u32(data + TX_KEYFRAME_SOURCE_AT) != source)
+        return UNSTABLE;
+    const char *boot_text = capture->profile->boot;
+    uint64_t boot = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        int digit = hex_digit((unsigned char)boot_text[i]);
+        if (digit < 0)
+            return BINDING_UNAVAILABLE;
+        boot = (boot << 4) | (unsigned)digit;
+    }
+    if (!boot)
+        return BINDING_UNAVAILABLE;
+    if (!capture->options->debug || r16_u64(data + TX_KEYFRAME_BOOT_AT) != boot ||
+        r16_u32(data + TX_KEYFRAME_EPOCH_AT) != timing_epoch(capture) ||
+        r16_u64(data + TX_KEYFRAME_FIRST_RETURN_AT) / UINT64_C(1000000) < capture->start)
+        return STALE_KEYFRAME;
+    return OK;
+}
+
 static void load_sample(Capture *capture, const char *logical_path, size_t bound,
                         int tail, Sample *sample)
 {
@@ -620,6 +665,15 @@ check:
          (sample->status != OK || !sealed_diagnostic_complete(capture->buffer, sample->bytes,
               "CP111_FLOW_1\n", 2048u))))
         goto unstable;
+    if (sample->status == OK) {
+        uint32_t source = 0;
+        if (!strcmp(logical_path, "/dev/shmem/aa-permanent-native-" TX_KEYFRAME_AA_NAME))
+            source = R16_SOURCE_AA;
+        else if (!strcmp(logical_path, "/dev/shmem/aa-permanent-native-" TX_KEYFRAME_CARPLAY_NAME))
+            source = R16_SOURCE_CARPLAY;
+        if (source)
+            sample->status = keyframe_status(capture, source, capture->buffer, sample->bytes);
+    }
     goto done;
 unstable:
     sample->status = UNSTABLE;
@@ -1144,6 +1198,8 @@ static void start_index(Capture *capture)
     json_string_value(index, capture->options->mode);
     fputs(",\"boot_initial\":", index);
     json_string_value(index, capture->profile->boot[0] ? capture->profile->boot : NULL);
+    if (capture->options->debug)
+        fprintf(index, ",\"debug_epoch\":%" PRIu32, timing_epoch(capture));
     fprintf(index, ",\"start_monotonic_ms\":%" PRIu64 ",\"records\":[\n", capture->start);
 }
 
@@ -1174,7 +1230,7 @@ static int save_sample(Capture *capture, Source *source, Sample *sample,
     if (sample->bytes > cap) {
         sample->status = RUN_LIMIT;
         capture->limit_reached = 1;
-        if (source->event && cap) {
+        if (source->event && !source->whole_event && cap) {
             data += sample->bytes - cap;
             sample->source_offset += sample->bytes - cap;
             sample->bytes = cap;
@@ -1228,10 +1284,11 @@ static int capture_source(Capture *capture, size_t i, enum Phase phase, unsigned
         (phase == FAULT && !source->event && (int)i != capture->first_fault))
         return 1;
     sample.start = elapsed(capture);
-    load_sample(capture, source->path, source->limit, source->event && !source->final_only, &sample);
-    /* A writer can finish a record while the final snapshot is being read.
+    int whole = source->final_only || source->whole_event;
+    load_sample(capture, source->path, source->limit, source->event && !whole, &sample);
+    /* A writer can finish a complete record while a snapshot is being read.
        Retry an unstable snapshot without issuing a second index record. */
-    for (unsigned attempt = 0; source->final_only && sample.status == UNSTABLE && attempt < 2; ++attempt) {
+    for (unsigned attempt = 0; whole && sample.status == UNSTABLE && attempt < 2; ++attempt) {
         sample = (Sample){.start = sample.start};
         load_sample(capture, source->path, source->limit, 0, &sample);
     }
@@ -1273,6 +1330,7 @@ static int capture_batch(Capture *capture, enum Phase phase, unsigned batch)
 static int budget(Capture *capture)
 {
     size_t i, reserved = 0, ordinary = 0;
+    unsigned event_phases = capture->options->debug ? 3 : 1;
     for (i = 0; i < capture->profile->sources_count; ++i) {
         Source *source = &capture->profile->sources[i];
         if (!enabled(capture, source))
@@ -1280,6 +1338,8 @@ static int budget(Capture *capture)
         ++capture->enabled;
         if (source->final_only)
             reserved += source->limit;
+        else if (source->whole_event)
+            reserved += event_phases * source->limit;
         else
             ++ordinary;
     }
@@ -1291,6 +1351,12 @@ static int budget(Capture *capture)
             continue;
         if (source->final_only) {
             source->quota = source->limit;
+            continue;
+        }
+        /* Reserve a whole record for each event phase in the selected mode. */
+        if (source->whole_event) {
+            source->quota = event_phases * source->limit;
+            source->guaranteed = source->limit;
             continue;
         }
         unsigned stages = 2 + (source->event || source->fault_trigger);
@@ -1372,8 +1438,7 @@ static void publish_timing_lease(const Capture *capture, const struct stat *orig
     if (fd < 0)
         return;
     struct stat named, opened;
-    uint32_t epoch = (uint32_t)capture->start;
-    const struct aa_debug_timing_lease lease = {.pulse_ms = now, .epoch = epoch ? epoch : 1};
+    const struct aa_debug_timing_lease lease = {.pulse_ms = now, .epoch = timing_epoch(capture)};
     /* QNX shmem cannot rename entries. Refresh the fixed-size record in
      * place so readers never depend on an empty file between updates. */
     if (lstat(path, &named) == 0 && S_ISREG(named.st_mode) && fstat(fd, &opened) == 0 &&

@@ -309,7 +309,8 @@ static unsigned ns_sink_rc,ns_sink_matched,ns_sink_err;
 static int navsd_cm_accepted(void){return (nr_state.flags&2)!=0;}
 static int navsd_hmi_within(unsigned limit_ms){
  return nr_configured&&nr_enabled&&nr_hmi_ready&&nr_hmi_started&&!ns_abort&&
-         (!perm_enabled||nr_ready_serial!=perm_ready_before)&&
+         (!perm_enabled||(nr_ready_serial!=perm_ready_before&&
+          navram_current_reference(nr_ready_reference)))&&
          !g_clock_bad&&now_ms()-nr_hmi_at<=limit_ms;
 }
 static int navsd_hmi_confirmed(void){return navsd_hmi_within(NAVRAM_HMI_FRESH_MS);}
@@ -429,6 +430,9 @@ static int ns_send(unsigned fn,unsigned op,const U8*payload,unsigned n){
 static void ns_poll(unsigned slice,struct ns_ev*o){
  o->reg_fb=0;o->reg_status=0;o->lease=NAV_IGNORE;
  if(!perm_cleanup_only)navram_poll();
+#if defined(NAV_FULL_IMAGE)
+ else if(perm_enabled)d6_recheck_old_map();
+#endif
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
  ns_owner_service();
 #endif
@@ -677,7 +681,11 @@ static void ns_cleanup_step(int *outcome, int route)
 {
  struct ns_ev event;
 #if defined(NAV_FULL_IMAGE)
- if(!route)gfx_pending_end(&d6_close_probe);
+ if(!route){
+  gfx_pending_end(&d6_close_probe);
+  d6_close_probe_attempted=0;
+  if(d6_close_required)d6_close_needs_presence=1;
+ }
  else if(perm_cleanup_route())d6_resolve_saved_ack();
 #endif
  ns_poll(100,&event);
@@ -728,6 +736,7 @@ static void ns_reset_session(void){
   perm_session_abort=perm_cleanup_unknown=perm_drained=perm_d6_unsettled=perm_cleanup_only=0;
 #if defined(NAV_FULL_IMAGE)
   d6_close_required=d6_parked_count=d6_close_needs_presence=d6_close_probe_attempted=0;
+  d6_map_candidate_at=0;
   gfx_pending_end(&d6_close_probe);
   d6_notice_valid=0;
   for(unsigned slot=0;slot<D6_PENDING_COUNT;++slot)gfx_pending_end(&d6_parked[slot]);
@@ -906,7 +915,7 @@ static int navsd_session(void){
   else if(ns_lease.state==NAV_OWNED){
    outcome=22;
    if(nr_enabled&&(!perm_enabled||(!late&&!ns_leg_abort()))){
-    if(!navram_replug()){
+    if(!navram_replug()||!navram_manual_ack()){
      slog("RAM_RECOVERY_BINDING_BLOCKED",perm_generation,0,0);
      perm_session_abort=1;
     }else{
@@ -1251,13 +1260,26 @@ static int navsd_parked_exit(enum aa_perm_phase phase, unsigned generation){
               (nr_selection_withdrawn ? AA_PERM_DETAIL_OPT_OUT : 0));
  return 1;
 }
+/* A staged manual return can be revoked before the client begins it.
+ * Preserve the explicit opt-out from the old cleaned leg. The new leg
+ * owns no resources and cannot establish a cross-child retirement proof. */
+static unsigned navsd_empty_clean_detail(unsigned previous,unsigned generation){
+ const struct aa_perm_page *page=perm_control.page;
+ if(previous&&aa_perm_get(&page->park_cleaned_leg)==previous&&
+    aa_perm_get(&page->park_new_leg)==generation&&aa_perm_get(&page->park_revision)){
+  nr_selection_withdrawn=1;
+  nr_requested=0;
+  return 21u|AA_PERM_DETAIL_OPT_OUT;
+ }
+ return 21u;
+}
 static int navsd_permanent(void){
  int setup=navsd_setup();
  if(setup)return setup;
  ns_in_batch=1;
  ns_profile=tp_get(TP_P2_SOURCENR);
  unsigned lifetime_lost_at=now_ms(), last_clock=lifetime_lost_at, same_clock=0;
- unsigned last_generation=0;
+ unsigned last_generation=0, empty_clean_generation=0, empty_clean_detail=0;
  int quarantine=0, last=0, retire_ready=0, parent_shutdown=0, closing=0;
  int heartbeat_lost=0;
  for(;;){
@@ -1402,10 +1424,16 @@ static int navsd_permanent(void){
   }
   if(!quarantine&&aa_perm_drain_proven(command.state)&&command.generation>last_generation){
    /* Phone bounced before this client ever began a control leg. */
-   perm_generation=last_generation=command.generation;
-   perm_publish(AA_PERM_CLEAN,21u);
-   continue;
+   empty_clean_detail=navsd_empty_clean_detail(last_generation,command.generation);
+   perm_generation=last_generation=empty_clean_generation=command.generation;
+   retire_ready=0;
   }
+  /* A slow parent can miss the first publication even when no native leg
+   * began. Refresh this proof while it still requests the same drained leg.
+   * Such an empty leg does not establish a right to replace the process. */
+  if(!quarantine&&empty_clean_generation==command.generation&&empty_clean_generation&&
+     aa_perm_drain_proven(command.state)&&perm_cleanup_route())
+   perm_publish(AA_PERM_CLEAN,empty_clean_detail);
   if(quarantine||command.state!=AA_PERM_ROUTE||command.generation<=last_generation){
    if(!quarantine&&!retire_ready)navram_poll();
    g.sal_recv(100);
@@ -1418,7 +1446,9 @@ static int navsd_permanent(void){
    perm_publish(AA_PERM_QUARANTINED,D6_MAX_TAG_GENERATION);
    continue;
   }
+  unsigned previous=last_generation;
   perm_generation=last_generation=command.generation;
+  empty_clean_generation=0;
   retire_ready=0;
   aa_perm_retire_snapshot(F_SESSION,ppath("session.prev.txt"),MAX_LOG*192u);
   g_lines=0;
@@ -1426,6 +1456,10 @@ static int navsd_permanent(void){
   navram_init();
   ns_hmi_ready=0;
   perm_reference_floor=nr_state.sequence+1u;
+  if(!navram_manual_begin(previous)){
+   slog("MANUAL_MAP_BEGIN_REFUSED",perm_generation,"old_leg",previous);
+   nr_selection_withdrawn=1;perm_session_abort=1;
+  }
   ns_leg_end=now_ms()+ns_profile->stop_ms;
   perm_publish(AA_PERM_NEGOTIATING,0);
   last=navsd_session();

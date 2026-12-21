@@ -169,10 +169,14 @@ public final class NavCompassProfileTest {
             ram.pollOnce();
         }
         void writeStatus(long serial, int token) throws Exception {
+            writeStatus(serial, token, 17, 1);
+        }
+        void writeStatus(long serial, int token, int flags, int epoch) throws Exception {
             ByteBuffer record = ByteBuffer.allocate(48);
-            record.putInt(0x414e5633).putInt(17 << 24).putLong(NONCE);
-            record.putInt((int) serial).putInt(token).putShort((short) 1).putShort((short) 32);
-            record.putShort((short) 1500).putShort((short) 0).putLong(time).putInt(1);
+            record.putInt(0x414e5633).putInt(flags << 24).putLong(NONCE);
+            record.putInt((int) serial).putInt(token).putShort((short) (token == 0 ? 0 : 1));
+            record.putShort((short) (token == 0 ? 0 : 32));
+            record.putShort((short) 1500).putShort((short) 0).putLong(time).putInt(epoch);
             CRC32 crc = new CRC32();
             crc.update(record.array(), 0, 44);
             record.putInt((int) crc.getValue());
@@ -743,6 +747,193 @@ public final class NavCompassProfileTest {
         } finally { test.unit.stop(); }
     }
 
+    private static void writeParking(Harness test, int leg, long stamp) throws Exception {
+        ByteBuffer record = ByteBuffer.allocate(32);
+        record.putInt(0x41504b31).putLong(NONCE).putInt(leg).putLong(stamp).putInt(0);
+        writeBridge(test, "park.bin", record);
+    }
+
+    private static void writeParkAck(Harness test, int leg, int next, int token, int revision) throws Exception {
+        ByteBuffer record = ByteBuffer.allocate(40);
+        record.putInt(0x41504131).putLong(NONCE).putInt(leg).putInt(next).putInt(revision).putInt(token).putLong(test.time);
+        writeBridge(test, "park-ack.bin", record);
+    }
+
+    private static void writeBridge(Harness test, String name, ByteBuffer record) throws Exception {
+        CRC32 crc = new CRC32();
+        crc.update(record.array(), 0, record.position());
+        record.putInt((int) crc.getValue());
+        Files.write(new File(test.directory, name).toPath(), record.array());
+    }
+
+    private static ByteBuffer bridge(Harness test, String name) throws Exception {
+        return ByteBuffer.wrap(Files.readAllBytes(new File(test.directory, name).toPath()));
+    }
+
+    private static void parkedMap(Field instance, File directory, boolean early, int cancel) throws Exception {
+        check(directory.mkdir(), "new parked MAP fixture directory");
+        Harness test = new Harness(directory);
+        factory(instance, test);
+        try {
+            test.attach();
+            test.ack(0, 20);
+            test.running();
+            test.tick(1001);
+            test.status(1);
+            mapPublished(test);
+
+            test.choose(0);
+            test.choose(3);
+            test.ram.publishOnce();
+            check(bridge(test, "command.bin").get(4) == 3, "rapid MAP replaces an unissued withdrawal");
+            test.choose(0);
+            test.ram.publishOnce();
+            ByteBuffer withdrawal = bridge(test, "command.bin");
+            check(withdrawal.get(4) == 0, "native withdrawal");
+            if (early) test.choose(3);
+
+            test.time += 280;
+            test.status(2);
+            test.ram.publishOnce();
+            ByteBuffer resend = bridge(test, "command.bin");
+            check(resend.get(4) == 0 && resend.getInt(16) > withdrawal.getInt(16) &&
+                    resend.getInt(20) == 2, "missed withdrawal replayed against the same fresh leg");
+            test.time += 100;
+            test.writeStatus(3, 0, 0, 2);
+            test.ram.pollOnce();
+            File intent = new File(directory, "park-intent.bin");
+            writeParking(test, 1, test.time - 1501);
+            if (!early) test.choose(3);
+            test.ram.publishOnce();
+            check(!intent.exists(), "stale or absent CLEAN granted a new request");
+            check(bridge(test, "command.bin").get(4) == 0, "MAP was issued while parked");
+            writeParking(test, 1, test.time);
+            Files.write(intent.toPath(), new byte[] {1, 2, 3});
+            test.ram.publishOnce();
+            ByteBuffer input = bridge(test, "park-intent.bin");
+            check(input.capacity() == 40, "truncated intent mailbox repaired");
+            int revision = input.getInt(16);
+            check(input.getInt(12) == 1 && revision != 0 && input.getInt(20) == 3, "new request for the clean leg");
+
+            if (cancel == 5) {
+                test.choose(3);
+                writeParking(test, 2, test.time);
+                test.ram.publishOnce();
+                ByteBuffer retry = bridge(test, "park-intent.bin");
+                check(retry.getInt(12) == 2 && retry.getInt(16) > revision && retry.getInt(20) == 3,
+                        "repeat choice before the newer CLEAN is read binds that new leg");
+                return;
+            }
+            if (cancel == 6) {
+                test.time += 100;
+                ByteBuffer replug = ByteBuffer.allocate(52);
+                replug.putInt(0x41505231).putLong(NONCE).putLong(1).putInt(101).putInt(102)
+                        .putInt(2).putInt(16).putInt(17).putLong(test.time);
+                writeBridge(test, "recovery.bin", replug);
+                test.writeStatus(4, 2, 17, 3);
+                test.ram.pollOnce();
+                test.tick(0);
+                test.ram.publishOnce();
+                ByteBuffer command = bridge(test, "command.bin");
+                check(command.get(4) == 3 && command.getInt(20) == 4,
+                        "confirmed replug replaced the waiting parked negotiation");
+                return;
+            }
+            if (cancel == 1) {
+                test.choose(0);
+                test.ram.publishOnce();
+                ByteBuffer revoked = bridge(test, "park-intent.bin");
+                check(revoked.getInt(20) == 0 && revoked.getInt(16) > revision, "cancel overtakes the parked request");
+            }
+            test.time += 100;
+            writeParkAck(test, 1, 2, 2, revision + 7);
+            test.writeStatus(4, 2, 17, 3);
+            test.ram.pollOnce();
+            test.tick(0);
+            test.ram.publishOnce();
+            check(bridge(test, "command.bin").get(4) == 0, "wrong revision granted MAP");
+
+            test.time += 100;
+            writeParkAck(test, 1, 3, 2, revision);
+            test.writeStatus(5, 2, 17, 3);
+            test.ram.pollOnce();
+            test.tick(0);
+            test.ram.publishOnce();
+            check(bridge(test, "command.bin").get(4) == 0, "wrong generation granted MAP");
+
+            test.time += 100;
+            writeParkAck(test, 1, 2, 2, revision);
+            test.writeStatus(6, 2, 17, 3);
+            test.ram.readOnce();
+            test.ram.publishOnce();
+            check(bridge(test, "command.bin").get(4) == 0, "new MAP before HMI applied this source");
+            test.ram.postOnce();
+            test.tick(0);
+            if (cancel == 2) test.choose(0);
+            int reference = 6;
+            if (cancel == 7) {
+                Files.write(new File(directory, "status.bin").toPath(), new byte[] {1, 2, 3});
+                test.ram.readOnce();
+                test.choose(3);
+                test.time += 100;
+                reference = 7;
+                test.writeStatus(reference, 2, 17, 3);
+                test.ram.pollOnce();
+                test.tick(0);
+            }
+            test.ram.publishOnce();
+            ByteBuffer command = bridge(test, "command.bin");
+            if (cancel == 0 || cancel == 3 || cancel == 4 || cancel == 7) {
+                check(command.get(4) == 3 && command.getInt(20) == reference, "manual return uses the fresh new leg");
+                test.tick(0);
+                test.ram.publishOnce();
+                check(bridge(test, "command.bin").getInt(16) == command.getInt(16), "park ACK reused");
+            } else {
+                check(command.get(4) == 0, "old user request survived cancellation");
+            }
+            if (cancel == 3 || cancel == 4) {
+                test.time += 100;
+                test.writeStatus(7, 0, 0, 4);
+                test.ram.pollOnce();
+                if (cancel == 3) {
+                    test.choose(3);
+                    writeParking(test, 2, test.time);
+                    test.ram.publishOnce();
+                    ByteBuffer retry = bridge(test, "park-intent.bin");
+                    check(retry.getInt(12) == 2 && retry.getInt(16) > revision && retry.getInt(20) == 3,
+                            "new manual choice after failed reentry binds the next clean leg");
+                    test.time += 100;
+                    writeParkAck(test, 2, 3, 3, retry.getInt(16));
+                }
+                test.writeStatus(8, 3, 17, 5);
+                test.ram.pollOnce();
+                if (cancel == 4) test.choose(3);
+                test.tick(0);
+                test.ram.publishOnce();
+                check(bridge(test, "command.bin").getInt(20) == 8,
+                        cancel == 3 ? "fresh MAP after second clean leg" : "ordinary recovery after manual return");
+            }
+            check(test.hmi[0] == 1, "raw source return must not reset NavSD");
+        } finally { test.unit.stop(); }
+    }
+
+    private static void coldMap(Field instance, File directory) throws Exception {
+        check(directory.mkdir(), "new cold MAP fixture directory");
+        Harness test = new Harness(directory);
+        factory(instance, test);
+        try {
+            test.attach();
+            test.ack(0, 20);
+            test.running();
+            test.tick(1001);
+            test.choose(0);
+            test.choose(3);
+            test.status(1);
+            mapPublished(test);
+            check(!new File(directory, "park-intent.bin").exists(), "no CLEAN dependency at startup");
+        } finally { test.unit.stop(); }
+    }
+
     public static void main(String[] args) throws Exception {
         System.setProperty("aidnav.negotiateFirst", "true");
         check(new File(System.getProperty("java.library.path")).list().length == 0, "empty added-native-library directory");
@@ -752,6 +943,20 @@ public final class NavCompassProfileTest {
             String[] modes = {"healthy", "no_car", "no_formatter", "unknown_heading",
                 "lookup_exception", "heading_exception", "native_not_started", "class_linkage", "publish_exception"};
             File root = new File(args[0]); check(root.mkdir(), "new test root");
+            if (args[1].equals("parked")) {
+                parkedMap(instance, new File(root, "late-return"), false, 0);
+                parkedMap(instance, new File(root, "early-return"), true, 0);
+                parkedMap(instance, new File(root, "cancel-parked"), true, 1);
+                parkedMap(instance, new File(root, "cancel-before-map"), true, 2);
+                parkedMap(instance, new File(root, "repeated-clean"), true, 3);
+                parkedMap(instance, new File(root, "ordinary-new-source"), true, 4);
+                parkedMap(instance, new File(root, "reselect-before-parking-is-read"), true, 5);
+                parkedMap(instance, new File(root, "ordinary-replug-wins"), true, 6);
+                parkedMap(instance, new File(root, "reselect-during-torn-status"), true, 7);
+                coldMap(instance, new File(root, "cold-map"));
+                System.out.println("PASS: first and repeated CLEAN, cancellation, stale proof, delayed withdrawal, normal return and cold MAP");
+                return;
+            }
             exactDispatcherRecovery(new File(root, "dispatcher"));
             if (args[1].equals("dispatcher")) return;
             if (args[1].equals("recovery")) {

@@ -15,6 +15,8 @@ SD entry orchestrates actions, profile selection and diagnostics. The native eng
 
 Sources: [engine](../../installer/install_engine.c), [identity policy](../../installer/identity_match.h), [reader](../../installer/identity_reader.c), [entry](../../installer/entry.sh), [collector](../../installer/diagnostics.c).
 
+The `installer/installer-engine` on SD accepts `--shared-payloads` with the absolute path to `shared/payloads.json`. It resolves mapped source paths for the selected HU and AID before staging and verifies their SHA-256 against the profile. The installed `/extbin/apps/mst2-menu-bank/installer-engine` uses the bank on the HU for toolbox AID changes. The bank contains regular files at the installed paths and works with the SD card removed. Rollback uses verified copies referenced by the transaction journal.
+
 ## Journal and backup
 
 Engine state resides under `/extbin/mst2-delphi-nav-state`. One journal contains profile/transaction, operation, removal phase, `base`, `current`, `previous`, `pending` and touched-file tracking. `base` is the first actual pre-install snapshot; the others describe installed, previous and prepared state. Original file contents are separate verified blobs: one journal does not mean the whole backup is a single file.

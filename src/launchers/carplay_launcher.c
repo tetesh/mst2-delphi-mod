@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "menu_boot.h"
 
 #ifndef CP_APPLICATION_PATH
 #define CP_APPLICATION_PATH "/extbin/apps/bin/CarPlay"
@@ -26,6 +27,13 @@ int main(int argc, char **argv)
     char *defaults[] = {"CarPlayAIDLauncher", "--launch", CP_APPLICATION_PATH,
                         CP_LIBRARY_PATH, NULL};
     if (argc == 1) {
+#ifdef MST2_MENU_ENGINE_SHA
+        if (!mst2_menu_boot("any", NULL, argv)) {
+            char *stock[] = {CP_APPLICATION_PATH, NULL};
+            execv(CP_APPLICATION_PATH, stock);
+            return 127;
+        }
+#endif
         argc = 4;
         argv = defaults;
     }

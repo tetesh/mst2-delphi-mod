@@ -28,7 +28,7 @@ inputs/
 Перед компиляцией проверьте штатные входы, Java, QNX SDK, исполняемые файлы инструментов ARM и архивы зависимостей. По умолчанию команда проверяет все три профиля и за один вызов перечисляет отсутствующие файлы и несовпадающие хеши.
 
 ```sh
-python3 -B tools/build_release.py --check-inputs --experimental-carplay111
+python3 -B tools/build_release.py --check-inputs --carplay
 ```
 
 ### Заводские файлы для сборки с CarPlay
@@ -42,9 +42,9 @@ python3 -B tools/build_release.py --check-inputs --experimental-carplay111
 | `lib/` | `ipod-drvr-iap2.so`, `libAirPlay.so`, `libAirPlaySupport.so`, `libiap2client.so.1` |
 | `usr/bin/` | `mm-ipod` |
 
-Передайте `--experimental-carplay111` переносимой сборке выпуска, чтобы добавить CarPlay для выбранных ГУ и видеопрофилей. Подготовьте заводские файлы нужной прошивки в `inputs/carplay/0879/` или `inputs/carplay/0883/`. Оба профиля MU0883 используют один набор MU0883. В пользовательском конфиге укажите абсолютные пути в `carplay_oem_dirs.0879` и `carplay_oem_dirs.0883`. Сборщики сверяют каждый файл по общим и профильным SHA-256. Для обеих геометрий AID используется один и тот же OEM-каталог. [Перечень файлов и SHA-256](../../tools/carplay_inputs.py) · [Статус CarPlay](PROJECT-carplay.md)
+Передайте `--carplay` переносимой сборке выпуска, чтобы добавить CarPlay для выбранных ГУ и видеопрофилей. Подготовьте заводские файлы нужной прошивки в `inputs/carplay/0879/` или `inputs/carplay/0883/`. Оба профиля MU0883 используют один набор MU0883. В пользовательском конфиге укажите абсолютные пути в `carplay_oem_dirs.0879` и `carplay_oem_dirs.0883`. Сборщики сверяют каждый файл по общим и профильным SHA-256. Для обеих геометрий AID используется один и тот же OEM-каталог. [Перечень файлов и SHA-256](../../tools/carplay_inputs.py) · [Статус CarPlay](PROJECT-carplay.md)
 
-Подготовленные стартовые файлы этого дерева выбирают лаунчер CarPlay, поэтому полная сборка текущего профиля требует `--experimental-carplay111`, даже если автомобильный тест использует только Android Auto. Флаг выбирает состав собираемых компонентов, а не принудительный источник телефона. Проверка дополнительных входов: `python3 -B tools/build_release.py --check-inputs --experimental-carplay111`.
+Подготовленные стартовые файлы этого дерева выбирают лаунчер CarPlay, поэтому полная сборка текущего профиля требует `--carplay`, даже если автомобильный тест использует только Android Auto. Флаг выбирает состав собираемых компонентов, а не принудительный источник телефона. Проверка дополнительных входов: `python3 -B tools/build_release.py --check-inputs --carplay`.
 
 Настройка NowPlaying получается из проверенного заводского `iap2.cfg`: включается только его секция `[nowplaying]`, итоговый hash закреплён. Полный OEM-файл остаётся локальным входом и не хранится в исходниках проекта.
 
@@ -296,7 +296,7 @@ python3 -B tools/build.py \
 После подготовки входов запустите [сборку релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) со стандартной структурой каталогов. Чтобы пересобрать один профиль с той же зависимостью, возьмите созданный конфиг и укажите новый выходной каталог. В примере используется MU0879. Для другого ГУ выберите ID его профиля.
 
 ```sh
-python3 -B tools/build.py --portable --experimental-carplay111 \
+python3 -B tools/build.py --portable --carplay \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
   --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build
@@ -309,3 +309,5 @@ python3 -B tools/build.py --portable --experimental-carplay111 \
 ## 5. Храните входы и результаты сборки
 
 Храните подготовленный `inputs/` локально, а выходные каталоги сборки — вне дерева исходников. Для каждой проверенной сборки сохраните версии и SHA-256 входов, коммит проекта, `BUILD_COMPARISON.json` и хеш готового ZIP. Следующий шаг описан в [руководстве по упаковке релиза](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release).
+
+Совместимость: прежние сценарии могут использовать `--experimental-carplay111`. Это скрытый алиас `--carplay`, а не отдельный режим. Новые квитанции сборки и манифесты используют `carplay: true`; прежние манифесты могли обозначать ту же функцию полем `experimental_carplay111: true`.

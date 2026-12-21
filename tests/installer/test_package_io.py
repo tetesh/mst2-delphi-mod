@@ -34,8 +34,11 @@ class PackageIOTest(unittest.TestCase):
         cc = shlex.split(os.environ.get('CC', 'cc'))
         flags = cc + ['-std=c99', '-D_XOPEN_SOURCE=700', '-Wall', '-Wextra', '-Werror', '-pedantic']
         flags += shlex.split(os.environ.get('PACKAGE_IO_CFLAGS', ''))
+        if platform.system() == 'Darwin':
+            flags.append('-D_DARWIN_C_SOURCE')
         for source, output in [('installer/package_io.c', cls.binary), ('installer/install_engine.c', cls.engine)]:
-            subprocess.run(flags + [str(RELEASE / source), str(RELEASE / 'installer/sha256.c'),
+            extra = [str(RELEASE / 'src/most/common/process_identity.c')] if source.endswith('install_engine.c') else []
+            subprocess.run(flags + [str(RELEASE / source), str(RELEASE / 'installer/sha256.c'), *extra,
                                     '-o', str(output)], check=True)
         shim_source = Path(temp.name) / 'faults.c'
         shim_source.write_text(FAULT_SOURCE)

@@ -1,5 +1,6 @@
 """Integration tests for the native POSIX deployment engine."""
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -8,9 +9,12 @@ import platform
 import shlex
 import shutil
 import signal
+import sqlite3
 import stat
+import struct
 import subprocess
 import tempfile
+import time
 import unittest
 import zlib
 
@@ -62,11 +66,17 @@ static int fault_rename(const char *from, const char *to)
     const char *fault = getenv("DEPLOY_TEST_FAIL_RENAME");
     const char *crash = getenv("DEPLOY_TEST_KILL_AFTER_RENAME");
     const char *before = getenv("DEPLOY_TEST_KILL_BEFORE_RENAME");
+    const char *occurrence = getenv("DEPLOY_TEST_CRASH_RENAME_OCCURRENCE");
+    static unsigned matching;
     const char *pause = getenv("DEPLOY_TEST_PAUSE_BEFORE_RENAME");
     const char *leaf = strrchr(to, '/');
     int rc;
     leaf = leaf ? leaf + 1 : to;
-    if (before && strcmp(leaf, before) == 0)
+    int before_match = before && !strcmp(leaf, before);
+    int after_match = crash && !strcmp(leaf, crash);
+    int inject_crash = (before_match || after_match) &&
+                       (!occurrence || ++matching == strtoul(occurrence, NULL, 10));
+    if (before_match && inject_crash)
         kill(getpid(), SIGKILL);
     if (pause && strcmp(leaf, pause) == 0) {
         mark("DEPLOY_TEST_RENAME_MARKER");
@@ -85,7 +95,7 @@ static int fault_rename(const char *from, const char *to)
         rc = original(from, to);
     }
 #endif
-    if (!rc && crash && strcmp(leaf, crash) == 0)
+    if (!rc && after_match && inject_crash)
         kill(getpid(), SIGKILL);
     return rc;
 }
@@ -291,17 +301,20 @@ class TransactionTests(unittest.TestCase):
         cls.addClassCleanup(cls.build.cleanup)
         cc = shlex.split(os.environ.get("CC", "cc"))
         compiler_flags = shlex.split(os.environ.get("ENGINE_TEST_CFLAGS", ""))
+        if platform.system() == "Darwin":
+            compiler_flags.append("-D_DARWIN_C_SOURCE")
+        engine_compile = cc + ["-std=c99", "-D_XOPEN_SOURCE=700", "-DMST2_MENU_FIXTURE_ROOT=1",
+                              "-Wall", "-Wextra", "-Werror", "-pedantic"] + compiler_flags
+        engine_sources = [str(PROJECT / path) for path in ("installer/install_engine.c",
+                          "installer/sha256.c", "src/most/common/process_identity.c")]
         cls.binary = Path(cls.build.name) / "installer-engine"
         if os.environ.get("INSTALLER_ENGINE"):
             cls.binary = Path(os.environ["INSTALLER_ENGINE"]).resolve()
         else:
-            subprocess.run(
-                cc + ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic"]
-                + compiler_flags + [
-                    str(PROJECT / "installer/install_engine.c"),
-                    str(PROJECT / "installer/sha256.c"), "-o", str(cls.binary)
-                ], check=True
-            )
+            subprocess.run(engine_compile + engine_sources + ["-o", str(cls.binary)], check=True)
+        cls.sd_binary = Path(cls.build.name) / "installer-engine-sd"
+        subprocess.run(engine_compile + ["-DMST2_SD_SHARED_PAYLOADS"] + engine_sources
+                       + ["-o", str(cls.sd_binary)], check=True)
         cls.package_io = Path(cls.build.name) / "package-io"
         subprocess.run(
             cc + ["-std=c99", "-D_XOPEN_SOURCE=700", "-Wall", "-Wextra", "-Werror", "-pedantic",
@@ -368,7 +381,7 @@ class TransactionTests(unittest.TestCase):
         return package
 
     def invoke(self, action, package=None, expected=None, error=None, fault=None, extra=(),
-               with_identity=True, settings=None):
+               with_identity=True, settings=None, diagnostic=None):
         env = dict(os.environ, PATH="/no-external-programs")
         if fault:
             name = "DYLD_INSERT_LIBRARIES" if platform.system() == "Darwin" else "LD_PRELOAD"
@@ -393,6 +406,10 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual(self.output.read_text(), '{"status":"UNINSTALL_OK"}')
             return
         self.assertEqual(process.returncode, int(expected == "ERROR"), process.stderr)
+        if diagnostic is False:
+            self.assertNotIn(b"aid_profile_selection", process.stderr)
+        elif diagnostic is not None:
+            self.assertIn(diagnostic.encode(), process.stderr)
         result = json.loads(self.output.read_text())
         keys = {"status", "action", "version", "profile", "error", "path"}
         if action == "diagnostic-state":
@@ -433,12 +450,1075 @@ class TransactionTests(unittest.TestCase):
             payload.write_bytes(alternate)
         declaration.write_text(json.dumps(profile))
 
+    def test_menu_factory_observation_uses_installer_transaction(self):
+        marker_path = "/extbin/apps/mst2-menu-info.conf"
+        marker = self.root / marker_path.lstrip("/")
+        legacy = f"schema=1\nprofile={PROFILE}\nversion=1.0.2\n".encode()
+        template = f"schema=2\nprofile={PROFILE}\nversion=1.0.3\n".encode()
+        first = self.make_package("1.0.2", [(marker_path, legacy, "0644", None)])
+        update = self.make_package("1.0.3", [(marker_path, template, "0644", None)])
+        policy = {**TARGET, "firmware_train": "MST2_EU_VW_P0883D", "mu_version": "0883",
+                  "variant_class": "STD2Plus", "factory_variant_id": "17264", "factory_region": "NAR"}
+        components = {"IPL": "STD2Plus_NAR_VW", "VIP1": "STD2Plus_EU_VW"}
+        for package in (first, update):
+            manifest = package / "profile.json"
+            profile = json.loads(manifest.read_text())
+            profile.update(target=policy, component_types=components)
+            manifest.write_text(json.dumps(profile))
+        observations = {**policy, "component_types": components}
+        self.identity.write_text(json.dumps(observations))
+        settings = self.normalize("menu-settings")
+        settings_args = ("--settings", str(settings))
+        self.invoke("install", first, "INSTALL_OK", extra=settings_args, settings=settings)
+        self.assertEqual(marker.read_bytes(), legacy)
+
+        payload = update / "payload/0"
+        payload.write_bytes(template + b"factory_variant_id=99999\n")
+        self.invoke("install", update, "ERROR", "PAYLOAD_INTEGRITY", extra=settings_args)
+        self.assertEqual(marker.read_bytes(), legacy)
+        payload.write_bytes(template)
+        self.identity.write_text(json.dumps({**observations, "factory_variant_id": "17263"}))
+        self.invoke("install", update, "ERROR", "IDENTITY_MISMATCH", extra=settings_args)
+        self.assertEqual(marker.read_bytes(), legacy)
+        self.identity.write_text(json.dumps(observations))
+
+        self.invoke("install", update, "SIGKILL", extra=settings_args,
+                    fault={"DEPLOY_TEST_KILL_AFTER_RENAME": marker.name})
+        self.invoke("install", update, "UPDATE_OK", extra=settings_args, settings=settings)
+        self.assertEqual(marker.read_bytes(), template + b"factory_variant_id=17264\n")
+        self.invoke("diagnostic-state", update, "DIAGNOSTIC_STATE_ONLY",
+                    extra=settings_args, with_identity=False, settings=settings)
+        self.invoke("install", update, "ALREADY_INSTALLED", extra=settings_args, settings=settings)
+        self.invoke("rollback", update, "ROLLBACK_OK", settings=settings)
+        self.assertEqual(marker.read_bytes(), legacy)
+
+        self.invoke("install", update, "UPDATE_OK", extra=settings_args, settings=settings)
+        updated = self.normalize("menu-edited-settings", "[android-auto.aid-10]\ndpi=222\n")
+        self.invoke("install", update, "UPDATE_OK", extra=("--settings", str(updated)), settings=updated)
+        self.assertEqual(marker.read_bytes(), template + b"factory_variant_id=17264\n")
+        self.invoke("rollback", update, "ROLLBACK_OK", settings=settings)
+        self.assertEqual(marker.read_bytes(), template + b"factory_variant_id=17264\n")
+        self.invoke("uninstall", update, "UNINSTALL_OK")
+        self.assertFalse(marker.exists())
+
+    def make_menu_package(self, version, with_bank=True, with_carplay=True):
+        runtime = "/extbin/apps/bin/.aa-live-permanent-r1/"
+        launchers = ("/extbin/apps/bin/AndroidAuto", "/extbin/apps/bin/Most")
+        paths = ("/extbin/aavideo/test.ts", *launchers,
+                 "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
+                 runtime + "runtime.pins.sh", runtime + "aa-live-codec")
+        if with_carplay:
+            paths += ("/extbin/apps/lib/libcp111-hooks.so",)
+        modes = {path: "0755" for path in (*launchers, runtime + "aa-live-codec")}
+        modes["/extbin/apps/bin/.aa-second-probe-live-r1/probe.so"] = "0700"
+        parts = [(path, f"aid-10 {version} {path}".encode(), modes.get(path, "0644"), None)
+                 for path in paths]
+        if with_carplay:
+            parts.append(("/extbin/apps/bin/CarPlayAIDLauncher", b"CP launcher", "0755", None))
+        bank = "/extbin/apps/mst2-menu-bank"
+        marker = f"schema=2\nprofile={PROFILE}\nversion={version}\n".encode()
+        parts += [(bank + "/installer-engine", self.binary.read_bytes(), "0755", None),
+                  ("/extbin/apps/mst2-menu-info.conf", marker, "0644", None)]
+        for path in launchers:
+            stock = self.root / path.lstrip("/")
+            stock.parent.mkdir(parents=True, exist_ok=True)
+            if not stock.exists():
+                stock.write_bytes(f"stock {path}".encode())
+                stock.chmod(0o755)
+        if with_bank:
+            for aid in ("aid-10", "aid-12"):
+                parts.extend((bank + "/" + aid + path, f"{aid} {version} {path}".encode(),
+                              modes.get(path, "0644"), None)
+                             for path in paths)
+        package = self.make_package(version, parts)
+        declaration = package / "profile.json"
+        profile = json.loads(declaration.read_text())
+        profile.update(video_profile="aid-10", deactivate_paths=list(launchers),
+                       runtime_guard_path=runtime + "disabled")
+        alt_hashes = {}
+        for path in paths:
+            data = f"aid-12 {version} {path}".encode()
+            asset = package / ("payload/video/aid-12" + path)
+            asset.parent.mkdir(parents=True, exist_ok=True)
+            asset.write_bytes(data)
+            alt_hashes[path] = digest(data)
+        profile["video_variants"] = {"aid-12": alt_hashes}
+        declaration.write_text(json.dumps(profile))
+        return package, paths
+
+    def make_shared_video_fixture(self):
+        package, paths = self.make_menu_package("5.1.0")
+        target = self.work / "card/profiles" / PROFILE
+        target.parent.mkdir(parents=True)
+        package.rename(target)
+        (self.root / "dev/shmem").mkdir(parents=True)
+        declaration = target / "profile.json"
+        profile = json.loads(declaration.read_text())
+        aliases = {}
+        bank = "/extbin/apps/mst2-menu-bank"
+        for asset in (path for path in paths if path.endswith(("/aa-live-codec", "/test.ts"))):
+            name = Path(asset).name
+            for aid in ("aid-10", "aid-12"):
+                shared = f"video/{aid}/{name}"
+                deployed = bank + f"/{aid}" + asset
+                entry = next(row for row in profile["files"] if row["path"] == deployed)
+                if aid == "aid-12" and name == "test.ts":
+                    shared = f"video/{aid}/{entry['sha256']}-{entry['mode']}/{name}"
+                aliases[entry["payload"]] = shared
+                if aid == "aid-10":
+                    primary = next(row for row in profile["files"] if row["path"] == asset)
+                    aliases[primary["payload"]] = shared
+                else:
+                    aliases[f"payload/video/{aid}" + asset] = shared
+        self.assertEqual(len(aliases), 8)
+        return target, profile, aliases
+
+    def share_video_fixture(self, package, aliases):
+        index = package.parents[1] / "shared/payloads.json"
+        index.parent.mkdir()
+        for source, shared in aliases.items():
+            path = index.parent / shared
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (package / source).read_bytes()
+            if path.exists():
+                self.assertEqual(path.read_bytes(), data)
+            else:
+                path.write_bytes(data)
+                path.chmod(0o600)
+            (package / source).unlink()
+        index.write_text(json.dumps({"schema": 1, "profiles": {PROFILE: aliases}}))
+        return index
+
+    def test_shared_video_sources_preserve_installed_bytes_and_modes(self):
+        package, profile, aliases = self.make_shared_video_fixture()
+        declaration = (package / "profile.json").read_bytes()
+        paths = [self.root / row["path"].lstrip("/") for row in profile["files"]] + [self.root / SETTINGS]
+        identity = self.root / "extbin/apps/mst2-menu-bank/installer-engine"
+        config = self.normalize("shared-video")
+
+        def contents():
+            return {path: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) for path in paths}
+
+        self.binary = self.sd_binary
+        expected = {}
+        for aid in ("aid-10", "aid-12"):
+            settings = self.video_receipt(aid).encode() + config.read_bytes()
+            self.invoke("install", package, "INSTALL_OK", settings=settings,
+                        extra=("--video-profile", aid, "--settings", str(config)))
+            expected[aid] = contents()
+            self.invoke("uninstall", package, "UNINSTALL_PENDING_REBOOT", extra=("--defer-uninstall", "true"))
+            self.invoke("uninstall", package, "UNINSTALL_OK")
+        index = self.share_video_fixture(package, aliases)
+        args = ("--shared-payloads", str(index))
+        for aid in ("aid-10", "aid-12"):
+            with self.subTest(aid=aid):
+                settings = self.video_receipt(aid).encode() + config.read_bytes()
+                self.invoke("install", package, "INSTALL_OK", settings=settings,
+                            extra=(*args, "--video-profile", aid, "--settings", str(config)))
+                self.assertEqual(contents(), expected[aid])
+                self.assertNotEqual(identity.read_bytes(), self.sd_binary.read_bytes())
+                self.invoke("diagnostic-state", package, "DIAGNOSTIC_STATE_ONLY",
+                            settings=settings, extra=args, with_identity=False)
+                recovery = ("--shared-payloads", str(index.with_name("absent.json")))
+                self.invoke("uninstall", package, "UNINSTALL_PENDING_REBOOT",
+                            extra=(*recovery, "--defer-uninstall", "true"))
+                self.invoke("uninstall", package, "UNINSTALL_OK", extra=recovery)
+        self.assertEqual((package / "profile.json").read_bytes(), declaration)
+
+    def test_shared_video_rejects_bad_sources_before_device_writes(self):
+        package, _, aliases = self.make_shared_video_fixture()
+        index = self.share_video_fixture(package, aliases)
+        original_index = index.read_text()
+        leaf = index.parent / "video/aid-10/aa-live-codec"
+        original = leaf.read_bytes()
+        source = next(source for source, shared in aliases.items()
+                      if shared == "video/aid-10/aa-live-codec")
+        before = self.snapshot_device()
+        self.binary = self.sd_binary
+        args = ("--shared-payloads", str(index))
+        unrelated = self.work / "unrelated"
+        unrelated.write_bytes(original)
+        for corruption in ("missing", "damaged", "leaf-link", "directory-link", "manifest-link"):
+            with self.subTest(corruption=corruption):
+                if corruption == "manifest-link":
+                    external = self.work / "payload-index-copy"
+                    index.rename(external)
+                    index.symlink_to(external)
+                elif corruption == "directory-link":
+                    external = self.work / "video-directory-copy"
+                    leaf.parent.rename(external)
+                    leaf.parent.symlink_to(external, target_is_directory=True)
+                else:
+                    leaf.unlink()
+                    if corruption == "damaged":
+                        leaf.write_bytes(b"damaged")
+                    elif corruption == "leaf-link":
+                        leaf.symlink_to(unrelated)
+                error = "INVALID_SHARED_PAYLOADS" if corruption == "manifest-link" else "PAYLOAD_INTEGRITY"
+                self.invoke("install", package, "ERROR", error, extra=args)
+                self.assertEqual(self.snapshot_device(), before)
+                if corruption == "manifest-link":
+                    index.unlink()
+                    external.rename(index)
+                elif corruption == "directory-link":
+                    leaf.parent.unlink()
+                    external.rename(leaf.parent)
+                else:
+                    leaf.unlink(missing_ok=True)
+                    leaf.write_bytes(original)
+
+        name = "aa-live-codec"
+        for bad in (f"../video/aid-10/{name}", f"/video/aid-10/{name}",
+                    f"video/aid-12/{name}", f"video/aid-10/{digest(original)}-0644/{name}"):
+            with self.subTest(shared=bad):
+                index.write_text(json.dumps({"schema": 1, "profiles": {PROFILE: {**aliases, source: bad}}}))
+                self.invoke("install", package, "ERROR", "INVALID_SHARED_PAYLOADS", extra=args)
+                self.assertEqual(self.snapshot_device(), before)
+        index.write_text(json.dumps({"schema": 1, "profiles": {PROFILE: {"../" + source: aliases[source]}}}))
+        self.invoke("install", package, "ERROR", "INVALID_SHARED_PAYLOADS", extra=args)
+        self.assertEqual(self.snapshot_device(), before)
+        index.write_text(original_index)
+        self.invoke("install", package, "ERROR", "PAYLOAD_INTEGRITY")
+        self.assertEqual(self.snapshot_device(), before)
+
+    def menu_call(self, action, *args, fault=None, wait=True):
+        if os.environ.get("INSTALLER_ENGINE"):
+            self.skipTest("menu fixture requires the host engine compiled with fixture-root support")
+        env = dict(os.environ, PATH="/no-external-programs", MST2_MENU_FIXTURE_ROOT=str(self.root))
+        if fault:
+            name = "DYLD_INSERT_LIBRARIES" if platform.system() == "Darwin" else "LD_PRELOAD"
+            env[name] = str(self.shim)
+            env.update(fault)
+        command = [str(self.binary), "--menu-" + action, *args]
+        if not wait:
+            return subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return subprocess.run(command, env=env, capture_output=True, timeout=10)
+
+    @staticmethod
+    def video_receipt(aid, source="config", coding="unknown"):
+        return (f"active_video_profile={aid}\nactive_video_profile_source={source}\n"
+                f"active_video_profile_coding={coding}\n\n")
+
+    @staticmethod
+    def change_profile(installed, before, after):
+        return installed.replace(f"active_video_profile={before}\n",
+                                 f"active_video_profile={after}\n", 1).replace(
+                                     "active_video_profile_source=config\n",
+                                     "active_video_profile_source=manual\n", 1)
+
+    def install_menu(self, version="1.1.0", aid="aid-10", with_bank=True, with_carplay=True):
+        package, paths = self.make_menu_package(version, with_bank, with_carplay)
+        config = self.normalize("menu-" + version)
+        settings = self.video_receipt(aid).encode() + config.read_bytes()
+        (self.root / "dev/shmem").mkdir(parents=True, exist_ok=True)
+        self.invoke("install", package, "INSTALL_OK",
+                    extra=("--video-profile", aid, "--settings", str(config)), settings=settings)
+        return package, paths, settings.decode()
+
+    def menu_retire_ram(self):
+        for prefix in ("mst2-menu-configure-", "mst2-menu-applied-", "mst2-menu-reboot.",
+                       "mst2-menu-process-", "aa-permanent-"):
+            for marker in (self.root / "dev/shmem").glob(prefix + "*"):
+                marker.unlink()
+
+    def stage_geometry(self, installed, before="aid-10", after="aid-12"):
+        changed = self.change_profile(installed, before, after)
+        result = self.menu_call("configure", installed, changed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return changed
+
+    def dashboard_fixture(self, rows, *, duplicate=False, rowid_alias=False):
+        target = self.root / "persistence/vip_sys_db.sql.gz"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        schema = "CREATE TABLE vipDB (obj_id %s primary key, obj_size int, obj_data text)" % (
+            "integer" if rowid_alias else "int")
+        db = sqlite3.connect(":memory:")
+        try:
+            db.execute(schema.replace(" primary key", "") if duplicate else schema)
+            db.executemany("INSERT INTO vipDB VALUES (?, ?, ?)", rows)
+            if duplicate:
+                db.execute("PRAGMA writable_schema=ON")
+                db.execute("UPDATE sqlite_master SET sql=? WHERE name='vipDB'", (schema,))
+            target.write_bytes(gzip.compress(db.serialize()))
+        finally:
+            db.close()
+        return target
+
+    def test_first_menu_install_ignores_saved_coding_and_honors_manual_config(self):
+        cases = [
+            ("auto", 0, "aid-10", "package_default"),
+            ("auto", 2, "aid-10", "package_default"),
+            ("aid-10", 0, "aid-10", "explicit_config"),
+            ("aid-12", 2, "aid-12", "explicit_config"),
+            (None, 0, "aid-10", "package_default"),
+        ]
+        root = self.root
+        self.addCleanup(setattr, self, "root", root)
+        for index, (selector, raw, expected, reason) in enumerate(cases):
+            with self.subTest(selector=selector, raw=raw):
+                self.root = root / str(index)
+                self.root.mkdir()
+                package, paths = self.make_menu_package(f"3.0.{index}")
+                db = self.dashboard_fixture([(154, 10, bytes((2, 1, raw)).decode() + "\0" * 7)])
+                original_db = db.read_bytes()
+                config = self.normalize(f"manual-{index}", "[android-auto.aid-10]\ndpi=148\n")
+                bound = self.video_receipt(expected).encode() + config.read_bytes()
+                args = ("--video-profile", selector) if selector else ()
+                self.invoke("install", package, "INSTALL_OK",
+                            extra=(*args, "--settings", str(config)), settings=bound,
+                            diagnostic=f"profile={expected} source=config coding=unknown reason={reason}")
+                self.assertEqual((self.root / SETTINGS).read_bytes(), bound)
+                for path in paths:
+                    self.assertEqual((self.root / path.lstrip("/")).read_text(),
+                                     f"{expected} 3.0.{index} {path}")
+                self.assertEqual(db.read_bytes(), original_db)
+        self.root = root
+
+    def test_install_replay_update_and_rollback_keep_staged_manual_profile(self):
+        first, _ = self.make_menu_package("3.1.0")
+        config = self.normalize("coding-first", "[android-auto.aid-10]\ndpi=148\n")
+        original = config.read_bytes()
+        config.write_bytes(self.video_receipt("aid-10", "manual", "resolution_3").encode() + original)
+        bound = self.video_receipt("aid-12").encode() + original
+        self.dashboard_fixture([(154, 10, "\x02\x01\0" + "\0" * 7)])
+        args = ("--video-profile", "aid-12", "--settings", str(config))
+        self.invoke("install", first, "SIGKILL", extra=args,
+                    fault={"DEPLOY_TEST_KILL_BEFORE_RENAME": "mst2-projection.conf"})
+        self.dashboard_fixture([(154, 10, "\x02\x01\x02" + "\0" * 7)])
+        defaults = self.normalize("coding-later")
+        args = ("--video-profile", "aid-10", "--settings", str(defaults))
+        self.invoke("install", first, "INSTALL_OK", extra=args, settings=bound, diagnostic=False)
+        self.invoke("install", first, "ALREADY_INSTALLED", extra=args, settings=bound, diagnostic=False)
+        second, _ = self.make_menu_package("3.1.1")
+        self.invoke("install", second, "UPDATE_OK",
+                    extra=("--video-profile", "auto", "--settings", str(defaults)),
+                    settings=bound, diagnostic=False)
+        self.invoke("rollback", second, "ROLLBACK_OK", settings=bound, diagnostic=False)
+        self.assertEqual((self.root / SETTINGS).read_bytes(), bound)
+
+    def test_menu_receipt_records_manual_change_without_trusting_proposed_provenance(self):
+        package, _ = self.make_menu_package("3.2.0")
+        config = self.normalize("coding-manual")
+        self.dashboard_fixture([(154, 10, "\x02\x01\x02" + "\0" * 7)])
+        (self.root / "dev/shmem").mkdir(parents=True)
+        before = self.video_receipt("aid-10") + config.read_text()
+        self.invoke("install", package, "INSTALL_OK", extra=("--video-profile", "auto", "--settings", str(config)),
+                    settings=before.encode())
+        tampered = before.replace("source=config", "source=coding", 1).replace("coding=unknown", "coding=resolution_3", 1)
+        result = self.menu_call("configure", before, tampered)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        change = tampered.replace("active_video_profile=aid-10", "active_video_profile=aid-12", 1)
+        result = self.menu_call("configure", before, change)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.menu_retire_ram()
+        result = self.menu_call("boot", "aid-12")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.video_receipt("aid-12", "manual") + config.read_text()
+        self.assertEqual((self.root / SETTINGS).read_text(), after)
+
+    def test_menu_geometry_applies_both_directions_before_single_boot(self):
+        _, paths, installed = self.install_menu(version="9.4.0")
+        journal = self.root / STATE / "journal"
+        launchers = ("/extbin/apps/bin/AndroidAuto", "/extbin/apps/bin/Most")
+        for before, after in (("aid-10", "aid-12"), ("aid-12", "aid-10")):
+            with self.subTest(before=before, after=after):
+                changed = self.stage_geometry(installed, before, after)
+                self.assertNotEqual(journal.read_bytes()[:8], b"MSTN0007")
+                self.assertEqual(self.menu_call("status").returncode, 10)
+                self.assertEqual(self.menu_call("boot", before).returncode, 0)
+                self.assertEqual((self.root / SETTINGS).read_text(), installed)
+
+                ram = self.reboot_handoff_fixture()
+                self.assertEqual(self.menu_call("reboot-hold", "1", "save").returncode, 11)
+                self.assertEqual(self.menu_call("reboot-reserve", "1", "save").returncode, 11)
+                self.reboot_held_fixture(ram, "save")
+                self.assertEqual(self.menu_call("reboot-reserve", "1", "save").returncode, 11)
+                result = self.menu_call("reboot-apply", "1", "save")
+                self.assertEqual(result.returncode, 12, result.stderr)
+                self.assertEqual(journal.read_bytes()[:8], b"MSTN0008")
+                self.assertEqual((self.root / SETTINGS).read_text(), changed)
+                self.assertEqual(self.menu_call("status").returncode, 12)
+                self.assertEqual(self.menu_call("boot", "any").returncode, 14)
+                self.assertEqual(self.menu_call("reboot-reserve", "1", "save").returncode, 12)
+                self.assertEqual(self.menu_call("reboot-reserve", "1", "save").returncode, 13)
+                self.assertEqual(self.menu_call("reboot-abort", "1", "save").returncode, 14)
+                self.menu_retire_ram()
+                self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+                self.assertEqual(journal.read_bytes()[:8], b"MSTN0008")
+                for launcher in launchers:
+                    result = self.menu_call("boot", "aid-10", launcher)
+                    self.assertEqual(result.returncode, 10 if after == "aid-12" else 0, result.stderr)
+                    self.assertEqual(self.menu_call("boot", after, launcher).returncode, 0)
+                    bank = self.root / ("extbin/apps/mst2-menu-bank/" + after + launcher)
+                    self.assertEqual(bank.read_text(), f"{after} 9.4.0 {launcher}")
+                for path in paths:
+                    aid = "aid-10" if path in launchers else after
+                    self.assertEqual((self.root / path.lstrip("/")).read_text(), f"{aid} 9.4.0 {path}")
+                self.assertEqual((self.root / SETTINGS).read_text(), changed)
+                self.assertEqual(self.menu_call("status").returncode, 0)
+                self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+                self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+                self.assertEqual(self.menu_call("reboot-reserve", "2", "obsolete").returncode, 0)
+                self.assertFalse(list((self.root / "dev/shmem").iterdir()))
+                installed = changed
+
+    def reboot_handoff_fixture(self):
+        ram = self.root / "dev/shmem"
+        boot = ram / "aa-permanent-boot.identity"
+        boot.write_text("aab0000000000001\n")
+        boot.chmod(0o600)
+        return ram
+
+    def reboot_held_fixture(self, ram, token, *, stage=1, pid=12345, start=0x12345678, leg=1):
+        hold = (ram / "mst2-menu-reboot.hold").read_text().split()
+        self.assertEqual(hold[3:], [str(stage), token])
+        identity = ram / ("mst2-menu-process-%d.identity" % pid)
+        identity.write_text("%016x\n" % start)
+        identity.chmod(0o600)
+        authority = ram / "aa-permanent-native-controller.authority"
+        boot = int(hold[1], 16)
+        authority.write_bytes(struct.pack("=7I", 0x3732574f, boot & 0xffffffff, boot >> 32,
+                                         pid, start & 0xffffffff, start >> 32, 1))
+        authority.chmod(0o600)
+        ack = ram / ("mst2-menu-reboot.held.%d.%s" % (stage, token))
+        ack.write_text("MST2_REBOOT_HELD_V1 %s %s %d %s %d %016x %d %s 1\n" %
+                       (hold[1], hold[2], stage, token, pid, start, leg,
+                        "CLEAN" if leg else "IDLE_VERIFIED"))
+        ack.chmod(0o600)
+        return ack, authority, identity
+
+    def seed_legacy_restart(self, intent):
+        journal = self.root / STATE / "journal"
+        ordinary = journal.read_bytes()
+        self.assertEqual(ordinary[:8], b"MSTN0005")
+        legacy = b"MSTN0007" + ordinary[8:-32] + struct.pack(">II", intent, 2)
+        journal.write_bytes(legacy + hashlib.sha256(legacy).digest())
+        return journal, ordinary
+
+    def test_menu_reboot_abort_releases_only_before_apply_intent(self):
+        _, _, installed = self.install_menu()
+        self.stage_geometry(installed)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "first").returncode, 11)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "first").returncode, 11)
+        self.assertFalse(list(ram.glob("mst2-menu-reboot.dispatch.*")))
+        self.reboot_held_fixture(ram, "first")
+        self.assertEqual(self.menu_call("reboot-hold", "1", "first").returncode, 12)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "first").returncode, 11)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "another").returncode, 13)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "first").returncode, 0)
+        self.assertFalse((ram / "mst2-menu-reboot.hold").exists())
+        self.assertFalse(list(ram.glob("mst2-menu-reboot.dispatch.*")))
+        self.assertFalse(list(ram.glob("mst2-menu-reboot.held.*")))
+        self.assertIn("code=0", (ram / "mst2-menu-reboot.status").read_text())
+        self.assertEqual(self.menu_call("reboot-hold", "1", "second").returncode, 11)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "first").returncode, 13)
+        self.assertTrue((ram / "mst2-menu-reboot.hold").exists())
+
+    def test_menu_reboot_handoff_rejects_replaced_owner_and_unsafe_records(self):
+        _, _, installed = self.install_menu()
+        self.stage_geometry(installed)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "held").returncode, 11)
+        ack, authority, identity = self.reboot_held_fixture(ram, "held", leg=0)
+        self.assertEqual(self.menu_call("reboot-hold", "1", "held").returncode, 12)
+        identity.write_text("00000000deadbeef\n")
+        self.assertEqual(self.menu_call("reboot-apply", "1", "held").returncode, 11)
+        identity.write_text("0000000012345678\n")
+        authority.chmod(0o644)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "held").returncode, 11)
+        authority.chmod(0o600)
+        ack.write_text("partial")
+        self.assertEqual(self.menu_call("reboot-apply", "1", "held").returncode, 11)
+        self.assertFalse(list(ram.glob("mst2-menu-reboot.dispatch.*")))
+        request = ram / "mst2-menu-reboot.hold"
+        request.write_text("partial")
+        self.assertEqual(self.menu_call("reboot-hold", "1", "held").returncode, 1)
+        self.assertEqual(request.read_text(), "partial")
+
+    def test_menu_reboot_accepts_positive_stock_idle_but_never_absence(self):
+        _, _, installed = self.install_menu()
+        self.stage_geometry(installed)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "stock").returncode, 11)
+        stock = ram / "aa-permanent-native-most-stock"
+        stock.write_text("MST2_MOST_STOCK_V1 aab0000000000001 23456 0000000000001234 menu\n")
+        stock.chmod(0o600)
+        identity = ram / "mst2-menu-process-23456.identity"
+        identity.write_text("0000000000001234\n")
+        identity.chmod(0o600)
+        image = ram / "mst2-menu-process-23456.image"
+        image.write_text("/ifs2/Most\n")
+        image.chmod(0o600)
+        self.assertEqual(self.menu_call("reboot-hold", "1", "stock").returncode, 12)
+        # Even a partial prior admission defeats the never-loaded proof.
+        admitting = ram / "aa-permanent-native-most-admitting"
+        admitting.touch(mode=0o600)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "stock").returncode, 11)
+        admitting.unlink()
+        identity.write_text("0000000000001235\n")
+        image.write_text("/ifs2/Other\n")
+        self.assertEqual(self.menu_call("reboot-apply", "1", "stock").returncode, 11)
+        image.write_text("/ifs2/Most\n")
+        # Real QNX exec can change birth; a stable stock image and globally
+        # absent native admission prove idle without equating pre/post birth.
+        self.assertEqual(self.menu_call("reboot-apply", "1", "stock").returncode, 12)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "stock").returncode, 12)
+
+    def arm_settings_apply(self, token="settings"):
+        package, paths, before = self.install_menu()
+        after = before.replace("hide_app_turn_card=true", "hide_app_turn_card=false", 1)
+        result = self.menu_call("configure", before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", token).returncode, 11)
+        self.assertEqual(self.menu_call("reboot-apply", "1", token).returncode, 11)
+        self.reboot_held_fixture(ram, token)
+        return package, paths, before, after, ram
+
+    def test_menu_settings_apply_before_reboot_leaves_cohort_unchanged(self):
+        package, paths, before, after, _ = self.arm_settings_apply()
+        journal = self.root / STATE / "journal"
+        target = self.root / SETTINGS
+        installed = {path: (self.root / path.lstrip("/")).read_bytes() for path in paths}
+        self.assertEqual(target.read_text(), before)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        result = self.menu_call("reboot-apply", "1", "settings")
+        self.assertEqual(result.returncode, 12, result.stderr)
+        committed = journal.read_bytes()
+        self.assertEqual(committed[:8], b"MSTN0008")
+        self.assertEqual(target.read_text(), after)
+        inode = target.stat().st_ino
+        for path, data in installed.items():
+            self.assertEqual((self.root / path.lstrip("/")).read_bytes(), data)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "settings").returncode, 12)
+        self.assertEqual(journal.read_bytes(), committed)
+        self.assertEqual(self.menu_call("status").returncode, 12)
+        self.invoke("install", package, "ERROR", "MENU_TRANSACTION_PENDING", extra=(
+                    "--settings", str(self.normalize("sd-before-reboot"))))
+        self.invoke("uninstall", package, "ERROR", "MENU_TRANSACTION_PENDING", extra=("--defer-uninstall", "true"))
+        self.menu_retire_ram()
+        # Simulate a state directory sync and rename failure. A successful
+        # apply never has to retire its receipt on the first cold launch.
+        fault = {"DEPLOY_TEST_FAIL_FSYNC": str(journal.parent), "DEPLOY_TEST_FAIL_RENAME": "journal"}
+        result = self.menu_call("boot", "any", fault=fault)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.stat().st_ino, inode)
+        self.assertEqual(target.read_text(), after)
+        self.assertEqual(journal.read_bytes(), committed)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.invoke("diagnostic-state", package, "DIAGNOSTIC_STATE_ONLY",
+                    with_identity=False, settings=after.encode(), fault=fault)
+        self.assertEqual(journal.read_bytes(), committed)
+        ram = self.reboot_handoff_fixture()
+        (ram / "aa-permanent-boot.identity").write_text("aab0000000000002\n")
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "settings").returncode, 13)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "settings").returncode, 13)
+        self.assertEqual(self.menu_call("configure", after, before).returncode, 0)
+        self.assertNotEqual(journal.read_bytes()[:8], b"MSTN0008")
+        self.assertEqual(self.menu_call("status").returncode, 10)
+
+    def test_menu_apply_crash_preserves_intent_and_blocks_same_boot_sources(self):
+        _, _, before, after, ram = self.arm_settings_apply()
+        journal = self.root / STATE / "journal"
+        fault = {"DEPLOY_TEST_KILL_BEFORE_RENAME": "mst2-projection.conf"}
+        crashed = self.menu_call("reboot-apply", "1", "settings", fault=fault)
+        self.assertEqual(crashed.returncode, -signal.SIGKILL, crashed.stderr)
+        original = journal.read_bytes()
+        self.assertEqual(original[:8], b"MSTN0008")
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        self.assertEqual(self.menu_call("status").returncode, 14)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "settings").returncode, 14)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "settings").returncode, 14)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "foreign").returncode, 13)
+        self.assertEqual(journal.read_bytes(), original)
+        self.assertTrue((ram / "mst2-menu-reboot.hold").exists())
+        self.assertEqual(self.menu_call("boot", "any").returncode, 14)
+        marker, = ram.glob("mst2-menu-configure-*")
+        marker.unlink()
+        self.assertEqual(self.menu_call("boot", "any").returncode, 14)
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), after)
+
+    def test_menu_apply_retry_after_lost_final_reply_is_idempotent(self):
+        _, _, _, after, _ = self.arm_settings_apply()
+        journal = self.root / STATE / "journal"
+        fault = {"DEPLOY_TEST_KILL_AFTER_RENAME": "journal", "DEPLOY_TEST_CRASH_RENAME_OCCURRENCE": "2"}
+        crashed = self.menu_call("reboot-apply", "1", "settings", fault=fault)
+        self.assertEqual(crashed.returncode, -signal.SIGKILL, crashed.stderr)
+        committed = journal.read_bytes()
+        self.assertEqual(committed[:8], b"MSTN0008")
+        self.assertEqual((self.root / SETTINGS).read_text(), after)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "settings").returncode, 12)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "settings").returncode, 12)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "settings").returncode, 12)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "settings").returncode, 13)
+        self.assertEqual(journal.read_bytes(), committed)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "settings").returncode, 14)
+
+    def test_menu_apply_error_can_retry_only_exact_owner_or_recover_cold(self):
+        _, paths, before = self.install_menu()
+        after = self.stage_geometry(before)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "geometry").returncode, 11)
+        self.reboot_held_fixture(ram, "geometry")
+        fault = {"DEPLOY_TEST_FAIL_RENAME": "libcp111-hooks.so"}
+        result = self.menu_call("reboot-apply", "1", "geometry", fault=fault)
+        self.assertEqual(result.returncode, 14, result.stderr)
+        self.assertIn(b"FILE_COMMIT", result.stderr)
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        self.assertEqual((self.root / paths[0].lstrip("/")).read_text(), f"aid-12 1.1.0 {paths[0]}")
+        self.assertEqual(self.menu_call("reboot-apply", "1", "other").returncode, 13)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "geometry").returncode, 14)
+        self.assertEqual(self.menu_call("reboot-apply", "1", "geometry").returncode, 12)
+        self.assertEqual((self.root / SETTINGS).read_text(), after)
+
+    def test_menu_cold_recovery_cancels_only_after_verified_complete_rollback(self):
+        _, paths, before = self.install_menu()
+        self.stage_geometry(before)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "cancel").returncode, 11)
+        self.reboot_held_fixture(ram, "cancel")
+        fault = {"DEPLOY_TEST_FAIL_RENAME": "libcp111-hooks.so"}
+        self.assertEqual(self.menu_call("reboot-apply", "1", "cancel", fault=fault).returncode, 14)
+        journal = self.root / STATE / "journal"
+        old_slate_blob = journal.parent / ("blob-" + digest(f"aid-10 1.1.0 {paths[0]}".encode()))
+        prior = old_slate_blob.read_bytes()
+        old_slate_blob.unlink()
+        self.menu_retire_ram()
+        rejected = self.menu_call("boot", "any", fault=fault)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(b"BACKUP_INTEGRITY", rejected.stderr)
+        self.assertEqual(journal.read_bytes()[:8], b"MSTN0008")
+        old_slate_blob.write_bytes(prior)
+        old_slate_blob.chmod(0o600)
+        result = self.menu_call("boot", "any")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"aid-10 1.1.0 {path}")
+
+    def test_cold_applied_receipt_preserves_upgrade_rollback_and_uninstall(self):
+        old, paths, before = self.install_menu(version="1.0.2", aid="aid-12")
+        old_diag = self.invoke("diagnostic-state", old, "DIAGNOSTIC_STATE_ONLY",
+                               with_identity=False, settings=before.encode())
+        self.assertEqual(len(old_diag["state_sha256"]), 64)
+        candidate, _ = self.make_menu_package("1.0.3")
+        defaults = self.normalize("new-default")
+        self.invoke("install", candidate, "UPDATE_OK", extra=(
+                    "--video-profile", "aid-10", "--settings", str(defaults)), settings=before.encode())
+        init = self.invoke("diagnostic-state", candidate, "DIAGNOSTIC_STATE_ONLY",
+                           with_identity=False, settings=before.encode())
+        after = before.replace("dpi=130", "dpi=151", 1)
+        journal = self.root / STATE / "journal"
+
+        def apply_change():
+            result = self.menu_call("configure", before, after)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ram = self.reboot_handoff_fixture()
+            self.assertEqual(self.menu_call("reboot-hold", "1", "save").returncode, 11)
+            self.reboot_held_fixture(ram, "save")
+            result = self.menu_call("reboot-apply", "1", "save")
+            self.assertEqual(result.returncode, 12, result.stderr)
+            self.menu_retire_ram()
+            self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+            self.assertEqual(journal.read_bytes()[:8], b"MSTN0008")
+
+        apply_change()
+        before_diagnostic = journal.read_bytes()
+        current = self.invoke("diagnostic-state", candidate, "DIAGNOSTIC_STATE_ONLY",
+                              with_identity=False, settings=after.encode())
+        self.assertEqual(current["state_sha256"], init["state_sha256"])
+        self.assertEqual(journal.read_bytes(), before_diagnostic)
+        self.invoke("rollback", candidate, "ROLLBACK_OK", settings=before.encode())
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"aid-12 1.0.2 {path}")
+        apply_change()
+        self.invoke("uninstall", old, "UNINSTALL_PENDING_REBOOT", extra=("--defer-uninstall", "true"))
+        self.assertEqual(journal.read_bytes()[:8], b"MSTN0008")
+        self.invoke("uninstall", old, "UNINSTALL_OK")
+        self.assertFalse((self.root / SETTINGS).exists())
+        self.assertFalse(journal.exists())
+
+    def test_menu_apply_crash_before_durable_intent_allows_verified_abort(self):
+        _, _, before, _, ram = self.arm_settings_apply()
+        fault = {"DEPLOY_TEST_KILL_BEFORE_RENAME": "journal"}
+        crashed = self.menu_call("reboot-apply", "1", "settings", fault=fault)
+        self.assertEqual(crashed.returncode, -signal.SIGKILL, crashed.stderr)
+        self.assertEqual((self.root / SETTINGS).read_text(), before)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual(self.menu_call("reboot-abort", "1", "settings").returncode, 0)
+        self.assertFalse((ram / "mst2-menu-reboot.hold").exists())
+
+    def test_menu_v8_wrong_module_is_refused(self):
+        _, _, _, _, _ = self.arm_settings_apply()
+        self.assertEqual(self.menu_call("reboot-apply", "1", "settings").returncode, 12)
+        journal = self.root / STATE / "journal"
+        original = journal.read_bytes()
+        trailer = struct.pack(">IIII", 1, 2, 0xaab00000, 1) + struct.pack(">I", 8) + b"settings"
+        self.assertTrue(original[:-32].endswith(trailer))
+        body = original[:-32 - len(trailer)] + struct.pack(">I", 99) + trailer[4:]
+        journal.write_bytes(body + hashlib.sha256(body).digest())
+        self.assertEqual(self.menu_call("status").returncode, 1)
+        self.assertEqual(self.menu_call("reboot-reserve", "1", "settings").returncode, 1)
+
+    def test_menu_obsolete_stage_two_can_only_abort_an_exact_old_token(self):
+        _, _, installed = self.install_menu()
+        self.stage_geometry(installed)
+        ram = self.reboot_handoff_fixture()
+        self.assertEqual(self.menu_call("reboot-hold", "1", "second").returncode, 11)
+        hold = (ram / "mst2-menu-reboot.hold").read_text().replace(" 1 second", " 2 second")
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        journal, ordinary = self.seed_legacy_restart(3)
+        boot = journal.read_bytes()
+        self.reboot_handoff_fixture()
+        request = ram / "mst2-menu-reboot.hold"
+        reservation = ram / "mst2-menu-reboot.dispatch.2.second"
+        for path in (request, reservation):
+            path.write_text(hold)
+            path.chmod(0o600)
+        self.assertEqual(self.menu_call("reboot-hold", "2", "unrelated").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-reserve", "2", "second").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-abort", "2", "unrelated").returncode, 13)
+        self.assertEqual(self.menu_call("reboot-abort", "2", "second").returncode, 0)
+        self.assertFalse(request.exists())
+        self.assertFalse(reservation.exists())
+        self.assertEqual(journal.read_bytes(), boot)
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.assertEqual(journal.read_bytes(), ordinary)
+
+    def test_menu_settings_and_no_change_do_not_create_restart_intent(self):
+        _, _, installed = self.install_menu(version="9.4.0")
+        journal = self.root / STATE / "journal"
+        old = journal.read_bytes()
+        self.assertEqual(self.menu_call("configure", installed, installed).returncode, 0)
+        self.assertEqual(journal.read_bytes(), old)
+        self.assertEqual(list((self.root / "dev/shmem").iterdir()), [])
+        changed = installed.replace("dpi=130", "dpi=147", 1)
+        self.assertEqual(self.menu_call("configure", installed, changed).returncode, 0)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual(journal.read_bytes()[:8], old[:8])
+        self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        self.assertEqual(list((self.root / "dev/shmem").iterdir()), [])
+
+    def test_menu_debug_receipt_survives_geometry_restarts_and_settings_changes(self):
+        package, _, installed = self.install_menu(version="9.4.0")
+        journal = self.root / STATE / "journal"
+
+        def receipt_for(settings):
+            result = self.invoke("diagnostic-state", package, "DIAGNOSTIC_STATE_ONLY",
+                                 with_identity=False, settings=settings.encode())
+            return result["state_sha256"]
+
+        receipt = receipt_for(installed)
+        for before, after in (("aid-10", "aid-12"), ("aid-12", "aid-10")):
+            installed = self.stage_geometry(installed, before, after)
+            self.diagnostic("ERROR", "TRANSACTION_PENDING", package=package)
+            self.menu_retire_ram()
+            self.assertEqual(self.menu_call("boot", before).returncode, 10)
+            committed = journal.read_bytes()
+            self.assertEqual(receipt_for(installed), receipt)
+            self.assertEqual(journal.read_bytes(), committed)
+            corrupt = bytearray(committed)
+            corrupt[-40] ^= 1
+            journal.write_bytes(corrupt)
+            self.diagnostic("ERROR", "INVALID_STATE", package=package)
+            journal.write_bytes(committed)
+            self.assertEqual(self.menu_call("boot", after).returncode, 0)
+            self.assertEqual(receipt_for(installed), receipt)
+
+        changed = installed.replace("dpi=130", "dpi=147", 1)
+        self.assertEqual(self.menu_call("configure", installed, changed).returncode, 0)
+        self.diagnostic("ERROR", "TRANSACTION_PENDING", package=package)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 0)
+        self.assertEqual(receipt_for(changed), receipt)
+
+        # The receipt binds the entire declaration, including inactive variants.
+        manifest = package / "profile.json"
+        profile = json.loads(manifest.read_text())
+        profile["video_variants"]["aid-12"]["/extbin/aavideo/test.ts"] = digest(b"new alternate asset")
+        manifest.write_text(json.dumps(profile))
+        self.assertNotEqual(receipt_for(changed), receipt)
+
+        # Mismatched pinned bank files still fail the declared snapshot check.
+        row = next(row for row in profile["files"] if row["path"].endswith(
+            "mst2-menu-bank/aid-12/extbin/aavideo/test.ts"))
+        row["sha256"] = digest(b"new bank contents")
+        manifest.write_text(json.dumps(profile))
+        self.diagnostic("ERROR", "METADATA_MISMATCH", package=package)
+
+    def test_menu_legacy_staged_geometry_applies_without_second_reboot(self):
+        _, _, installed = self.install_menu(version="9.4.0")
+        changed = self.stage_geometry(installed)
+        journal, _ = self.seed_legacy_restart(1)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), installed)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        self.assertEqual(journal.read_bytes()[:8], b"MSTN0005")
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+
+    def test_menu_replays_apply_after_crash_before_commit_publication(self):
+        _, _, installed = self.install_menu(version="9.4.0")
+        changed = self.stage_geometry(installed)
+        self.menu_retire_ram()
+        interrupted = self.menu_call("boot", "aid-10", fault={"DEPLOY_TEST_KILL_BEFORE_RENAME": "journal"})
+        self.assertEqual(interrupted.returncode, -signal.SIGKILL, interrupted.stderr)
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+
+    def test_menu_legacy_ready_and_claimed_require_valid_cohort_before_retirement(self):
+        _, _, installed = self.install_menu(version="9.4.0")
+        self.stage_geometry(installed)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        for intent in (2, 3):
+            with self.subTest(intent=intent):
+                journal, ordinary = self.seed_legacy_restart(intent)
+                legacy = journal.read_bytes()
+                target = self.root / "extbin/aavideo/test.ts"
+                original = target.read_bytes()
+                target.write_bytes(b"unexpected variant")
+                self.assertEqual(self.menu_call("reboot-status").returncode, 0)
+                self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+                self.assertEqual(self.menu_call("boot", "aid-12").returncode, 1)
+                self.assertEqual(journal.read_bytes(), legacy)
+                target.write_bytes(original)
+                self.assertEqual(self.menu_call("boot", "aid-12").returncode, 0)
+                self.assertEqual(journal.read_bytes(), ordinary)
+
+    def test_menu_sd_update_retires_legacy_intent_and_preserves_manual_geometry(self):
+        _, _, installed = self.install_menu(version="9.4.0")
+        changed = self.stage_geometry(installed)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        journal, _ = self.seed_legacy_restart(2)
+        second, _ = self.make_menu_package("9.4.1")
+        defaults = self.normalize("update-restart")
+        self.invoke("install", second, "UPDATE_OK", extra=(
+            "--video-profile", "aid-10", "--settings", str(defaults)), settings=changed.encode())
+        self.assertEqual(journal.read_bytes()[:8], b"MSTN0005")
+        self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+        self.invoke("rollback", second, "ROLLBACK_OK", settings=changed.encode())
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+
+    def test_menu_stages_until_reboot_and_preserves_cohort_and_previous_release(self):
+        first, paths, installed = self.install_menu(aid="aid-12")
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        changed = self.change_profile(installed, "aid-12", "aid-10").replace("dpi=130", "dpi=142", 1)
+        stale = installed.replace("dpi=130", "dpi=143", 1)
+        self.assertEqual(self.menu_call("configure", stale, changed).returncode, 1)
+        result = self.menu_call("configure", installed, changed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual(self.menu_call("boot", "aid-12").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), installed)
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"aid-12 1.1.0 {path}")
+
+        self.menu_retire_ram()
+        launchers = ("/extbin/apps/bin/AndroidAuto", "/extbin/apps/bin/Most")
+        dispatcher = self.root / launchers[1].lstrip("/")
+        original_dispatcher = dispatcher.read_bytes()
+        dispatcher.write_bytes(b"corrupt")
+        rejected = self.menu_call("boot", "any")
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(b"MENU_DISPATCH_INTEGRITY", rejected.stderr)
+        self.assertEqual((self.root / SETTINGS).read_text(), installed)
+        dispatcher.write_bytes(original_dispatcher)
+        result = self.menu_call("boot", "aid-12", launchers[0],
+                                fault={"DEPLOY_TEST_FAIL_RENAME": "AndroidAuto"})
+        self.assertEqual(result.returncode, 10, result.stderr)
+        self.assertEqual(self.menu_call("boot", "aid-12", launchers[1]).returncode, 10)
+        self.assertEqual(self.menu_call("boot", "aid-12", "/unexpected/launcher").returncode, 2)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        for path in paths:
+            aid = "aid-12" if path in launchers else "aid-10"
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"{aid} 1.1.0 {path}")
+        intent = (self.root / STATE / "journal").read_bytes()
+        self.invoke("diagnostic-state", first, "DIAGNOSTIC_STATE_ONLY", with_identity=False,
+                    extra=("--video-profile", "aid-12", "--settings", str(self.normalize("diag"))),
+                    settings=changed.encode())
+        self.assertEqual((self.root / STATE / "journal").read_bytes(), intent)
+
+        alternate_launcher = self.root / ("extbin/apps/mst2-menu-bank/aid-10" + launchers[1])
+        bytes_before = alternate_launcher.read_bytes()
+        alternate_launcher.write_bytes(b"corrupt")
+        rejected = self.menu_call("boot", "aid-12", launchers[1])
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(b"MENU_DISPATCH_INTEGRITY", rejected.stderr)
+        alternate_launcher.write_bytes(bytes_before)
+
+        # Upgrade with packaged defaults for another geometry still keeps
+        # the user's installed selection and current setting values.
+        second, _ = self.make_menu_package("1.1.1")
+        defaults = self.normalize("update-defaults")
+        self.invoke("install", second, "UPDATE_OK", extra=(
+            "--video-profile", "aid-12", "--settings", str(defaults)), settings=changed.encode())
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        again = changed.replace("dpi=142", "dpi=146", 1)
+        self.assertEqual(self.menu_call("configure", changed, again).returncode, 0)
+        self.menu_retire_ram()
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.invoke("rollback", second, "ROLLBACK_OK", settings=changed.encode())
+        self.assertEqual((self.root / SETTINGS).read_text(), changed)
+        self.invoke("status", first, "INSTALLED", settings=changed.encode())
+
+    def test_menu_boot_concurrency_and_verified_cancel(self):
+        _, paths, installed = self.install_menu()
+        change = self.change_profile(installed, "aid-10", "aid-12")
+        self.assertEqual(self.menu_call("configure", installed, change).returncode, 0)
+        self.menu_retire_ram()
+        lock_path = self.root / STATE / "lock"
+        with lock_path.open("r+b") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.menu_call("boot", "aid-10").returncode, 11)
+            self.assertEqual(self.menu_call("reboot-status").returncode, 11)
+            self.assertEqual(self.menu_call("reboot-claim").returncode, 11)
+        fault = {"DEPLOY_TEST_FAIL_RENAME": "runtime.pins.sh"}
+        result = self.menu_call("boot", "aid-10", fault=fault)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.menu_call("status").returncode, 0)
+        self.assertEqual(self.menu_call("reboot-claim").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), installed)
+
+        self.assertEqual(self.menu_call("configure", installed, change).returncode, 0)
+        self.menu_retire_ram()
+        marker = self.work / "menu-writer-paused"
+        fault = {"DEPLOY_TEST_PAUSE_BEFORE_RENAME": "runtime.pins.sh", "DEPLOY_TEST_RENAME_MARKER": str(marker)}
+        first = self.menu_call("boot", "aid-10", fault=fault, wait=False)
+        try:
+            deadline = time.monotonic() + 3
+            while not marker.exists() and first.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(marker.exists())
+            self.assertEqual(self.menu_call("boot", "any").returncode, 11)
+            os.kill(first.pid, signal.SIGCONT)
+            self.assertEqual(first.wait(timeout=10), 10, first.communicate()[1])
+        finally:
+            if first.poll() is None:
+                first.kill()
+                first.communicate()
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.assertEqual((self.root / SETTINGS).read_text(), change)
+        for path in paths:
+            aid = "aid-10" if Path(path).name in ("AndroidAuto", "Most") else "aid-12"
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"{aid} 1.1.0 {path}")
+
+    def test_menu_boot_resumes_partial_geometry_commit(self):
+        _, paths, installed = self.install_menu(aid="aid-10")
+        change = self.change_profile(installed, "aid-10", "aid-12")
+        self.assertEqual(self.menu_call("configure", installed, change).returncode, 0)
+        self.menu_retire_ram()
+        interrupted = self.menu_call("boot", "aid-10", fault={"DEPLOY_TEST_KILL_AFTER_RENAME": "runtime.pins.sh"})
+        self.assertEqual(interrupted.returncode, -signal.SIGKILL, interrupted.stderr)
+        self.assertEqual(self.menu_call("status").returncode, 10)
+        self.assertEqual((self.root / SETTINGS).read_text(), installed)
+        self.assertEqual(self.menu_call("boot", "aid-10").returncode, 10)
+        self.assertEqual((self.root / SETTINGS).read_text(), change)
+        for path in paths:
+            aid = "aid-10" if Path(path).name in ("AndroidAuto", "Most") else "aid-12"
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"{aid} 1.1.0 {path}")
+
+    def assert_menu_uninstall_recovery(self, partial):
+        package, paths, installed = self.install_menu(aid="aid-10")
+        proposed = self.change_profile(installed, "aid-10", "aid-12")
+        self.assertEqual(self.menu_call("configure", installed, proposed).returncode, 0)
+        if partial:
+            self.menu_retire_ram()
+            interrupted = self.menu_call("boot", "aid-10", fault={"DEPLOY_TEST_KILL_AFTER_RENAME": "runtime.pins.sh"})
+            self.assertEqual(interrupted.returncode, -signal.SIGKILL, interrupted.stderr)
+        (self.root / "extbin/mst2-delphi-nav-state" /
+         ("blob-" + digest(proposed.encode()))).unlink()
+        self.invoke("status", package, "ERROR", "TRANSACTION_PENDING")
+        self.invoke("uninstall", package, "UNINSTALL_PENDING_REBOOT",
+                    extra=("--defer-uninstall", "true"))
+        self.invoke("uninstall", package, "UNINSTALL_OK")
+        for path in paths:
+            target = self.root / path.lstrip("/")
+            if target.name in ("AndroidAuto", "Most"):
+                self.assertEqual(target.read_text(), f"stock {path}")
+            else:
+                self.assertFalse(target.exists(), target)
+        self.assertFalse((self.root / SETTINGS).exists())
+
+    def test_menu_pending_can_be_uninstalled_without_staged_settings(self):
+        self.assert_menu_uninstall_recovery(partial=False)
+
+    def test_menu_partial_commit_can_be_uninstalled_without_staged_settings(self):
+        self.assert_menu_uninstall_recovery(partial=True)
+
+    def test_menu_update_preserves_legacy_installed_aid_and_settings(self):
+        legacy, paths = self.make_menu_package("1.0.2")
+        declaration = legacy / "profile.json"
+        profile = json.loads(declaration.read_text())
+        profile["files"] = [file for file in profile["files"]
+                            if not file["path"].startswith("/extbin/apps/mst2-menu-bank/")
+                            and file["path"] != "/extbin/apps/mst2-menu-info.conf"]
+        declaration.write_text(json.dumps(profile))
+        settings = self.normalize("legacy", "[android-auto.aid-10]\ndpi=148\n")
+        active = b"active_video_profile=aid-12\n\n" + settings.read_bytes()
+        self.invoke("install", legacy, "INSTALL_OK",
+                    extra=("--video-profile", "aid-12", "--settings", str(settings)), settings=active)
+        updated, _ = self.make_menu_package("1.0.3")
+        defaults = self.normalize("menu-default")
+        self.invoke("install", updated, "UPDATE_OK",
+                    extra=("--video-profile", "aid-10", "--settings", str(defaults)), settings=active)
+        self.invoke("diagnostic-state", updated, "DIAGNOSTIC_STATE_ONLY", with_identity=False,
+                    extra=("--video-profile", "aid-10", "--settings", str(defaults)), settings=active)
+        self.assertEqual((self.root / SETTINGS).read_bytes(), active)
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"aid-12 1.0.3 {path}")
+        self.invoke("rollback", updated, "ROLLBACK_OK", settings=active)
+        for path in paths:
+            self.assertEqual((self.root / path.lstrip("/")).read_text(), f"aid-12 1.0.2 {path}")
+
+    def test_menu_recovery_refuses_foreign_target_and_mode_only_refuses_geometry(self):
+        _, _, installed = self.install_menu(with_bank=False, with_carplay=False)
+        change = self.change_profile(installed, "aid-10", "aid-12")
+        self.assertEqual(self.menu_call("configure", installed, change).returncode, 1)
+        options = installed.replace("dpi=130", "dpi=144", 1)
+        self.assertEqual(self.menu_call("configure", installed, options).returncode, 0)
+        self.menu_retire_ram()
+        target = self.root / SETTINGS
+        foreign = installed + "# unexpected owner\n"
+        target.write_text(foreign)
+        self.assertEqual(self.menu_call("boot", "any").returncode, 1)
+        self.assertEqual(target.read_text(), foreign)
+        target.write_text(installed)
+        self.assertEqual(self.menu_call("boot", "any").returncode, 0)
+        self.assertEqual(target.read_text(), installed)
+
     def test_video_selection_upgrade_diagnostics_rollback_and_uninstall(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
         legacy = self.make_package("1.0.3", entries)
-        first = self.make_package("1.0.4", entries)
-        second = self.make_package("1.0.5", entries)
+        first = self.make_package("9.0.4", entries)
+        second = self.make_package("9.0.5", entries)
         self.declare_video(first)
         self.declare_video(second, b"updated alternate")
         self.invoke("install", legacy, "INSTALL_OK")
@@ -459,7 +1539,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_video_selection_error_precedes_device_writes(self):
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        candidate = self.make_package("1.0.4", [*self.entries, *entries])
+        candidate = self.make_package("9.0.4", [*self.entries, *entries])
         before = self.snapshot_device()
         self.declare_video(candidate, target="/ffs/data/baseline")
         self.invoke("install", candidate, "ERROR", "INVALID_VIDEO_PROFILE",
@@ -474,7 +1554,7 @@ class TransactionTests(unittest.TestCase):
         paths = ('/extbin/aavideo/test.ts', '/extbin/apps/bin/AndroidAuto',
                  '/extbin/apps/bin/Most', '/extbin/apps/bin/.aa-second-probe-live-r1/probe.so',
                  runtime + 'runtime.pins.sh', runtime + 'aa-live-codec')
-        candidate = self.make_package('1.0.4', [(path, b'default', '0750', None) for path in paths])
+        candidate = self.make_package('9.0.4', [(path, b'default', '0750', None) for path in paths])
         declaration = candidate / 'profile.json'
         profile = json.loads(declaration.read_text())
         profile['video_profile'] = 'aid-10'
@@ -547,7 +1627,7 @@ class TransactionTests(unittest.TestCase):
         paths = ("/extbin/aavideo/test.ts", *launchers,
                  "/extbin/apps/bin/.aa-second-probe-live-r1/probe.so",
                  runtime + "runtime.pins.sh", runtime + "aa-live-codec", hooks)
-        candidate = self.make_package("1.0.4", [
+        candidate = self.make_package("9.0.4", [
             (path, b"aid10", "0750", None) for path in (*paths, *shared)
         ])
         declaration = candidate / "profile.json"
@@ -583,8 +1663,8 @@ class TransactionTests(unittest.TestCase):
 
     def test_auto_does_not_replace_an_installed_video_profile_missing_from_update(self):
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        first = self.make_package("1.0.4", entries)
-        second = self.make_package("1.0.5", entries)
+        first = self.make_package("9.0.4", entries)
+        second = self.make_package("9.0.5", entries)
         self.declare_video(first)
         self.declare_video(second, alternate=None)
         self.invoke("install", first, "INSTALL_OK", extra=("--video-profile", "test-aid"))
@@ -597,7 +1677,7 @@ class TransactionTests(unittest.TestCase):
     def test_video_selection_is_not_rebound_after_interrupted_install(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        candidate = self.make_package("1.0.4", entries)
+        candidate = self.make_package("9.0.4", entries)
         self.declare_video(candidate)
         self.invoke("install", candidate, "SIGKILL", extra=("--video-profile", "test-aid"),
                     fault={"DEPLOY_TEST_KILL_AFTER_RENAME": "test.ts"})
@@ -610,13 +1690,13 @@ class TransactionTests(unittest.TestCase):
     def test_video_selection_survives_single_video_test_package(self):
         destination = self.root / "extbin/aavideo/test.ts"
         entries = [("/extbin/aavideo/test.ts", b"default video", "0640", None)]
-        standalone = self.make_package("1.0.4", [
+        standalone = self.make_package("9.0.4", [
             ("/extbin/aavideo/test.ts", b"standalone alternative", "0640", None),
         ])
         path = standalone / "profile.json"
         path.write_text(json.dumps({**json.loads(path.read_text()),
                                     "video_profile": "test-aid", "video_profile_default": "default-aid"}))
-        bundled = self.make_package("1.0.5", entries)
+        bundled = self.make_package("9.0.5", entries)
         self.declare_video(bundled, b"bundled alternative")
         self.invoke("install", standalone, "INSTALL_OK")
         self.invoke("install", bundled, "UPDATE_OK")
@@ -624,7 +1704,7 @@ class TransactionTests(unittest.TestCase):
 
     def test_entry_passes_video_profile_from_card_config(self):
         destination = self.root / "extbin/aavideo/test.ts"
-        candidate = self.make_package("1.0.4", [
+        candidate = self.make_package("9.0.4", [
             ("/extbin/aavideo/test.ts", b"default video", "0640", None),
         ])
         self.declare_video(candidate)
@@ -1094,18 +2174,18 @@ class TransactionTests(unittest.TestCase):
     def test_skip_version_rollback_and_uninstall_preserve_actual_first_backup(self):
         self.invoke("install", expected="INSTALL_OK")
         v1_fingerprint = self.diagnostic("DIAGNOSTIC_STATE_ONLY")["state_sha256"]
-        v4 = self.make_package("1.0.4", [
+        v4 = self.make_package("9.0.4", [
             ("/ffs/data/baseline", b"v4", "0644", None),
             ("/extbin/own/sub/fourth", b"v4 added", "0600", None),
         ])
         result = self.invoke("install", package=v4, expected="UPDATE_OK")
-        self.assertEqual(result["version"], "1.0.4")
+        self.assertEqual(result["version"], "9.0.4")
         self.assertEqual(self.saved.read_bytes(), b"v4")
         fourth = self.added.with_name("fourth")
         self.assertEqual(fourth.read_bytes(), b"v4 added")
         self.assertFalse(self.added.exists())
         active = self.diagnostic("DIAGNOSTIC_STATE_ONLY", package=v4)
-        self.assertEqual(active["version"], "1.0.4")
+        self.assertEqual(active["version"], "9.0.4")
         self.assertNotEqual(active["state_sha256"], v1_fingerprint)
         result = self.invoke("rollback", package=v4, expected="ROLLBACK_OK")
         self.assertEqual(result["version"], "1.0.1")
@@ -1573,7 +2653,7 @@ class TransactionTests(unittest.TestCase):
     def test_diagnostic_state_binds_package_profile_and_release_to_journal(self):
         self.invoke("install", expected="INSTALL_OK")
         alternate_release = self.work / "release.json"
-        alternate_release.write_text('{"version":"1.0.4"}')
+        alternate_release.write_text('{"version":"9.0.4"}')
         result = self.diagnostic("ERROR", "METADATA_MISMATCH",
                                  extra=("--release", str(alternate_release)))
         self.assertEqual(result["version"], "1.0.1")

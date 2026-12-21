@@ -11,7 +11,7 @@
 #define AA_RECOVERY_FAULT_WRITE_DIRECTORY AA_RECOVERY_FAULT_DIRECTORY
 #endif
 
-enum { RECORD_WORDS = 15, POLL_NS = 250000000, MAX_WRITES_PER_BOOT = 16 };
+enum { RECORD_WORDS = 31, POLL_NS = 250000000, MAX_WRITES_PER_BOOT = 16 };
 _Static_assert(sizeof(struct recovery_fault_record) == RECORD_WORDS * sizeof(uint32_t),
                "journal mailbox words must match the record");
 
@@ -39,6 +39,14 @@ static const char *stage_name(uint32_t stage)
     return stage < sizeof(names) / sizeof(*names) ? names[stage] : names[0];
 }
 
+const char *recovery_clean_result_name(uint32_t result)
+{
+    static const char *const names[] = {"none", "accepted", "tx_unproven", "child_gone",
+        "route_lost", "reply_changed", "clock_invalid", "unstamped", "future", "stale",
+        "refused", "missing", "guarded", "retire_unproven"};
+    return result < sizeof(names) / sizeof(*names) ? names[result] : "unknown";
+}
+
 static const char *origin_name(const struct recovery_fault_record *record)
 {
     if (record->origin_media) return "media_fault";
@@ -58,6 +66,7 @@ static const char *origin_name(const struct recovery_fault_record *record)
 static size_t encode(char text[AA_RECOVERY_FAULT_LIMIT], const struct recovery_fault_record *record,
                      uint64_t sequence)
 {
+    const struct recovery_clean_check *clean = &record->clean_check;
     int bytes = snprintf(text, AA_RECOVERY_FAULT_LIMIT,
         AA_RECOVERY_FAULT_HEADER "%016" PRIx64 "\n"
         "component=most-recovery boot=%08" PRIx32 "%08" PRIx32 " origin_leg=%" PRIu32
@@ -65,12 +74,23 @@ static size_t encode(char text[AA_RECOVERY_FAULT_LIMIT], const struct recovery_f
         "reason=%s origin_media=%" PRIu32 " origin_control=%" PRIu32
         " last_media=%" PRIu32 " last_control=%" PRIu32 "\n"
         "stage=%s tx_done=%" PRIu32 " cleanup=%" PRIu32
-        " disconnect_state=%" PRIu32 " disconnect_result=%" PRIu32 "\n",
+        " disconnect_state=%" PRIu32 " disconnect_result=%" PRIu32 "\n"
+        "aa_frames=%" PRIu32 " carplay_frames=%" PRIu32 " slate_frames=%" PRIu32 "\n"
+        "tx_job=%" PRIu32 " tx_state=%" PRIu32 " tx_error=%" PRIu32
+        " tx_close_errno=%" PRIu32 "\n"
+        "clean_check=%s loop_ms=%" PRIu32 " checked_ms=%" PRIu32
+        " reply_ms=%" PRIu32 " reply_gen=%" PRIu32 " reply_state=%" PRIu32
+        " reply_detail=%" PRIu32 " command_flags=%" PRIu32 " client_pid=%" PRIu32 "\n",
         sequence, record->boot_hi, record->boot_lo, record->origin_leg, record->leg,
         record->origin_ms, record->sampled_ms, origin_name(record), record->origin_media,
         record->origin_control, record->last_media, record->last_control,
         stage_name(record->stage), record->tx_done, record->cleanup,
-        record->disconnect_state, record->disconnect_result);
+        record->disconnect_state, record->disconnect_result,
+        record->aa_frames, record->carplay_frames, record->slate_frames,
+        record->tx_job, record->tx_state, record->tx_error, record->tx_close_errno,
+        recovery_clean_result_name(clean->result), clean->loop_ms, clean->checked_ms,
+        clean->reply_ms, clean->reply_generation, clean->reply_state, clean->reply_detail,
+        clean->command_flags, clean->client_pid);
     if (bytes < 0 || (unsigned)bytes >= AA_RECOVERY_FAULT_LIMIT)
         return 0;
     size_t used = (size_t)bytes;

@@ -12,7 +12,7 @@ Start here to build the current source, add a head-unit (HU) profile, port firmw
 | [EU 17263](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/build.json) | `MST2_EU_VW_P0883D`, MU0883, STD2 Plus | [MU0883](../../src/platform/delphi/mu0883-std2plus/adapter.json) |
 | [NAR 17264 converted to EU](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json) | `MST2_EU_VW_P0883D`, MU0883, STD2 Plus | MU0883 with the profile-specific compass inputs |
 
-Each HU has two build configurations. The default [`aid-10`](../../video-profiles/aid-10.json) has a 1010×376 visible area in a 1024×384 coded frame. [`aid-12`](../../video-profiles/aid-12.json) uses 800×480 and remains experimental for both Android Auto and CarPlay. The six successful 1.0.1 cross-builds used prepared local inputs on one host. The recorded 1.0.1 vehicle result covers MU0879 EU 17263 with AID10. Vehicle validation of both MU0883 configurations and either phone source on AID12 remains pending for this release. [Compatibility matrix](PROJECT-compatibility-matrix.md) · [Validation scope](PROJECT-validation-summary.md#carplay-validation)
+Each HU has two video configurations: `aid-10` for the 10.25-inch AID (1010×376 visible in a 1024×384 coded frame), and `aid-12` for the experimental 12.3-inch AID (800×480). Follow the [compatibility matrix](PROJECT-compatibility-matrix.md) for version-specific host, bench and vehicle evidence; a new local candidate does not inherit physical acceptance just because its base release passed.
 
 ## Prepare and check the build inputs
 
@@ -24,45 +24,40 @@ Check out the source version you intend to build. Use the actual installed softw
 | Factory files for CarPlay and iAP2 | Use `inputs/carplay/0879/` or `inputs/carplay/0883/` for the ten files listed in [the CarPlay input recipe](../../tools/carplay_inputs.py). Both MU0883 profiles use the same set. Keep the factory `iap2.cfg` as supplied. The builder derives the required output from it. |
 | QNX SDK and ARM tools | Use the pinned ARMv7 sysroot and reference toolchain described in the input checklist. Keep the SDK libraries and the factory libc files in their distinct roles. Input preflight checks tool availability and selected SDK hashes. The build uses additional headers, startup objects and libraries. |
 | Java API and tools | Use the pinned OEM and DSI archives, J9 classes, ASM and JDK in the [Java build guide](../../src/navigation/README.md#external-inputs). The reference JDK bytes are from macOS arm64. A compatible Python version alone is insufficient to reproduce this build on another host. |
-| FFmpeg and x264 | Supply the exact source archives. The release builder builds both dependency configurations as needed. AID10 uses the widget-art build and AID12 uses the ordinary build. |
+| FFmpeg and x264 | Supply the exact source archives. The release builder builds both dependency configurations as needed. 10.25-inch AID uses the widget-art build and 12.3-inch AID uses the ordinary build. |
 | Compass helper for NAR→EU 17264 | Supply the exact external helper at `inputs/compass/navsd-cold-early`. This input is specific to the converted profile and needed for both rasters. [Profile input details](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md) |
 
 Keep the SDK, factory binaries, personal backups and build inputs out of the contribution. The default local build input directory is `inputs/`. Use one of `--inputs-dir /path/to/inputs` and `--config /path/to/local-config.json` for another layout. For a custom release config, use absolute paths and fill in the selected `oem_dirs` and `carplay_oem_dirs` entries. The standalone profile builder takes the dependency paths `video.ffmpeg` and `video.ffmpeg_widgets` in the generated `profile-build-config.json`. The release builder uses the source archive paths. [Example release config](../../tools/build-config.example.json)
 
-The current prepared startup configuration requires `--experimental-carplay111` in a complete build, including a build intended for an Android Auto-only test. The flag selects the CarPlay-enabled source/package recipe. A connected phone still selects its own projection protocol. Run both checks from the repository root. This example starts with EU MU0879.
+The current prepared startup configuration requires `--carplay` in a complete build, including a build intended for an Android Auto-only test. The flag selects the CarPlay-enabled source/package recipe. A connected phone still selects its own projection protocol. Run both checks from the repository root. This example starts with EU MU0879.
 
 ```sh
 HU=delphi-mst2-eu-vw-p0879d-std2plus-variant-17263
 python3 -B tools/build.py --profile "$HU" --check-startup
-python3 -B tools/build_release.py --profile "$HU" --check-inputs --experimental-carplay111
+python3 -B tools/build_release.py --profile "$HU" --check-inputs --carplay
 ```
 
 The startup check verifies the prepared files declared in the profile against the size, CRC32 and SHA-256 conditions. It also checks the chosen video binding. For a port, use `--stock-startup-dir` to check original file sizes and accepted CRC32 values, and `--startup-dir` to point to a separate prepared tree. Record the provenance and exact hashes of the originals. The release preflight checks external inputs and build bindings without compiling or creating an output directory. It skips the check that the prepared startup actually selects the CarPlay service. The full build checks that selection. [Startup and input verification](PROJECT-build-inputs.md)
 
-## Build one configuration, then the matrix
+## Build one head unit, then the matrix
 
-Build one known combination before changing the source. Use a new output directory outside the source tree. The following example uses the release notes for 1.0.1. Use the date and source snapshot of your reference package if you are comparing an earlier archive.
+Start with one supported HU and both toolbox video layouts. Set `RELEASE_VERSION` (`X.Y.Z`) and `ZIP_DATE` (`YYYY-MM-DD`), and provide matching EN/RU release notes before the package build. Keep the output new and outside the source checkout. For byte comparison with an older release, use its own source tag, recipe and inputs.
 
 ```sh
-RELEASE_VERSION=1.0.1
-ZIP_DATE=2026-12-17
-python3 -B tools/build_release.py --experimental-carplay111 \
-  --profile "$HU" --video-profile aid-10 \
-  --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
-  --output ../mst2-build-mu0879-aid10
+python3 -B tools/build_release.py --carplay --mod-menu \
+  --profile "$HU" --version "$RELEASE_VERSION" --zip-date "$ZIP_DATE" \
+  --output ../mst2-build-toolbox-mu0879
 ```
 
-For all six current combinations, run the preflight with the same arguments for the local inputs and omit `--profile`. In the build command omit both `--profile` and `--video-profile` and use a new output directory. `--profile` can be repeated to select a subset of HUs. With exactly one explicit HU, `--video-profile` produces one base payload. Without it, each selected HU gets its default and all declared alternatives. Supplying any `--with-video HU_ID VIDEO_ID` replaces automatic selection of alternatives for the whole invocation. Use it separately from `--video-profile`.
+For the complete three-HU package, omit `--profile` and choose a new output directory. With the normal toolbox recipe, leave `--video-profile` unset: both AID layouts must be installed. Repeat `--profile` to choose a subset. Without `--mod-menu`, a component/control build may use `--video-profile` for a single explicit HU. `--with-video HU_ID VIDEO_ID` replaces implicit alternative selection for all selected HUs, so list every intended alternative explicitly.
 
-Find the result under the output directory as `mst2-delphi-mod-1.0.1-experimental-carplay111.zip`. For each HU and video configuration, keep `BUILD_COMPARISON.json`, the build and dependency logs and the ZIP's SHA-256. Review `pass`, the source and mode of each file, the four installer helpers and the explicit set of regenerated hashes. Check the ZIP's `MANIFEST.json` for the shipped video choices and CarPlay flag.
-
-For a standalone rebuild, run `tools/build.py --portable --experimental-carplay111` with that profile, the generated config and a new output directory. To package one or more verified profile outputs, pass `--experimental-carplay111` to `tools/package_sd.py` and repeat `--build HU_ID BUILD_DIR` for every required output. The package and profile builds must use the same CarPlay mode. A multi-video package must include the HU's default build. [Build and packaging options](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#release-build-options)
+The result is `mst2-delphi-mod-<version>.zip`. Keep each configuration's `BUILD_COMPARISON.json`, command/input receipts, dependency logs, archive hash and byte/mode comparison. Verify `mod_menu`, `carplay` and `video_profile_choices` in `MANIFEST.json`. [Packaging details](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release)
 
 ### What reproducibility evidence covers
 
 A passing profile report accepts exact pins for fixed inputs and approved new hashes for files regenerated by that recipe. Comparing an extracted reference with `build.py --reference-profile` adds per-file byte and mode evidence. Compare the full archive using `package_sd.py --reference` and its SHA-256. Exact ZIP comparison also depends on the source snapshot, input and tool hashes, FFmpeg dependency results, bundled document bytes, ZIP date, order of build groups and packager environment. A documentation edit may change the ZIP.
 
-For 1.0.1, the six profile builds and a byte-identical repack of the existing outputs are separate results. A fresh-host reproduction starting from external inputs, including rebuilding the dependencies, has yet to be demonstrated. Include your command, tool versions, input hashes and receipts when reporting a result. [Reproduction and comparison levels](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#comparison-levels)
+A byte-identical repack of existing outputs and a complete build on a clean host are different checks. Full reproduction requires rebuilding dependencies from external inputs. Include commands, tool versions, input hashes and receipts. [Comparison levels](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#comparison-levels)
 
 ## Add an identity using a verified adapter
 
@@ -92,18 +87,30 @@ Use the existing video ID if testing another AID model with an existing geometry
 
 Check the AA display offer and viewport, CarPlay session offer and coded-frame checks, canvas and encoder dimensions, video placeholder, startup buffer sizes and playback on the AID. The affected source includes the [video builder](../../tools/build_video.py), shared geometry, codec and slate sources, the [CarPlay geometry header](../../src/common/carplay_video_profile.h) and the [managed projection settings](../../src/common/projection_settings.h). Test the defaults and valid/invalid config for the geometry.
 
-For a bundle with multiple rasters per HU, [the packager](../../tools/package_sd.py) and [the installer](../../installer/install_engine.c) must agree on the permitted variant files. The current AID12 alternate replaces the complete video-dependent set, including the two pinned launchers and, in a CarPlay build, the session library. Other alternate IDs currently have the limited slate-only override rules. Add a new raster to a shared archive only after validating those rules for its actual outputs. [Video binding and variant layout](PROJECT-profile-schema.md#video-binding)
+For a bundle with multiple rasters per HU, [the packager](../../tools/package_sd.py) and [the installer](../../installer/install_engine.c) must agree on the permitted variant files. The current 12.3-inch AID alternate replaces the complete video-dependent set, including the two pinned launchers and, in a CarPlay build, the session library. Other alternate IDs currently have the limited slate-only override rules. Add a new raster to a shared archive only after validating those rules for its actual outputs. [Video binding and variant layout](PROJECT-profile-schema.md#video-binding)
+
+<a id="host-checks"></a>
 
 ## Verify and submit
+
+If files were added, removed or changed, [refresh the source inventories](#refresh-the-source-inventories) before checking the source tree.
 
 Run the [CI workflow](../../.github/workflows/ci.yml) checks appropriate to the change. From the project root, the main entry points for the installer, release builder and video are:
 
 ```sh
+python3 -B src/mod-menu/catalog/generate.py --check
+python3 -B tools/check_source_tree.py
 python3 -B -m unittest discover -s tests -p test_build_release.py
 python3 -B -m unittest discover -s tests/installer
+python3 -B -m unittest discover -s tests/mod-menu
+python3 -B -m unittest discover -s tests/navigation
 python3 -B -m unittest discover -s tests/video
+python3 -B -m unittest discover -s tests/aa_media
 python3 -B tests/carplay/run_host.py
+sh tests/video/run_transport.sh /tmp/mst2-transport-test
 ```
+
+Use the tools and compiler environment pinned by the CI workflow, including shell/workflow lint and startup checks for each profile. The public host suites need no OEM binaries. Menu Java data/UI checks and ARM/QNX runs need the external inputs described in the [toolbox development guide](PROJECT-mod-menu-development.md). The graphical QEMU preview is an additional visual check. Match Linux/GCC CI separately from macOS/Clang, retain sanitizer failures and report unavailable checks and conditional skips explicitly.
 
 The offer suite requires macOS CoreFoundation and is explicitly skipped on other hosts; a skip is not a passed offer test. The CarPlay runner defaults to all suites and requires a host C compiler with AddressSanitizer and UndefinedBehaviorSanitizer support. It uses `CC` if set. Use `--suite media`, `--suite receiver`, `--suite offer` or `--suite route` for a component check. The [contributor guide](PROJECT-contributing.md#checks-appropriate-to-the-change) covers AA/media, transport and Java checks and their dependencies.
 

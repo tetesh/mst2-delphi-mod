@@ -544,7 +544,7 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         if self.speed_limit_overlay:
             report["speed_limit_overlay"] = True
         if self.experimental_carplay111:
-            report["experimental_carplay111"] = True
+            report["carplay"] = True
         if self.portable:
             report["video_thread_priorities"] = {"most": 12, "gfxclient": 12, "decoder": 11,
                                                  "ve_worker": 11, "ve_caller": 11}
@@ -572,25 +572,26 @@ def main():
     parser.add_argument("--video-backend", choices=VIDEO_BACKEND_FLAGS, default=DEFAULT_VIDEO_BACKEND,
                         help="select compile-time video geometry")
     parser.add_argument("--speed-limit-overlay", action="store_true",
-                        help="draw detected speed limits on the portable AID 10 map")
+                        help="draw detected speed limits on the portable AID 10.25 map")
     parser.add_argument("--pipeline-aid10", action="store_true",
                         help=argparse.SUPPRESS)
     parser.add_argument("--cm-owner-recovery", choices=(CM_OWNER_BACKEND,),
                         help="include the pinned MOST recovery backend in a portable build")
-    parser.add_argument("--experimental-carplay111", action="store_true",
-                        help="include the experimental CarPlay 111 source in the portable sender")
+    parser.add_argument('--carplay', dest='experimental_carplay111', action='store_true',
+                        help='include the CarPlay source in the portable sender')
+    parser.add_argument('--experimental-carplay111', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument("--reference-profile", type=Path, help="unmodified extracted MU0879 profile for exact comparison")
     args = parser.parse_args()
     if args.cm_owner_recovery and not args.portable:
         parser.error("--cm-owner-recovery requires --portable")
     if args.experimental_carplay111 and not args.portable:
-        parser.error("--experimental-carplay111 requires --portable")
+        parser.error("--carplay requires --portable")
     if args.video_backend != DEFAULT_VIDEO_BACKEND and not args.portable:
         parser.error("--video-backend requires --portable for alternative geometry")
     if args.speed_limit_overlay and (not args.portable or args.video_backend == AID12_VIDEO_BACKEND):
-        parser.error("--speed-limit-overlay requires the portable AID 10 geometry")
+        parser.error("--speed-limit-overlay requires the portable AID 10.25 geometry")
     if args.pipeline_aid10 and not args.speed_limit_overlay:
-        parser.error("--pipeline-aid10 requires the portable AID 10 overlay backend")
+        parser.error("--pipeline-aid10 requires the portable AID 10.25 overlay backend")
     if args.portable and (args.allocator_source_label or args.reference_profile):
         parser.error("--portable cannot use historical reference or allocator metadata")
     if args.reference_profile and not args.allocator_source_label:

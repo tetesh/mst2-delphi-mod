@@ -2,6 +2,7 @@
 #include "sha256.h"
 #include "permanent_launch.h"
 #include "runtime_config.h"
+#include "menu_boot.h"
 #include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -51,6 +52,9 @@ int aa_capture_launch(char **argv, char **env)
     if (!hash_pin(ORIGINAL, ORIGINAL_SIZE, ORIGINAL_SHA)) return 126;
     /* Disabled rollback must never inspect an optional observer/codec first. */
     if (aa_permanent_is_disabled()) goto parent;
+#ifdef MST2_MENU_ENGINE_SHA
+    if (!mst2_menu_boot(MST2_MENU_GEOMETRY, "/extbin/apps/bin/AndroidAuto", argv)) goto parent;
+#endif
     unsigned count = 0;
     while (env[count]) {
         if (count == 240 || prefix(env[count], "LD_PRELOAD=") ||

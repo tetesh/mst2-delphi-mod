@@ -1,0 +1,246 @@
+{
+  "cp10": {
+    "title": "page.cp10",
+    "items": [
+      [
+        "page.maneuvers",
+        "page",
+        "cp10-maneuvers"
+      ],
+      [
+        "page.map",
+        "page",
+        "cp10-map"
+      ]
+    ]
+  },
+  "cp10-maneuvers": {
+    "title": "page.maneuvers",
+    "items": [
+      [
+        "setting.show_street_name",
+        "toggle",
+        "settings.carplay.aid-10.show_street_name",
+        {
+          "description": "short.show_street_name"
+        }
+      ],
+      [
+        "indicator.maneuver_arrow",
+        "indicator",
+        "indicator.cp10.arrow",
+        {
+          "description": "short.maneuver_arrow"
+        }
+      ],
+      [
+        "indicator.maneuver_distance",
+        "indicator",
+        "indicator.cp10.distance",
+        {
+          "description": "short.maneuver_distance"
+        }
+      ]
+    ]
+  },
+  "cp10-map": {
+    "title": "page.map",
+    "items": [
+      [
+        "setting.scene",
+        "choice",
+        "settings.carplay.aid-10.scene",
+        {
+          "description": "short.scene"
+        }
+      ],
+      [
+        "setting.maneuver_layout",
+        "choice",
+        "settings.carplay.aid-10.maneuver_layout",
+        {
+          "description": "short.maneuver_layout"
+        }
+      ],
+      [
+        "setting.show_speed_limit",
+        "toggle",
+        "settings.carplay.aid-10.show_speed_limit",
+        {
+          "description": "short.show_speed_limit"
+        }
+      ],
+      [
+        "setting.yandex_preset",
+        "toggle",
+        "settings.carplay.aid-10.yandex_preset",
+        {
+          "description": "short.yandex_preset"
+        }
+      ],
+      [
+        "page.insets",
+        "page",
+        "cp10-insets",
+        {
+          "description": "short.insets"
+        }
+      ]
+    ]
+  },
+  "cp10-insets": {
+    "title": "page.insets",
+    "items": [
+      [
+        "setting.safe_area_left",
+        "number",
+        "settings.carplay.aid-10.safe_area_left",
+        {
+          "description": "short.safe_area_left"
+        }
+      ],
+      [
+        "setting.safe_area_right",
+        "number",
+        "settings.carplay.aid-10.safe_area_right",
+        {
+          "description": "short.safe_area_right"
+        }
+      ],
+      [
+        "setting.safe_area_top",
+        "number",
+        "settings.carplay.aid-10.safe_area_top",
+        {
+          "description": "short.safe_area_top"
+        }
+      ],
+      [
+        "setting.safe_area_bottom",
+        "number",
+        "settings.carplay.aid-10.safe_area_bottom",
+        {
+          "description": "short.safe_area_bottom"
+        }
+      ]
+    ]
+  },
+  "cp12": {
+    "title": "page.cp12",
+    "items": [
+      [
+        "page.maneuvers",
+        "page",
+        "cp12-maneuvers"
+      ],
+      [
+        "page.map",
+        "page",
+        "cp12-map"
+      ]
+    ]
+  },
+  "cp12-maneuvers": {
+    "title": "page.maneuvers",
+    "items": [
+      [
+        "setting.show_street_name",
+        "toggle",
+        "settings.carplay.aid-12.show_street_name",
+        {
+          "description": "short.show_street_name"
+        }
+      ],
+      [
+        "indicator.maneuver_arrow",
+        "indicator",
+        "indicator.cp12.arrow",
+        {
+          "description": "short.maneuver_arrow"
+        }
+      ],
+      [
+        "indicator.maneuver_distance",
+        "indicator",
+        "indicator.cp12.distance",
+        {
+          "description": "short.maneuver_distance"
+        }
+      ]
+    ]
+  },
+  "cp12-map": {
+    "title": "page.map",
+    "items": [
+      [
+        "setting.scene",
+        "choice",
+        "settings.carplay.aid-12.scene",
+        {
+          "description": "short.scene"
+        }
+      ],
+      [
+        "setting.maneuver_layout",
+        "choice",
+        "settings.carplay.aid-12.maneuver_layout",
+        {
+          "description": "short.maneuver_layout"
+        }
+      ],
+      [
+        "setting.show_speed_limit",
+        "toggle",
+        "settings.carplay.aid-12.show_speed_limit",
+        {
+          "description": "short.show_speed_limit"
+        }
+      ],
+      [
+        "page.insets",
+        "page",
+        "cp12-insets",
+        {
+          "description": "short.insets"
+        }
+      ]
+    ]
+  },
+  "cp12-insets": {
+    "title": "page.insets",
+    "items": [
+      [
+        "setting.safe_area_left",
+        "number",
+        "settings.carplay.aid-12.safe_area_left",
+        {
+          "description": "short.safe_area_left"
+        }
+      ],
+      [
+        "setting.safe_area_right",
+        "number",
+        "settings.carplay.aid-12.safe_area_right",
+        {
+          "description": "short.safe_area_right"
+        }
+      ],
+      [
+        "setting.safe_area_top",
+        "number",
+        "settings.carplay.aid-12.safe_area_top",
+        {
+          "description": "short.safe_area_top"
+        }
+      ],
+      [
+        "setting.safe_area_bottom",
+        "number",
+        "settings.carplay.aid-12.safe_area_bottom",
+        {
+          "description": "short.safe_area_bottom"
+        }
+      ]
+    ]
+  }
+}

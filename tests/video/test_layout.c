@@ -1,4 +1,5 @@
 /* Host fixture for the real compositor and encoded geometry check. */
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 
 #if AID10_SPEED_LIMIT
@@ -94,8 +95,8 @@ static void fill_picture(AVFrame *input)
 
     for (unsigned plane = 0; plane < 3; ++plane) {
         unsigned shift = plane != 0;
-        for (unsigned y = 0; y < (INPUT_H >> shift); ++y)
-            for (unsigned x = 0; x < (INPUT_W >> shift); ++x)
+        for (unsigned y = 0; y < ((unsigned)INPUT_H >> shift); ++y)
+            for (unsigned x = 0; x < ((unsigned)INPUT_W >> shift); ++x)
                 input->data[plane][y * input->linesize[plane] + x] = sample(plane, x, y);
     }
 }
@@ -105,8 +106,8 @@ static void check_picture_unchanged(const AVFrame *picture)
     for (unsigned plane = 0; plane < 3; ++plane) {
         unsigned shift = plane != 0;
         const uint8_t *row = picture->data[plane];
-        for (unsigned y = 0; y < (INPUT_H >> shift); ++y, row += picture->linesize[plane])
-            for (unsigned x = 0; x < (INPUT_W >> shift); ++x)
+        for (unsigned y = 0; y < ((unsigned)INPUT_H >> shift); ++y, row += picture->linesize[plane])
+            for (unsigned x = 0; x < ((unsigned)INPUT_W >> shift); ++x)
                 assert(row[x] == sample(plane, x, y));
     }
 }
@@ -242,7 +243,7 @@ int main(void)
     assert(picture);
 
     assert((unsigned)OUTPUT_CODED_W == CODED_W && (unsigned)OUTPUT_CODED_H == CODED_H);
-    assert(WIDE_W == INPUT_W && WIDE_H == INPUT_H);
+    assert((int)WIDE_W == INPUT_W && (int)WIDE_H == INPUT_H);
     assert(R22_LAYOUT_UI_SIDE_INSET == UI_SIDE_INSET);
     assert(CONTENT_W - 2 * UI_SIDE_INSET == (AID_VIDEO_800X480 ? 546 : 260));
     fill_picture(picture);

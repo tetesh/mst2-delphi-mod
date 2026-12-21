@@ -21,7 +21,10 @@
       "aidnav/NavEndpoint.class",
       "aidnav/NavHmiUnit$1.class",
       "aidnav/NavHmiUnit.class",
+      "aidnav/NavPhaseWriter.class",
+      "aidnav/NavParkedMap.class",
       "aidnav/NavRamTransport$Diagnostic.class",
+      "aidnav/NavRamTransport$CoveredSink.class",
       "aidnav/NavRamTransport$Readiness.class",
       "aidnav/NavRamTransport$Sink.class",
       "aidnav/NavRamTransport.class",
@@ -34,6 +37,7 @@
       "aidnav/NavStartupHook$2.class",
       "aidnav/NavStartupHook$3.class",
       "aidnav/NavStartupHook$StartupReadiness.class",
+      "aidnav/NavStartupHook$StartupRetry.class",
       "aidnav/NavStartupHook.class",
       "aidnav/NavVideoLease$Output.class",
       "aidnav/NavVideoLease.class",
@@ -61,6 +65,7 @@
       "aidnav/NavMonotonicClock.class",
       "aidnav/NavRamTransport$1.class",
       "aidnav/NavRamTransport$2.class",
+      "aidnav/NavRamTransport$Applied.class",
       "aidnav/NavRamTransport$Snapshot.class",
       "aidnav/NavRamTransport$Video.class"
     ]
@@ -77,6 +82,7 @@
     "mode": 420,
     "members": [
       "aidnav/NavGuidance.class",
+      "aidnav/NavGuidanceSettings$Monitor.class",
       "aidnav/NavGuidanceSettings.class",
       "aidnav/guidance/AaGuidance$1.class",
       "aidnav/guidance/AaGuidance$Result.class",

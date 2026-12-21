@@ -60,12 +60,13 @@ static void test_mapping(void)
     struct aa_perm_mapping mapping = {0}, joined = {0};
     struct aa_perm_page old = {.magic = AA_PERM_MAGIC, .version = 5, .bytes = 628,
                                .boot_lo = 17, .parent_pid = 101};
-    assert(offsetof(struct aa_perm_page, child_loop_ms) == 628);
-    assert(sizeof old == 632);
+    assert(offsetof(struct aa_perm_page, child_loop_ms) == 664);
+    assert(sizeof old == 680);
     int fd = open("old.page", O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0 && write(fd, &old, 628) == 628 && close(fd) == 0);
     assert(!aa_perm_join(&joined, "old.page", 17, 101));
     fd = open("padded-old.page", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    old.version = 7;
     old.bytes = sizeof old;
     assert(fd >= 0 && write(fd, &old, sizeof old) == sizeof old && close(fd) == 0);
     assert(!aa_perm_join(&joined, "padded-old.page", 17, 101));
@@ -211,6 +212,6 @@ int main(void)
     test_mapping();
     test_loop();
     test_stalled_negotiation();
-    puts("PASS APC6 layout and rejection, child wait, preserved reply, identity, isolated clock failure and sample age");
+    puts("PASS APC8 layout and rejection, child wait, preserved reply, identity, isolated clock failure and sample age");
     return 0;
 }

@@ -23,16 +23,16 @@
       "bytes": 2661
     },
     ".github/workflows/ci.yml": {
-      "sha256": "67173122f58d078d7959fc046d1ea7e8e2462b1d087f939cbcc418c91a8ee86e",
-      "bytes": 1581
+      "sha256": "1355614dc0ca511874328b367115a451cb83a62ba04653376cae73a8616e916f",
+      "bytes": 1765
     },
     ".gitignore": {
-      "sha256": "07dbb406f288c9672f3800756629e00da5598ed50453ff8051d4dddf8c0b42ae",
-      "bytes": 177
+      "sha256": "7bf97c54a6f35bf956d5af798e2dee5a44bba2655a00b35e2139538173ebc157",
+      "bytes": 176
     },
     "AGENTS.md": {
-      "sha256": "4114f56c4611357dd215418ee765a5f418d3c180c658b8ba0ed72b7189592e88",
-      "bytes": 2694
+      "sha256": "02ee6841cd7496441e9a65e2ae02894205811bab5a83bf83fab9d000bf0e4af8",
+      "bytes": 2899
     },
     "COMMERCIAL-POLICY.md": {
       "sha256": "7dee58f7e0da9d004a113f1508550ffc2a6faac95651b32485cad333596b2ba6",
@@ -75,16 +75,16 @@
       "bytes": 2633
     },
     "LICENSING.json": {
-      "sha256": "611e1958ccbbca7294782d421a97282938800518da7f67fd85bdbb2127475016",
-      "bytes": 272347
+      "sha256": "d9558814d6d3bcc8f58c71ea7c18bd14b3374796dd12f0b3d190d5864e717bda",
+      "bytes": 301576
     },
     "README.md": {
-      "sha256": "4e030953586df0eaed732eb95ecd6c15437808c6ed9384f21ba61ad5dcc8e83a",
-      "bytes": 16465
+      "sha256": "5af986a11439d571eee6900d4e694b7f9871b7a42cb9c7615427902c8b830ffa",
+      "bytes": 17303
     },
     "README.ru.md": {
-      "sha256": "b465ab0df527756b1e7a34cc37c6f6ada4d3a4e31c45add1df8aad6c0b83442d",
-      "bytes": 24802
+      "sha256": "d76ad6c0e40491ee8e2b87a98002ad43b178511123d702d6522792ee0d8caaff",
+      "bytes": 26267
     },
     "THIRD_PARTY_NOTICES.md": {
       "sha256": "3b6ccd86b3cbae7670e44717097fc0a56da6de158bcbdf204e75e3ae827021cf",
@@ -99,8 +99,8 @@
       "bytes": 267
     },
     "docs/en/AID-5NA920790D-01-identification-and-evidence.md": {
-      "sha256": "72655dc2aa44f73f8028d53d307534694a6f56c014309382d59486113cd5a42e",
-      "bytes": 2701
+      "sha256": "b1a952a9a9445a2665a8433210f6902d2a46688baec005450da991ddb7224d21",
+      "bytes": 2709
     },
     "docs/en/AID-5NA920790D-02-coding-carscanner.md": {
       "sha256": "02bb4598f4c0f83e936cecaf3713673bc57990cbb4d7781ee8af6c8e3c8d647b",
@@ -111,8 +111,8 @@
       "bytes": 11651
     },
     "docs/en/AID-5NA920790D-04-video-and-aa-layout.md": {
-      "sha256": "b9d9279e171c1fb37fbe0f3197994cf805f23ac157dfa79a8511f85e642d3f2f",
-      "bytes": 5523
+      "sha256": "49600eaa66f25af20fcc6b6da9446f26001b9c656bc50046a3ad668ba9e1dbb5",
+      "bytes": 5555
     },
     "docs/en/AID-5NA920790D-05-troubleshooting.md": {
       "sha256": "bf74dec4718a64ed455b40ce4948dbdc9f17b67514d3acc81bc3d308cb76106b",
@@ -131,12 +131,12 @@
       "bytes": 6413
     },
     "docs/en/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "0cda7b53ad47b76841bac9b4a619b430b2bcbe63581ed163edb29ea942997814",
-      "bytes": 18945
+      "sha256": "e5d0b090021ae5c2bf3668f5096c75ddb3076da74f29a79be52e4460981b785b",
+      "bytes": 22253
     },
     "docs/en/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "87f860277a50c37c953a396fed0e675405d172ee1b25d6a77dbb5a60387f021d",
-      "bytes": 22115
+      "sha256": "d5395cb35c099c81d68d3d4ffd2b9308a28eb47f482864be09f0fe1284f2691d",
+      "bytes": 22122
     },
     "docs/en/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
       "sha256": "f07ded7f0dc09b951a3e0c5b7e04f3318fbddff0df3f132696a4ca83b1fffc1a",
@@ -147,92 +147,112 @@
       "bytes": 10188
     },
     "docs/en/HU-MST2-Delphi-MU0879-09-navsd-and-guidance-internals.md": {
-      "sha256": "2889e062323e9a32dda6f0b70333828cdd160a2175ff5e034e8ccee0d7364d1c",
-      "bytes": 14706
+      "sha256": "8d9755e55f8c9948535406e8b3cb5b8b05608656cb969c821302caa2dfa7ee29",
+      "bytes": 14715
     },
     "docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "ecb0ce3f117430d7cc67aec4306c903dde3d5e4d87a10c7ccf68673b9b7f7398",
-      "bytes": 18303
+      "sha256": "da326fb7f75009ef4390a27496235a53cd755f1d60cf5812be22af45d916c85e",
+      "bytes": 18423
     },
     "docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
-      "sha256": "fc2f879bec9130a851be2c0fac9410a1b4875845ded26a1f138f6be0ea592e8e",
-      "bytes": 8252
+      "sha256": "b9bf5d4eb6b6f5986984f9bcf2a13319d51ed301c714a238f4b916d47ac5f0c6",
+      "bytes": 8236
     },
     "docs/en/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md": {
-      "sha256": "cddd94c0d87cb9e343f04c1c57416a0532e5225fac841efb529fb02742fd8d10",
-      "bytes": 7497
+      "sha256": "2983cebb9a04208ed57b336d4e55ab2cf05a90b4e8380fe68a1ad8e39b5a1f26",
+      "bytes": 8008
     },
     "docs/en/HU-MST2-Delphi-STD2Plus-overview.md": {
       "sha256": "659973bbd0bce186f1ff0ac5c48f9e4252bc262bcd756cbf23e8c2238c75d085",
       "bytes": 3368
     },
     "docs/en/PROJECT-build-inputs.md": {
-      "sha256": "423c52980ee9792e0034e4f3cafb6847083c686c1dab333e868797bcaf96c347",
-      "bytes": 29888
+      "sha256": "1e88001b7c48dda341dad6da6f78ddda0cf454051c8b55aa6bff4310af8607fb",
+      "bytes": 30100
     },
     "docs/en/PROJECT-carplay-internals.md": {
-      "sha256": "fa8a9f437e6522d0c6b8db78199c4f7f54e0c6adc60933b306222ad16d33b30f",
-      "bytes": 15214
+      "sha256": "99a4756b19a6714ea3dfa97741305fba8fdbb20d374b3de4248390d410ffb184",
+      "bytes": 15250
     },
     "docs/en/PROJECT-carplay.md": {
-      "sha256": "b06f4fb7b60f7d5c0661f3d097c3f14246a869f565ad31a1c2beb4dabba25d74",
-      "bytes": 5066
+      "sha256": "d06270571d2c90b9885586dd978939a1e6ad327701152ac8f7e6df02a430d7eb",
+      "bytes": 4768
     },
     "docs/en/PROJECT-compatibility-matrix.md": {
-      "sha256": "1a6bd179a7e27091290577c9c7ca8bec2a53010b93000bef2bd23c0bc267d049",
-      "bytes": 10160
+      "sha256": "385a34dac95429c021c141c2b432a6d9bb99a9643689849059c29116fb915f56",
+      "bytes": 9973
     },
     "docs/en/PROJECT-contributing.md": {
-      "sha256": "ca6089c41f1ae9dd82a8d253a24c397b01a5412edb0986562425bf28a4956a53",
-      "bytes": 13420
+      "sha256": "95e5a5157768f556cf88e10f21fd5ab7943b5aa22f392821c3f0f734f5dda76c",
+      "bytes": 13743
     },
     "docs/en/PROJECT-developer-workflow.md": {
-      "sha256": "0ffafa9e4a9168ad81ccbc6d4ae4e46c625b1baa36e7eb7270a59f829aa3e5a6",
-      "bytes": 20801
+      "sha256": "187d68ce2fdd84f9f1a0b74cf7fff3a0354888de14f4a114f14f1d8587467d0a",
+      "bytes": 20664
     },
     "docs/en/PROJECT-hu-identification.md": {
-      "sha256": "37408e8810f1241fc7e04b5b6c98b229a3448e5dfdf7f6ee573be46b40a43fbc",
-      "bytes": 7329
+      "sha256": "968930d3c3ce771e8a09e0e08b5e9c5f1dd48f7c8737ffe05b53b154cc3cdecb",
+      "bytes": 7839
+    },
+    "docs/en/PROJECT-mod-menu-development.md": {
+      "sha256": "0d98ce54f694369cbb42b49c8b0e23c94f450bb46e4d82bd68ccfd58d0601131",
+      "bytes": 23583
+    },
+    "docs/en/PROJECT-mod-menu.md": {
+      "sha256": "1ef11d9287458539d6d9c7c4108d48a9681ff9c60617712eaf5a954a1a150208",
+      "bytes": 5117
     },
     "docs/en/PROJECT-profile-schema.md": {
-      "sha256": "0c06d21d3b66b6d282e3acf7e8a900cdb665322cbf865f8959bdfdf8ce758765",
-      "bytes": 7518
+      "sha256": "14dd3c875224d17bcb7601a33498cad9fae75c354661e8fead9f4c2d636f7530",
+      "bytes": 8212
+    },
+    "docs/en/PROJECT-projection-settings-internals.md": {
+      "sha256": "5eb5ab9a86ffd06433453a3292d79d02e17ea5363858106bf9cc698d5215aa41",
+      "bytes": 9987
     },
     "docs/en/PROJECT-projection-settings.md": {
-      "sha256": "dd1a24aeac776b0dc940a53785cb3be87e98f1dc2e451c3130b21aa31fab685b",
-      "bytes": 9148
+      "sha256": "6f76bbba974f625d0121280969f72bb38c002cab972f5599e7eed9c643aa56cc",
+      "bytes": 6085
     },
     "docs/en/PROJECT-release-0.0.4.md": {
-      "sha256": "49b8032775e6836a53435836fc68da8a4c59f06a7c209c4cb3ab10e618291f83",
-      "bytes": 11802
+      "sha256": "d600f6d63dc8e78fbed0352f1ccb43837b20e6479a9b90c21f24a8ee7113b1bf",
+      "bytes": 11817
     },
     "docs/en/PROJECT-release-0.0.6.md": {
-      "sha256": "38ee203afb40f59d1ccb7699a6d736ac8ca7d7fa4a82e76487f5f4ab59afcc70",
-      "bytes": 3296
+      "sha256": "93c2156ecfba63b7d267dc5034e38f71d1e1e517c7cdf19bcd017f630722f289",
+      "bytes": 3299
     },
     "docs/en/PROJECT-release-0.0.7.md": {
       "sha256": "7f8a25f312e450a3eca6e777b79269500666fe2aeafdb3ccb37c85819dc9d314",
       "bytes": 5655
     },
     "docs/en/PROJECT-release-1.0.1.md": {
-      "sha256": "9993ec3959dec574478a7cbff79f204f71344cd61ed231c3443285305b57c91d",
-      "bytes": 6223
+      "sha256": "d64f55989149a516e8e4c96a186c58b1de07d1561fb834eda7f9afe9f47a7c57",
+      "bytes": 6328
     },
     "docs/en/PROJECT-release-1.0.2.md": {
-      "sha256": "331f7d76e9a8d1e681bb1c16685139bb1ff9987c678be72970b2d410d9ec6f7a",
-      "bytes": 6756
+      "sha256": "732c33c0a60df3d2129f6a4992add2ee4410e2be3d087d9d952895e77105489b",
+      "bytes": 6606
+    },
+    "docs/en/PROJECT-release-1.0.3.md": {
+      "sha256": "c8bd6f28c38f3262500c3d2933fd5aef49713d4fa9d64d2d2831b37f0e41b41f",
+      "bytes": 5712
+    },
+    "docs/en/PROJECT-sd-package.md": {
+      "sha256": "3a6f7b86fcad26701337eb18a1299ee185c99b27170b360175007e306a92fd57",
+      "bytes": 3508
     },
     "docs/en/PROJECT-user-guide.md": {
-      "sha256": "ba0271bf3584ec1d5e5949613e5fa5f6bc19d2ff8221ed68db39cb542bcce5e2",
-      "bytes": 19058
+      "sha256": "232657b3c035c480b9e475b8101f55a82222f307bc18cfa6bb779377edcd95ef",
+      "bytes": 20814
     },
     "docs/en/PROJECT-validation-summary.md": {
-      "sha256": "de1d61daa37b217798cdb62d24a9fb117fc07f86e2d1d74f1b5bd18dc8ebfcd7",
-      "bytes": 34600
+      "sha256": "c9792b572621e9bf089e5d61ab38e954bbdbf82e46c921c37f48cfcc7cb9ff5f",
+      "bytes": 34799
     },
     "docs/en/README.md": {
-      "sha256": "da652b34cfc6fd927c9b2c5d021f90bd28d0e803f3a150e9eba7fe5da0bb3559",
-      "bytes": 3806
+      "sha256": "3ed278d93d5bb354cece57ca49f2b7935f8f27c94e7f5c070e0d3b5b997198ac",
+      "bytes": 4248
     },
     "docs/images/aid-carplay-apple-gauges.jpg": {
       "sha256": "d3842784495f6d25714b14eb4047cc998759903fe8f1c53faceec636888fd9d6",
@@ -302,9 +322,33 @@
       "sha256": "836178143767ca0c9513996c2724c57190da0e7f9f5c9a57065fc752e9485eed",
       "bytes": 33070
     },
+    "docs/images/toolbox/METADATA.json": {
+      "sha256": "f43e8faab9ed4794965bb75cb07864fe2092fc34d4a86d78bb501ed2321b6599",
+      "bytes": 2320
+    },
+    "docs/images/toolbox/README.md": {
+      "sha256": "8d57a7d534c63221b82eba2811131826fe0c3cee68dfc60cf5dcd4fbe34e0130",
+      "bytes": 990
+    },
+    "docs/images/toolbox/menu-grid-highlighted-en.svg": {
+      "sha256": "5da6146e33377f375affbb972259529f75ff8becd9823b0dd92c3c9340d4a2f8",
+      "bytes": 47938
+    },
+    "docs/images/toolbox/menu-grid-highlighted-ru.svg": {
+      "sha256": "2d93ed13aaad56ac5e42e5af8bfc8d9643f3c8b712def65d4326312e6e08ec0d",
+      "bytes": 49690
+    },
+    "docs/images/toolbox/mod-main-en.png": {
+      "sha256": "5c9fee498b076987a8e34c952ec8a90fd3777984c769c156c34a99f6b843472a",
+      "bytes": 30883
+    },
+    "docs/images/toolbox/mod-main-ru.png": {
+      "sha256": "51a85b834a4e00f3a39db21e5dc7f024fe6553b5b993fec7b9125dccfa60e1a5",
+      "bytes": 35721
+    },
     "docs/ru/AID-5NA920790D-01-identification-and-evidence.md": {
-      "sha256": "09bc8169ed61a061bb2733955947100709fe6f93808dac658e0c278f5ccab4ed",
-      "bytes": 4330
+      "sha256": "8dd31191698a53e12250ced44dbd617002b361ff43b3c28a28b2285c0bd4625c",
+      "bytes": 4344
     },
     "docs/ru/AID-5NA920790D-02-coding-carscanner.md": {
       "sha256": "86cc62fc42743827001bdc67a4a8aaccd7d9d65e7cb1a735242f62a9922e7aab",
@@ -315,8 +359,8 @@
       "bytes": 17789
     },
     "docs/ru/AID-5NA920790D-04-video-and-aa-layout.md": {
-      "sha256": "309fcdd5d002707ddb25d4439698b8b5c731454901a703c803280a2c623e929b",
-      "bytes": 9251
+      "sha256": "583b1509b9a2c355321509f1fc63638bda98cf7e8c603a8b37bbe9854f9d75bb",
+      "bytes": 9348
     },
     "docs/ru/AID-5NA920790D-05-troubleshooting.md": {
       "sha256": "20452c7a4db809409a3cefcadfda9802c59c18ae955dcf5311b812272fad2254",
@@ -335,12 +379,12 @@
       "bytes": 11305
     },
     "docs/ru/HU-MST2-Delphi-MU0879-05-package-file-map.md": {
-      "sha256": "bbc8ed559b797b8c1c4fb1f9798f197b99ecc11b736b7998d4f5ce2295f0566e",
-      "bytes": 28264
+      "sha256": "3c0cf15c2db7c98d280ef6ea86525a064a7a4a1b191f2d87c97dad0adb51c140",
+      "bytes": 33225
     },
     "docs/ru/HU-MST2-Delphi-MU0879-06-mcp-and-video-internals.md": {
-      "sha256": "4bbd8696087079f1303ba98d61004b4f6d8fe790217e258117303d88bda7b457",
-      "bytes": 35306
+      "sha256": "70671cfc54c67814dc95a94208a7c111c8949575b1e501145dff1221ac81d5f9",
+      "bytes": 35319
     },
     "docs/ru/HU-MST2-Delphi-MU0879-07-most-session-state-machine.md": {
       "sha256": "e049424669230469df65a5458d6701569b8071f1618ab6e800eb47f2368efa8d",
@@ -351,128 +395,152 @@
       "bytes": 16374
     },
     "docs/ru/HU-MST2-Delphi-MU0879-09-navsd-and-guidance-internals.md": {
-      "sha256": "6795fe135a0180c15d131f577a6745984832244cf380762c9791a4711ab0f1ea",
-      "bytes": 23901
+      "sha256": "ce91f92ff328ae178f10cd0a893f86c97d3e84acee27fec5c35fc917c0b8c3ee",
+      "bytes": 23916
     },
     "docs/ru/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md": {
-      "sha256": "855393fdfd3e4328c92305eab1688f13be6ed843522f44047cac008238f7da34",
-      "bytes": 27834
+      "sha256": "554cfa350f8135d6bdfda2d40ec6fed95fb757b9bcf9e2c699fee187db99b59c",
+      "bytes": 28939
     },
     "docs/ru/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md": {
-      "sha256": "af7be89245963ee21d9f810574310753c366cf9d5eb32f488634f3da710b0f8e",
-      "bytes": 14642
+      "sha256": "18a0f32e47fa4cbce9ba21ed4c03d4907a6340a00888b7a64b30855450af895b",
+      "bytes": 14626
     },
     "docs/ru/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md": {
-      "sha256": "62195c228a2e0f14bbf916fcfd541d344a1b687b1d9474c39ced40574a4b6a0c",
-      "bytes": 13385
+      "sha256": "0c7e851843b49d6f5600195cbfc4dadb1547d8f8f9271a5e4ff213c0ea9d969f",
+      "bytes": 14174
     },
     "docs/ru/HU-MST2-Delphi-STD2Plus-overview.md": {
       "sha256": "710a3eac5dd960dea9d3d06c95d4187a2394cfaa7bb487bc65ac4a56e9cf8fcf",
       "bytes": 5406
     },
     "docs/ru/PROJECT-build-inputs.md": {
-      "sha256": "d34b7024686d84d36696293c6fa8c485e22175a3d998f8262d14b1c4bbd154f8",
-      "bytes": 44166
+      "sha256": "f20749f104044d3fd1c7a95f767639a0ec3c2e0e0f1f656986dda67c111ca576",
+      "bytes": 44535
     },
     "docs/ru/PROJECT-carplay-internals.md": {
-      "sha256": "47400ab907e23dd10a76fa095706dea22d7eb37003510392f90c7ad4259a614d",
-      "bytes": 23791
+      "sha256": "4b1d99f7568ede508bf4d15492ab426c7be4e63b54b4a4a941f48296c7c350aa",
+      "bytes": 23845
     },
     "docs/ru/PROJECT-carplay.md": {
-      "sha256": "2042f69a763367f4f2eb7fd11c67ff7feaf36dbe82e6d93d44426490d2d463b1",
-      "bytes": 8390
+      "sha256": "dfe03defa7f1c7b8b1f3b7d602533f8fdbcb9dd6235f1f5dd5d935670bf5bafa",
+      "bytes": 7738
     },
     "docs/ru/PROJECT-compatibility-matrix.md": {
-      "sha256": "8fdb389f434d631849b91c963d0cfdcbd800d665c85e9f668947abd1a01d82aa",
-      "bytes": 14282
+      "sha256": "b221a47ca5306610709d205313028d325953006670370f0cffebad136fb2e04d",
+      "bytes": 14050
     },
     "docs/ru/PROJECT-contributing.md": {
-      "sha256": "fd3d81810da5b0c433f81511b29d524718cc902fb28cd99ff814497d5e0de7db",
-      "bytes": 23071
+      "sha256": "dbf964b7eae11af158a45730b76d94ebb47cd1f8fc7e6c620e0f19110fb6f218",
+      "bytes": 23609
     },
     "docs/ru/PROJECT-developer-workflow.md": {
-      "sha256": "1399e5ca889289ca14addfc2c83bfae0ebeb9563a8c60bc0022659d37091c261",
-      "bytes": 32026
+      "sha256": "060d9c9807510c26a9ce1927b39cdf915cc107ddc8f5e1e8b59d61bd011215b9",
+      "bytes": 31891
     },
     "docs/ru/PROJECT-hu-identification.md": {
-      "sha256": "9ce22c7afa2d4e3242defb9d4bbe522b497559ac21640dd265b939492c1bf2fe",
-      "bytes": 11969
+      "sha256": "00c20a6d129e8e990fe3b2a14b2d74051c9a176df55d7034cbc023a4d9b13c36",
+      "bytes": 12622
+    },
+    "docs/ru/PROJECT-mod-menu-development.md": {
+      "sha256": "ff97c6703a9d338ffb7104e8ebd733d1a075d82d97a90ff436c38ba7b6bc7b9d",
+      "bytes": 39163
+    },
+    "docs/ru/PROJECT-mod-menu.md": {
+      "sha256": "c9347e2cd6994eaf13c57362bc6324a8974541efd5256b36ff62749ac6602a4d",
+      "bytes": 8958
     },
     "docs/ru/PROJECT-profile-schema.md": {
-      "sha256": "026e2a580921ca89b459951aca701514fc575f1e4e9e6b712d87061e8f8c32a5",
-      "bytes": 12779
+      "sha256": "1015132c6b3ab20c393a4b611e9ee4e3ea21b14bf0ccf72d03e201410764be62",
+      "bytes": 14063
+    },
+    "docs/ru/PROJECT-projection-settings-internals.md": {
+      "sha256": "6c4c96d95ef65dd1c4e19a7d442ac6096168c1fd011d35f3af19caa13801e579",
+      "bytes": 17309
     },
     "docs/ru/PROJECT-projection-settings.md": {
-      "sha256": "a2ee8ae11f556bdd817658cedf09dde38aac477a2bc89e720302674ccd4b0484",
-      "bytes": 15154
+      "sha256": "c378a18bd211f5049c7a287978313fbdb26d917498ffe089d40a1ad5daa8b4f2",
+      "bytes": 10712
     },
     "docs/ru/PROJECT-release-0.0.4.md": {
-      "sha256": "c4d5a19e9dff8d6084bd27d0a89054a3333f6f33034bbcad0439fc0ddb443ef2",
-      "bytes": 19141
+      "sha256": "a162dd299bcbf34b5fd427176a768020909cac59ff81f26931832e96b444494f",
+      "bytes": 19168
     },
     "docs/ru/PROJECT-release-0.0.6.md": {
-      "sha256": "f17f104d77b12b38403bf66edb25f74b7391a71d4582f9a0a99f4fc34146e9b2",
-      "bytes": 5216
+      "sha256": "0efb80b05a540b24de1e1dc406a53f7295a365de6a5a4835ae41ce0a06a4a496",
+      "bytes": 5219
     },
     "docs/ru/PROJECT-release-0.0.7.md": {
       "sha256": "844b14d36fb67e555d06b31aaf82209558888568c0f83baaf4907942cb39ec97",
       "bytes": 9718
     },
     "docs/ru/PROJECT-release-1.0.1.md": {
-      "sha256": "d109f22e72ea3e1e5c1d8041a73b6401827e3017eebf17f53c0ef83e5a87e4d8",
-      "bytes": 14015
+      "sha256": "d3866113be492986da2f7f0b40695bfb1118f9897b2925c6245b519a3635aca2",
+      "bytes": 14258
     },
     "docs/ru/PROJECT-release-1.0.2.md": {
-      "sha256": "750fe812a618bd3dc259cb0cdb2f43bb66c2713df1185eb34f4d2100c98f2c3a",
-      "bytes": 10956
+      "sha256": "410489135e6e4b6717f273feaaabaec0bc557ec7e3f702829802dbba97326115",
+      "bytes": 10689
+    },
+    "docs/ru/PROJECT-release-1.0.3.md": {
+      "sha256": "81273715c0095086a451d9a9cbad28f73220adcab83506a53290acda4ca30717",
+      "bytes": 10135
+    },
+    "docs/ru/PROJECT-sd-package.md": {
+      "sha256": "632d8154beb3a5eac0e00a1b8bc18abde596716dc0c3cc012c0b5dd89b2739ed",
+      "bytes": 5571
     },
     "docs/ru/PROJECT-user-guide.md": {
-      "sha256": "a7be94a191b1037d9f3b9bd250284423e5b7acab21dc0711b6c43b89cdcd3a0c",
-      "bytes": 31886
+      "sha256": "f5732e0f6ebe4ee2a14ce613a8f7a366782e4d59f1a318372fb1fd62bd08cbeb",
+      "bytes": 34540
     },
     "docs/ru/PROJECT-validation-summary.md": {
-      "sha256": "f07685e7cbd3ba8cfde56553501252906cb66dbc5266492306738e18f6b72a3e",
-      "bytes": 56898
+      "sha256": "c092477051bdebe4c53d3dced31eace137d620cdfdac33b766e8b1d93e474853",
+      "bytes": 57183
     },
     "docs/ru/README.md": {
-      "sha256": "0eeafd1a211bc4dc19b94e3f3203fe071edac2447df7d217d98e6c9763a7394f",
-      "bytes": 5343
+      "sha256": "27b9e79969bd8f9832f1d768208c2af8171b5884039d7179c690391b6a8275fc",
+      "bytes": 5954
     },
     "installer/config.ini": {
-      "sha256": "b824680dffae9a73ea4d9577a9f74fdd7041d9d83775e44b29a956232dd67981",
-      "bytes": 7303
+      "sha256": "f9e9b2f57a2539f63e5d17616874b5823f0b69385a8947abf2ce5a930762e0e8",
+      "bytes": 7467
     },
     "installer/delphi.sh": {
       "sha256": "eca9ac70ca914dc5f41a7b2cc252b0674c187d1435152b2519e64f9ea5b2e44e",
       "bytes": 103
     },
     "installer/diagnostics-default.json": {
-      "sha256": "04cd50be809898812f95834bbf9fa28f2288231a893c68face2c98cccc2a780e",
-      "bytes": 16512
+      "sha256": "73136b953df86225259a429ec5c98ba8631935283311b24e405d7406b57b914f",
+      "bytes": 18651
     },
     "installer/diagnostics.c": {
-      "sha256": "7d055c5c12898d9a6993e91475ab6bf5a61fdb7a7a6f31fc603cf9ac55cbfef4",
-      "bytes": 52673
+      "sha256": "78bc238ab881cc060e1e84bf01755db35b769b4b0e10b47c40dc8764cd67da6e",
+      "bytes": 55684
     },
     "installer/entry.sh": {
-      "sha256": "3baf9dad35d0cb725762b75ce9e33e40c26b8b8c302739f47bf90f176217def1",
-      "bytes": 15462
+      "sha256": "9d488cd6cc06d1b4c00b8f16f14cc4046023c3624609afd06e3cf124d56ffc3c",
+      "bytes": 16786
     },
     "installer/identity_match.h": {
-      "sha256": "665fdda707b6901d27537b9f93f51cf4b57550e0dc2459a947e432cb5304a37a",
-      "bytes": 4871
+      "sha256": "2dc20ced059eb7c703dc8ce4ab4adbea099dc5ce5dbf0121ad07fe1aa5ca89df",
+      "bytes": 4901
     },
     "installer/identity_reader.c": {
-      "sha256": "1705bba1a2c1279379ff1e318f829d1b86c9c186bcb5aa0fa6bd4c7822e3600a",
-      "bytes": 24243
+      "sha256": "3cc5977564d62411fc0bcd9df2fb1dc679afa5540af1000818fd56e934b4a800",
+      "bytes": 12112
     },
     "installer/install_engine.c": {
-      "sha256": "4e28c7ad95f461862dfe32b4271625333a69372312370e87743c695a02d381fd",
-      "bytes": 109039
+      "sha256": "666923596c9f0d48e3fc8f9b33afbeeb08a0202ac39cda7808a0186229087263",
+      "bytes": 150446
     },
     "installer/json.h": {
       "sha256": "72fd53c0e4591e7411ca04d3a125590a6bc42461d9ef489f7d108dfed481ab8b",
       "bytes": 9581
+    },
+    "installer/menu_reboot_handoff.h": {
+      "sha256": "257ebaef88c51959f1bddc581112bb072893d6cfb329a26ed3b62716ec5b3daf",
+      "bytes": 19736
     },
     "installer/package_io.c": {
       "sha256": "5eab724f457ac88cd7cf069e7f18996e6c68f12a1fd81e0f64509ad9a44ff04d",
@@ -486,6 +554,10 @@
       "sha256": "a9bf3bd50619c24016420830cc5cac2fa381436fed2f8bec592d1558b9de075d",
       "bytes": 359
     },
+    "installer/vip_database.h": {
+      "sha256": "46ba7a2e4bf4d33cfe3071d20ca32023a9e589ef5732bf1f4aa14b99618d3c0c",
+      "bytes": 12767
+    },
     "profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/build.json": {
       "sha256": "dee6547f97bdff8da96f648b3a5dc9e4d164a83f7c4e6b3b255ca659821cbe57",
       "bytes": 273
@@ -495,8 +567,8 @@
       "bytes": 13311
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/README.build.md": {
-      "sha256": "5ba8ded84a64c602530efdbd6d8653750581e33178a660b0aa8bc71bb24c5e79",
-      "bytes": 3996
+      "sha256": "381a31b724d675c1d5a57ba2cd4fdbc49bb14b1eed38c0c27150c3282271565c",
+      "bytes": 3980
     },
     "profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/build.json": {
       "sha256": "b18c9deb63810ea7ea51780e8a502a0634a88a464622a3aa29cb787631af5fec",
@@ -751,8 +823,8 @@
       "bytes": 3862
     },
     "src/carplay/integration/session_gate.c": {
-      "sha256": "7096bcecd2b1dc40ae5f7d8da5dda4335bdf354cb20cd75607eeec7e9bbe0e6d",
-      "bytes": 12231
+      "sha256": "acff759627c7f74578d47ccb2e557580543db48ce956e06107a04ce82716c200",
+      "bytes": 12234
     },
     "src/carplay/integration/session_gate.h": {
       "sha256": "fb6267569ca776af7995c8beb4fb3eba71af44e306b1503a969fae8a4fc1f59c",
@@ -903,8 +975,8 @@
       "bytes": 163
     },
     "src/common/projection_settings.h": {
-      "sha256": "e294514ee2b80b5137aaa9fdf029fe1a80f1308fe07be6856aadd1a32a8f43fc",
-      "bytes": 19173
+      "sha256": "766d44bdddc563d58aee02d7257554f176d262a1c8d55f355381c8a4a38d5090",
+      "bytes": 21859
     },
     "src/common/r14_focus_wire.h": {
       "sha256": "ff4e35d7ed53c527ec6bc2a99e19cdb0f4915882783360801fc9e6bbbfce85b4",
@@ -922,6 +994,10 @@
       "sha256": "904fad6edd8c691cae8db0384bc3809d3fc1d6cec7ff86029a5188d9775697a5",
       "bytes": 2243
     },
+    "src/common/tx_keyframe_format.h": {
+      "sha256": "fb1318a85328cae23185875e82edb0b95c39229ba0b0aabfdf42277be003e78c",
+      "bytes": 624
+    },
     "src/common/util/entry.S": {
       "sha256": "2d1b2cf47173badefa2ce7a930dafc07605422d4f4004ab93c7f3d62d915fcd0",
       "bytes": 182
@@ -935,12 +1011,12 @@
       "bytes": 4985
     },
     "src/components.json": {
-      "sha256": "41b49aa6a32a540f199b3856ea5a4bdbfc447e3fd76490ffa79caa58a5dbd6eb",
-      "bytes": 3034
+      "sha256": "623fe718c7fd8a5151037e0d5aa8efe82ac9a8ae8ed7e6cacd2e26b3ba9960fc",
+      "bytes": 5164
     },
     "src/launchers/aa_launcher.c": {
-      "sha256": "41b18a0fa2a979bfe94f9971f1e5ff43118af62900523214ec2520bde03cbadf",
-      "bytes": 4438
+      "sha256": "bdb1c748fa4cf865368575bf08652a90984ec956a6842ff741ea147c63450526",
+      "bytes": 4592
     },
     "src/launchers/boot_identity.c": {
       "sha256": "131cb7f72ec707563278fe2521e087c1370269d60900f86cf2c3b4e26d2250aa",
@@ -951,20 +1027,32 @@
       "bytes": 281
     },
     "src/launchers/carplay_launcher.c": {
-      "sha256": "3b47670df40282e2971a3ac877526eb24f8baa09c2a1dfe424e5ca34157f5ef0",
-      "bytes": 2235
+      "sha256": "374e5616a1cc9db52ab0420a06e8a0d05588fc40eb04b1b8c5ab51c2c62fa533",
+      "bytes": 2481
     },
     "src/launchers/cs_launcher.c": {
       "sha256": "154b0f1e967785f1ea0180e062e91a6f9a5049a12bef056cdcd1f45fd8aad2ff",
       "bytes": 4753
     },
+    "src/launchers/menu_boot.c": {
+      "sha256": "af901101a10795c4b7c0a0239af0edcd3728abb99a4c4ad418e54dbace407c61",
+      "bytes": 3613
+    },
+    "src/launchers/menu_boot.h": {
+      "sha256": "6232fe5ce04226962ae81cf0ed74f06610922fdcb307934a4f3b1180947f1ec0",
+      "bytes": 267
+    },
     "src/launchers/mm_ipod_launcher.c": {
       "sha256": "27ba620cf45e87c055db9661d3b0547b4e5889f2578ddb8f4ca8d09900e66230",
       "bytes": 5378
     },
+    "src/launchers/most_launch_status.h": {
+      "sha256": "188b497d5742eac2ac0547b8fa42ca17b69fc9eb6a420d049196db50e66c9c72",
+      "bytes": 2023
+    },
     "src/launchers/most_launcher.c": {
-      "sha256": "8c1ffe4e7fc5e48817b860535325bc36f5688d80f6e8918bce032a17812ed927",
-      "bytes": 2758
+      "sha256": "91030cf5c82903e9e66a231adfc8f232ec5adda9eb1404e7cb17bb0cfb72bc9a",
+      "bytes": 12068
     },
     "src/launchers/permanent_launch.c": {
       "sha256": "d9a9121baa9bb00582b0f60d40a371a361c49ecaf588a7181439eca3ad89a336",
@@ -1014,6 +1102,90 @@
       "sha256": "b6b9ea54ecdd26a9c4c89e283a2ab0d5541bfaa5441d1f28f7a82d1982bdf126",
       "bytes": 687
     },
+    "src/mod-menu/catalog/00-core.yaml": {
+      "sha256": "4e9298296992c614cd7d8efd039cc45c34b8e79d92ae7e526b941887a98e10ce",
+      "bytes": 4227
+    },
+    "src/mod-menu/catalog/10-android-auto.yaml": {
+      "sha256": "fe0f71e2f0cdb98528b6d988cf8d37bd731e0f3f34753253f7fe0e15dfb71ea3",
+      "bytes": 4535
+    },
+    "src/mod-menu/catalog/20-carplay.yaml": {
+      "sha256": "3af3d7da38f0c9ab2bce1340cf17a785339e2adaea2d74c8399ca95a68223439",
+      "bytes": 5029
+    },
+    "src/mod-menu/catalog/30-media.yaml": {
+      "sha256": "e22e57e566be3e47822b60e662a530af8a74de3babd85e224212ab68c8cd502b",
+      "bytes": 246
+    },
+    "src/mod-menu/catalog/generate.py": {
+      "sha256": "421b76f40736a013cbaf5be3a9cd72402b4d86a535915cfa22d9de87c161b9ec",
+      "bytes": 6399
+    },
+    "src/mod-menu/catalog/i18n/en.json": {
+      "sha256": "858005b1d21a1960458a276f691e0b2b82af57e7edb3da2680ccca21aa6219e4",
+      "bytes": 11295
+    },
+    "src/mod-menu/catalog/i18n/ru.json": {
+      "sha256": "d19ac15c72d9dff9f4d9e0057590b4b3800f0d11af708931c32611a413562a5b",
+      "bytes": 15811
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuBootReboot.java": {
+      "sha256": "961b6b230bd0b5b1de3b6d6524585fd0aabb6b26e41695ad57f99502b22b1c2a",
+      "bytes": 11428
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuBootstrap.java": {
+      "sha256": "eba6009f111e5fb8bfdcd39db890489d18f2407279a81b23bedd16f5e25f71cf",
+      "bytes": 10662
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuCatalog.java": {
+      "sha256": "12b6ac4cfa718c1188560625bac9135237cab31f5dd9c6a11040452d866bb847",
+      "bytes": 51677
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuDiagnostics.java": {
+      "sha256": "8db5c9ebba2d3ab27b16d4a03edfb3f568f8a865829e29a2971d8d48c8829164",
+      "bytes": 717
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuInformation.java": {
+      "sha256": "c32aaf0b1aaba35bfb0bae42eccff1419dc02e898fde517354be824946b2ef81",
+      "bytes": 25712
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuReboot.java": {
+      "sha256": "c98cee379984e24e97f3915255cc7fbd93d58631bb899f00a883fd1e1d923f3a",
+      "bytes": 7351
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuService.java": {
+      "sha256": "e4f05ae32ae9fd73acbebf8f73ce8458406bada18863083be57c8c2d6f54e474",
+      "bytes": 7057
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/MenuSettings.java": {
+      "sha256": "61923c5e508667aa925a66adc980d2883a79189caeb0dfcb65fb1c32f77ee2cd",
+      "bytes": 14301
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/NativeModMenu.java": {
+      "sha256": "886826afd512c5b5545db55f34c77cd1d758f27798b79933b3e6af4755ce8395",
+      "bytes": 78797
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/SkinResources.java": {
+      "sha256": "d8b53d04af92dc54105b9863dfed7beac61348ff8b2fa779e10fd40bb16d1e5f",
+      "bytes": 1831
+    },
+    "src/mod-menu/java/de/vw/mib/modmenu/StockSettingsStyle.java": {
+      "sha256": "7927ed7a9b064d62ccae986a5007d9525c3e64a707f5eabde0fc0d9c9c5f2fd2",
+      "bytes": 11348
+    },
+    "src/mod-menu/resources/mst2-delphi-mod-back.png": {
+      "sha256": "c7842804d6015b1b2ce96aa75567bff6206a8681459811413166e03a494a8395",
+      "bytes": 1928
+    },
+    "src/mod-menu/resources/mst2-delphi-mod-flow.png": {
+      "sha256": "af33a7ec0e348198111b3a00564725700b053ac1ac93bc48cc670c9f7bf69b9e",
+      "bytes": 2743
+    },
+    "src/mod-menu/resources/mst2-delphi-mod-grid.png": {
+      "sha256": "bf5478731b4aaf69fdcdfad63394406f4afbd5d50df8a6ddc8b406599904ae02",
+      "bytes": 1971
+    },
     "src/most/client/link/dt_link_shim.c": {
       "sha256": "4e722fbfd9ffd1e3e4d4a3ad22d8d04e2c263cd9ed4f8c9c23e9ed079f733d82",
       "bytes": 493
@@ -1059,12 +1231,12 @@
       "bytes": 182
     },
     "src/most/client/src/gfx_client.c": {
-      "sha256": "c19d7476fdd604207b55055e752665979802407b6dcc6efb5ae987790736a580",
-      "bytes": 112727
+      "sha256": "2d789d5fc3820f3c6f0217e4d90b765e4f1aa7511c8612d969455e0312d7440a",
+      "bytes": 120863
     },
     "src/most/client/src/gfx_codec.c": {
-      "sha256": "d9188d0505490edb6cb5d11ba795cfc992524a98976e1ead238ecd79d42169ad",
-      "bytes": 4785
+      "sha256": "a4600aed9e64db297c63d29e5e796ee6bcfd9da29c662963df67a0a8271cd93b",
+      "bytes": 4789
     },
     "src/most/client/src/gfx_codec.h": {
       "sha256": "4daa632540d5e011a293d30bebdc4bcb0eb8f3f38911454a3175c911bb1d61e3",
@@ -1107,12 +1279,12 @@
       "bytes": 1116
     },
     "src/most/client/src/nav_ram_binding.inc": {
-      "sha256": "7c2f4e62911b422999e76f6156567d999ea2f69989bf8b075bf9085c48c80c1f",
-      "bytes": 18235
+      "sha256": "38f450be88468f176b7fe4070ed04be17b4c1320937be7dd98c4f199ee2e78b1",
+      "bytes": 24202
     },
     "src/most/client/src/nav_ram_io.c": {
-      "sha256": "97d6ddafc64f4c48596376d7d37eafc380131e467d7a1cf26ba2bc1a3225c002",
-      "bytes": 2198
+      "sha256": "77dae1decdea6f11b1da76cec2190e391a171a968e209dd2337d6fc10ea1e5b1",
+      "bytes": 2367
     },
     "src/most/client/src/nav_ram_wire.c": {
       "sha256": "95c11dc8114c7d0b0eb916811273f5e7b661c5defe9551223a3edc38630df9cc",
@@ -1123,8 +1295,8 @@
       "bytes": 2248
     },
     "src/most/client/src/nav_sd_probe.inc": {
-      "sha256": "3c60476675041821a696eed6c95a958cb36bcbb59157a2fddf4af4906b7d582b",
-      "bytes": 71305
+      "sha256": "efcce9fdae5d014e671c7384670a39327c4e974472e5c37d61dd916beeaede5f",
+      "bytes": 72962
     },
     "src/most/client/src/nav_source_probe.inc": {
       "sha256": "9f898298e5ef8d9e36c11bc2b6146bb6f59e95371302a6770cb9e253ad0f8b52",
@@ -1195,8 +1367,12 @@
       "bytes": 1971
     },
     "src/most/common/disconnect_ack.h": {
-      "sha256": "9bdb6692f4ed992b983ff58708baaca3e8967094f90e1ef4c28d863d389181fa",
-      "bytes": 2802
+      "sha256": "42e602b47f2d5076324d8bcf596731ba01e0cafdff74096e3cc321d9c03d8e17",
+      "bytes": 2860
+    },
+    "src/most/common/menu_reboot_hold.h": {
+      "sha256": "42c974826f9fa8f270516335708815630c45e4a650e91d9284fb3e806c289c8e",
+      "bytes": 5339
     },
     "src/most/common/owner_lease.c": {
       "sha256": "3d7c0a83dc34e2a8f0ae569bc6db170ed2e79f6cd2b47d73e14c7bd854982faf",
@@ -1205,6 +1381,10 @@
     "src/most/common/owner_lease.h": {
       "sha256": "db5c029e5a4d2e9bb2855172d8c14475b5429e45f0f20bab055bc95c7fda1570",
       "bytes": 541
+    },
+    "src/most/common/park_intent.h": {
+      "sha256": "2bdda9978374a0704411c05fa079d813f1ee3e8c8092861b759afbfe2dbe9091",
+      "bytes": 4131
     },
     "src/most/common/process_identity.c": {
       "sha256": "7745c999cfd5ebf60c8fc8ca6c2f6da920cb52d13d1020ffb4727dee53aa3183",
@@ -1215,8 +1395,8 @@
       "bytes": 320
     },
     "src/most/common/release_delivery.h": {
-      "sha256": "c0a37e0301516a05e2be4a70a6c3173db2075dd22db4bca6b884c929d25c77f1",
-      "bytes": 2763
+      "sha256": "6d299b34d0a4a7d682b3d24f904657081635ce6b0028b6d0c9b21544a7f4835c",
+      "bytes": 2772
     },
     "src/most/common/ring_posix.c": {
       "sha256": "1b6718aa19b9a59511f88cc5a70d918bcd1b88fc6dcc22752b191fb7db364f4f",
@@ -1351,8 +1531,8 @@
       "bytes": 531
     },
     "src/most/sender/src-mapped/aavideo.c": {
-      "sha256": "f9955dc22a79094f073d850a4490f1fdd58d9b9eb57b2a01b453e5cf8b309a32",
-      "bytes": 97798
+      "sha256": "93ad78b51df845435f7086e36d58b41f509b5919f27da77ce9f0967f1352f7d3",
+      "bytes": 98010
     },
     "src/most/sender/src-mapped/carplay_selection.h": {
       "sha256": "ef32e1cf427ba865b4fc1c7c6ece58a9ef80e53bc13ed5c342a7da6af63d6619",
@@ -1431,28 +1611,28 @@
       "bytes": 1671
     },
     "src/most/sender/src-mapped/permanent_control.h": {
-      "sha256": "0fbd2ef88a0bc42d821b8f1e63cc6ca8335fd7fbd84bb3ba1bc8c6e98e1e6ff9",
-      "bytes": 8640
+      "sha256": "dce500e42d1a1f76bfdd0c4adb9f3db31d19a1483b0e9c600d88a9d1e2c7be4c",
+      "bytes": 8780
     },
     "src/most/sender/src-mapped/permanent_control_posix.c": {
-      "sha256": "3b442505bff7c8537eb81e7d688b9751af770501993af92b77ba9daf50165304",
-      "bytes": 8361
+      "sha256": "d7ccc90cfff9a48e18e99f6705e9a2c198d3171de2205865578a883f08b3f9b3",
+      "bytes": 11149
     },
     "src/most/sender/src-mapped/permanent_media.c": {
-      "sha256": "05a6f50864ac3a769d19015b06a748664a023feb5ebdc6e26a3ed94f7b468318",
-      "bytes": 57684
+      "sha256": "1a70fdf92129639a77cbb2c03e6277d4bd0b0e671fe9dd89c4a624cd20d6b317",
+      "bytes": 57687
     },
     "src/most/sender/src-mapped/permanent_media.h": {
       "sha256": "ba20598ba15e2564f89a11d137a88ced12ec1e8292747b9e4775f33f9d0a4df5",
       "bytes": 11079
     },
     "src/most/sender/src-mapped/permanent_runtime.inc": {
-      "sha256": "234d5dbc447dc1c73276ed8768c6542510b7e94a942dd5f3ceda9e17d37bf6b2",
-      "bytes": 163098
+      "sha256": "44d7e1b270453f54d6025d9046bc1f25d4e69226cb4c064d84974956249e6611",
+      "bytes": 190512
     },
     "src/most/sender/src-mapped/progress_watchdog.h": {
-      "sha256": "e2914e4bc456136d0e3549608df08b93eb4732b476252c0c9c230661cfc7a857",
-      "bytes": 1914
+      "sha256": "b52600f15d70e1eed40e6f3bc1e1e6643a222004e6533e005f1ff70682e9e8f2",
+      "bytes": 4141
     },
     "src/most/sender/src-mapped/pump_core.c": {
       "sha256": "c68cfa5cc1d4288284374f440056ab5d7ce6eb9d2d35ca92d61732a84f985d92",
@@ -1467,12 +1647,12 @@
       "bytes": 952
     },
     "src/most/sender/src-mapped/recovery_fault_writer.c": {
-      "sha256": "99c2683f9f0dc2718eeee9a8cee3324a548aff3aaec47712743019a9a6b01d0e",
-      "bytes": 9362
+      "sha256": "e2749a4d27c95ec6772809c7b0644a8a33fc8ee06187d100d881363c9245ad23",
+      "bytes": 10614
     },
     "src/most/sender/src-mapped/recovery_fault_writer.h": {
-      "sha256": "59bc40273e457a71cb6f0399148e4933d5bf95de35ef7fc50bab0eace6028949",
-      "bytes": 852
+      "sha256": "d2138208af73d40b515d268553aba01df02c6ae44817c9064654357917faf204",
+      "bytes": 1577
     },
     "src/most/sender/src-mapped/tx_executor.c": {
       "sha256": "99922fe81a595558583dd191621e62382cba3ce287ce34453076a6ee94d6af7a",
@@ -1481,6 +1661,10 @@
     "src/most/sender/src-mapped/tx_executor.h": {
       "sha256": "df85d2ef1c86a83eb84f8d678d52d4243af57bbe0a6593586495f0561e940b66",
       "bytes": 1942
+    },
+    "src/most/sender/src-mapped/tx_keyframe.h": {
+      "sha256": "eae36461b15e677e2a47fe9cec787c56f69152dbd07abedd0d222e51dd1e75f4",
+      "bytes": 6746
     },
     "src/navigation/README.md": {
       "sha256": "4bf71bf825dfebb43e4a914752cb68d24229fb33875cb02554a19ea5543719b5",
@@ -1491,8 +1675,8 @@
       "bytes": 8824
     },
     "src/navigation/bytecode/BootstrapPatcher.java": {
-      "sha256": "bc76898c6451c0f4d19ef124e8add437bdd24b6fff5d8843d61dbf31d40d4d44",
-      "bytes": 2652
+      "sha256": "08e62fc30fa7f8603c53131263393ac711999b0f5755c61d5d1b1b1a1136b03a",
+      "bytes": 3389
     },
     "src/navigation/bytecode/CompanionMediaPatcher.java": {
       "sha256": "6b608967d3f62d6e00f8825b4ca518520508a9d6f165800c73c66f29f9501150",
@@ -1531,40 +1715,48 @@
       "bytes": 1336
     },
     "src/navigation/java/aidnav/NavBootstrapTarget.java": {
-      "sha256": "6fdc505030f9aad183da36db17058ee5ab53c691e76f9503ed22ef3e0b708aba",
-      "bytes": 16162
+      "sha256": "107af45608d76a2ea011c8495e867cbdbfe4993f6546be65b78b924f480c305b",
+      "bytes": 18489
     },
     "src/navigation/java/aidnav/NavCompass.java": {
       "sha256": "c27bd43f49549b28b604d099a4446763387c2154ccfef0dbf4bd71f9b9650c53",
       "bytes": 1634
     },
     "src/navigation/java/aidnav/NavEndpoint.java": {
-      "sha256": "cce35cb15dc074c6d99dbc5b3b0a6d4caf6d12cd863c4485d68efff72b57b71e",
-      "bytes": 2420
+      "sha256": "6963e6c1426809a092be20a1206353df09ba3a9e7729ac681a8bc80a4501f6bc",
+      "bytes": 2697
     },
     "src/navigation/java/aidnav/NavGuidance.java": {
-      "sha256": "991e7a2b801f4b81728fef6bd05f552f31d9963816fca5f01b979bc1fe52059c",
-      "bytes": 9552
+      "sha256": "595081052ceb858208ae8e6d5ef0d1a8ea817877e08a9851f5b01deb45a4a515",
+      "bytes": 10463
     },
     "src/navigation/java/aidnav/NavGuidanceSettings.java": {
-      "sha256": "757f0af41572eb398f754c94737d814797226127a3f01d95949d79803629b419",
-      "bytes": 8103
+      "sha256": "a2ab0df31d60e390f43174dce0f18de24da4f716930bdd40bff647d896405f20",
+      "bytes": 10480
     },
     "src/navigation/java/aidnav/NavHmiUnit.java": {
-      "sha256": "9761236a7febf14b73bdfd64929253eef7acb1abca2be3a81a2e3a14b2910c84",
-      "bytes": 19124
+      "sha256": "5f174fa0b6378efea87b18153b9385409dbcc9522208378ac030adb9394b37da",
+      "bytes": 20187
     },
     "src/navigation/java/aidnav/NavMonotonicClock.java": {
       "sha256": "2029751a7b441973f76bbfce5b1fd716c65524163f60f9a9457031498f61c08e",
       "bytes": 397
     },
+    "src/navigation/java/aidnav/NavParkedMap.java": {
+      "sha256": "c021205588e35f5db5055ab030a9e2df496e9e8af27d610c4cf2c71934828b03",
+      "bytes": 7673
+    },
+    "src/navigation/java/aidnav/NavPhaseWriter.java": {
+      "sha256": "0caf1daba9c599525f9285c0ca3fa660d5e21d0d0c49e1108e209a1ca06474ad",
+      "bytes": 3379
+    },
     "src/navigation/java/aidnav/NavRamTransport.java": {
-      "sha256": "f4359ebc1f421ae47bc76d78ec1676a54422b8f1d53a7bfb423717b4be2e5d80",
-      "bytes": 25816
+      "sha256": "e2ebbe5f3c382538400644b691a680eb8d34121dbfe5b92a5931d277107b4a62",
+      "bytes": 32417
     },
     "src/navigation/java/aidnav/NavSession.java": {
-      "sha256": "c23e674e81e65a57b983c9bc50dcc19da2022bd9b409e4b59079b0ea43ec1937",
-      "bytes": 8098
+      "sha256": "42172c76cf0fb042036d01843b40ac50bac9884e45e93c236f67d138e3f813c5",
+      "bytes": 9176
     },
     "src/navigation/java/aidnav/NavSource.java": {
       "sha256": "bcd7255751c51771d576fa66f525cd54f0b573438313aeb7bf909cf6f4e8fb48",
@@ -1575,8 +1767,8 @@
       "bytes": 6332
     },
     "src/navigation/java/aidnav/NavStartupHook.java": {
-      "sha256": "962e6184e6d02174c37390da302cef45b93c80107eb230c4b2a7bc7a97ed717f",
-      "bytes": 6741
+      "sha256": "72d39551b73aec0938419311a0a2b507a74b99c31a673c7c633526eb327988e5",
+      "bytes": 10719
     },
     "src/navigation/java/aidnav/NavVideoLease.java": {
       "sha256": "d2d90708afc6de4c1d0541ea5121a8a8d81f22606af3032b313385d20998a2dc",
@@ -1627,8 +1819,8 @@
       "bytes": 4483
     },
     "src/navigation/java/aidnav/guidance/GuidanceTrace.java": {
-      "sha256": "f7d82d5c9051674c44666b6c17cfe5ff4e5f762a5655a21e241ec8cfd42ccf73",
-      "bytes": 23111
+      "sha256": "9a073e1189bc08958e358a5c203ee59f9dbcdffcd239c32947662e321f055e7f",
+      "bytes": 24688
     },
     "src/navigation/java/aidnav/guidance/Maneuver.java": {
       "sha256": "6160af2939cca453a74b1a111f0798342473d318c7ee242153763853f8adc93a",
@@ -1683,8 +1875,8 @@
       "bytes": 66
     },
     "src/navigation/resources/jar-layout.json": {
-      "sha256": "3a1b40a3905233c9a71afa67e8c88417d7600dbd270eca6fac9811b779b2efa6",
-      "bytes": 4753
+      "sha256": "aadb16621ee276fcb8e84b60c377f6acf8cb08d3ed65289e84001e1b7f805e3e",
+      "bytes": 5021
     },
     "src/platform/delphi/common/early/boot_gate.c": {
       "sha256": "ffde6bbf787e9a1e9c9b2b1bdbbff42515eef9231bdfd815e6f742a495fe9174",
@@ -2202,6 +2394,10 @@
       "sha256": "4b86d7609ae655a94056eeee50287c823b0c96aed7ef0fe7b14575192e09789d",
       "bytes": 6567
     },
+    "tests/aa_media/most_launch_status_test.c": {
+      "sha256": "d1b2793ea0da45c876d9d211d1f22cd4a154d20c0082079d1bad41b693b62a0e",
+      "bytes": 7682
+    },
     "tests/aa_media/owner_observation.c": {
       "sha256": "3a51be3445984dc894aa680d6e246d561e4e92d06991e4d73753824ae5894790",
       "bytes": 11806
@@ -2271,12 +2467,12 @@
       "bytes": 1185
     },
     "tests/installer/test_diagnostics.py": {
-      "sha256": "84d36ecabcc35abedcac42c4157fd5192617df7313d19f8b93527213f86230c7",
-      "bytes": 32486
+      "sha256": "6c479a416c8f1715c0424c20130604e6af8d38c024ec08f7516b7307993a0247",
+      "bytes": 38252
     },
     "tests/installer/test_engine.py": {
-      "sha256": "786424c7c668c657281634ddd8a911d576851c8ac4978cb7cf08d814a6c747f5",
-      "bytes": 86283
+      "sha256": "039bf6cfd61e099a45884d173f608444bef66b3625939099da24f24e9f8e2045",
+      "bytes": 150742
     },
     "tests/installer/test_identity.py": {
       "sha256": "6507999deefa04ce0c2bca6242b43420bed58dbdcc0db1e5c87a3eb4f86f26ea",
@@ -2287,12 +2483,12 @@
       "bytes": 6154
     },
     "tests/installer/test_identity_policy.py": {
-      "sha256": "7abeb16c5998d5a57f1441d5ead8dc5c586f53541326668ae550a0be913fe0b7",
-      "bytes": 12402
+      "sha256": "5dad10b53d7a5e7cf664b71b1f128c53d267061c6b8241409e21726a3b2c5255",
+      "bytes": 12633
     },
     "tests/installer/test_package_io.py": {
-      "sha256": "a4bf184e77942fc9d4f0943657ee70307c7c802c293347ca5ed648f7a073232e",
-      "bytes": 25536
+      "sha256": "4e4285b5d05d7a0825ffe71c1c83c88ea4a08750d73e3a8fcf366cc353687bf1",
+      "bytes": 25754
     },
     "tests/installer/test_projection_defaults.py": {
       "sha256": "307c3f42fc4c9aa9fe2ee9a91bac41da121931bd3b959c9c126a076d2afb1e48",
@@ -2301,6 +2497,42 @@
     "tests/installer/test_projection_runtime.py": {
       "sha256": "a69c5b08c39cd7e88a2677b4e83921250fcfac29184fd1b59c191b4d9f371afa",
       "bytes": 3725
+    },
+    "tests/mod-menu/data/MenuBootRebootTest.java": {
+      "sha256": "6e5c923c86fc2bd9577140da7f0e7132925550618c4aeb9a3ffd24ffa16d2bbf",
+      "bytes": 26192
+    },
+    "tests/mod-menu/data/MenuInformationTest.java": {
+      "sha256": "90519bf6d997d80a73c68ffdf530ed652552f7ee62784bc4397e7ab95fea58ee",
+      "bytes": 16792
+    },
+    "tests/mod-menu/data/normalize.c": {
+      "sha256": "088f84870099d8f3072ff6a998d2cf47de91ba8024e034e8121a5ed3aa857591",
+      "bytes": 1045
+    },
+    "tests/mod-menu/data/run.sh": {
+      "sha256": "91b08edbef0193a92a3b4663fef3138868c641a7514a784e77941adc6ee65868",
+      "bytes": 1477
+    },
+    "tests/mod-menu/test_build_contract.py": {
+      "sha256": "1659eb0d047f9366b029a8bd97ed806705e8f270621f1d5caa6941bbc107ae84",
+      "bytes": 5072
+    },
+    "tests/mod-menu/test_catalog.py": {
+      "sha256": "d7d216140bcaa8f2841da63bab8c38dabb1f8b88eb84abbe5f3b34646103982c",
+      "bytes": 1684
+    },
+    "tests/mod-menu/test_preview.py": {
+      "sha256": "0889a51c08d78c64c958a9611d98735501bf7e5c2a1fb6df4626b76becdc57b1",
+      "bytes": 7479
+    },
+    "tests/mod-menu/ui/MenuUiTest.java": {
+      "sha256": "4b943a7dd702aff684dd6095ef59f44c2caca23953cdb09124b87be718dc5a52",
+      "bytes": 83710
+    },
+    "tests/mod-menu/ui/run.sh": {
+      "sha256": "c2cc2a8baa4518535c66fe3a3fe103643282c24c6c106081e2f093fc00c1d09a",
+      "bytes": 1121
     },
     "tests/navigation/GuidanceTraceTest.java": {
       "sha256": "dc416f6a2e663b52942f2360ba7457ba485ed463d018372ce93447869dac9e7b",
@@ -2311,12 +2543,16 @@
       "bytes": 2728
     },
     "tests/navigation/NavCompassProfileTest.java": {
-      "sha256": "b80587ea23528eb755e8b28b748bf359fba8bc461c87ddae581539a3820a66ad",
-      "bytes": 38821
+      "sha256": "39cba3f3bc6dde7e1225447545c909e075c58925ad29afbdb7c92ff431fd27e8",
+      "bytes": 48817
     },
     "tests/navigation/NavGuidanceTextTest.java": {
-      "sha256": "f617841865361e12c3cb88412809e15496ee99452d009d960828fa42ae93eeb6",
-      "bytes": 45982
+      "sha256": "a6487deedf2270a4e9ac9f8719f58533444e5395eec56e038468e5efec32cfcc",
+      "bytes": 49358
+    },
+    "tests/navigation/NavRamRecoveryTest.java": {
+      "sha256": "5579857d748cb11fcc626ccabfa329225d46509171a35915528c1598e89ca4b2",
+      "bytes": 13335
     },
     "tests/navigation/NavReceiverRecoveryTest.java": {
       "sha256": "119ec58cce1c6909084559329adada67ecda4d53cebc55d589e61fca75772234",
@@ -2325,6 +2561,10 @@
     "tests/navigation/NavSourceRecoveryTest.java": {
       "sha256": "23364b4bf244afe47c890c617da4e49585a4abd0098c018697964aede24366d1",
       "bytes": 9778
+    },
+    "tests/navigation/NavStartupRetryTest.java": {
+      "sha256": "43d8d19ebe663ae00c440f559738ad84669e33e61a84dbdb433c3bc0d67cf042",
+      "bytes": 13602
     },
     "tests/navigation/NavVideoFreshnessTest.java": {
       "sha256": "c0ec1e959bde82c307f54b54efd14b078d09a5a8bd7551227a35285f9ceccb63",
@@ -2339,8 +2579,8 @@
       "bytes": 2345
     },
     "tests/navigation/test_java_rebuild.py": {
-      "sha256": "35d3caca906ab96eaaa06093f1a19ed67690de3611e229f3ea39e06e8fda022f",
-      "bytes": 3922
+      "sha256": "31d224767745f028eb3b286e6d531c21827c5b0829600ca557b0ff8fefc5be66",
+      "bytes": 4800
     },
     "tests/speed-limit/run.sh": {
       "sha256": "96f7c0733d020dbe85275046566b8e9244a9edcf63f62871a7fac6ace9f6a915",
@@ -2363,8 +2603,8 @@
       "bytes": 3589
     },
     "tests/test_build_release.py": {
-      "sha256": "7208bd93c0d310509ae50f54de4f3b1dbfc3e3f7b34330f6e254cd2bedfccdd1",
-      "bytes": 23905
+      "sha256": "8cca21c7bccea06772345109c07bfd5649a38cc56b78b2d848d69462677c27c0",
+      "bytes": 29293
     },
     "tests/video/run_codec_pipeline.sh": {
       "sha256": "887038dae38321bce5a6f53c927a637c3c7a54ce093294f25d0bb3f3d499f065",
@@ -2390,9 +2630,17 @@
       "sha256": "945346abbbacb4b812cd0448feecf1264aa721d5b286f56474d4241e400911e6",
       "bytes": 5182
     },
+    "tests/video/test_clean_recovery.c": {
+      "sha256": "611a14082e8c532123b60c2b4d4c51d09a5e59b660ca440743f6afcc4833f919",
+      "bytes": 10668
+    },
+    "tests/video/test_clean_recovery.py": {
+      "sha256": "4f9d9b89ce0172006bb3b6a53c0e37fb09a9e05a5b00080aec506ccaf685293f",
+      "bytes": 3613
+    },
     "tests/video/test_client_loop.c": {
-      "sha256": "d1fb6edde127beb057ace42ec1b2b8d2d2e1d29a6f5096bc2d00397cb0018b37",
-      "bytes": 8558
+      "sha256": "c204db6373fcbed891447a98e59788950df081947d4546b530e5eb2f3c29b783",
+      "bytes": 8579
     },
     "tests/video/test_client_loop.py": {
       "sha256": "15af75f2713fe17ade0d7a7a219c8e99a5691e010d89933dde086720c5cc23fe",
@@ -2431,8 +2679,8 @@
       "bytes": 11857
     },
     "tests/video/test_disconnect_ack.c": {
-      "sha256": "1612dbe9e536672dba69b329a671b659c0f6011c791c131fc99c41d19004b656",
-      "bytes": 3575
+      "sha256": "483c5aa84f05071163c56c0381849677f22ed5cdbb8f7b60ffd23cb9c18f3662",
+      "bytes": 10810
     },
     "tests/video/test_discovery.c": {
       "sha256": "69f0d1e53d250afcba3640e1b65bad5b79db588ddbd91dc8d3c916192de86fd2",
@@ -2455,16 +2703,24 @@
       "bytes": 4148
     },
     "tests/video/test_layout.c": {
-      "sha256": "dedad9f39ffad22a90d616c483cbfbf836a4ad0f1b6d840abd9ab50cc25162e9",
-      "bytes": 11030
+      "sha256": "33431c64379491f82bbb450f555397d74cf0502efa4ac8bf054dbcd19338a0c1",
+      "bytes": 11112
+    },
+    "tests/video/test_manual_map_return.c": {
+      "sha256": "3e6d7f9cb64f4de61c76dc3b4d02d9f1450fd92ba20df8cc708f1ea6273eb0e5",
+      "bytes": 15448
+    },
+    "tests/video/test_manual_map_return.py": {
+      "sha256": "6af3906a15cecb6b1d3ae5ea5aa926f23e57f4b365c5db5d16904281a02198f3",
+      "bytes": 4223
     },
     "tests/video/test_nav_observation.c": {
-      "sha256": "d02ad01dffc1b42e6de0cdd51c51a268a5b3a39ecfeb21f18b578cc5b0841c55",
-      "bytes": 2559
+      "sha256": "20973dfb08355c58b72289992c56f2ff59109c6f545e4ec7b5b4e1c5c4cd431e",
+      "bytes": 7963
     },
     "tests/video/test_nav_observation.py": {
-      "sha256": "0f2679b4cb12c238206261445523644c9343604d0a4f49f4b0eeaf672cfd0afb",
-      "bytes": 1106
+      "sha256": "c8d8a69e2b7ff5fa82ac8bfbe137178b71f572500cc2fe240aeaa7dd0ca38735",
+      "bytes": 3368
     },
     "tests/video/test_nv12_480p.c": {
       "sha256": "156172d504867e4a8830d676d7a533829438fce35dc6308926fbef13eb099560",
@@ -2483,8 +2739,8 @@
       "bytes": 6380
     },
     "tests/video/test_progress_watchdog.c": {
-      "sha256": "b3c9de9d846be687417c2e2c04e067be2d2b1a1bdf98907464e1d1006793b93e",
-      "bytes": 4266
+      "sha256": "80bf793ad0a47b4fc0c01faa0acf3db9f5974b84d3b62c6ceafabf33bc95ab03",
+      "bytes": 6095
     },
     "tests/video/test_progress_watchdog.py": {
       "sha256": "22aeb85d88b500f90521f4791151de27b9b73909d3876123d9f8b4baf071f555",
@@ -2493,6 +2749,14 @@
     "tests/video/test_transport.c": {
       "sha256": "941ea5a82ece25292f703d72db7defcd6c6b179717494c5cfe300fdc969ad1b6",
       "bytes": 72588
+    },
+    "tests/video/test_tx_keyframe.c": {
+      "sha256": "77048320ad751985d49fb5ec4e7bfc723f1c7f239949f0b46f16aae067a1ca46",
+      "bytes": 8853
+    },
+    "tests/video/test_tx_keyframe.py": {
+      "sha256": "6358c1df9a5d46a09e2b780410b5b2c85b22cb5b537b9be52d04063a757202da",
+      "bytes": 5025
     },
     "tests/video/test_tx_priority.c": {
       "sha256": "e890003560920ba91df0c9a692ec12cf25292ee8c6b7e037fcdfeb920836c0da",
@@ -2535,16 +2799,16 @@
       "bytes": 852
     },
     "tools/build.py": {
-      "sha256": "cedb3cecee46f6a3169ff5edc190f5c07fddfa6380d1480de6774ae4edde3da0",
-      "bytes": 28539
+      "sha256": "25bfb78e53ff32c0fd7013a5b89854383ac5d23d9ec2c4909215b7ef7c82642e",
+      "bytes": 32051
     },
     "tools/build_aa_media.py": {
-      "sha256": "3a7963b1e8ac548b26dbbd93c7634330a1d6397d1a20c2b31569dd2f10deae17",
-      "bytes": 13104
+      "sha256": "d8b70e98dd811e95e617cc940bb8fe113a72ea3f0fd521cb0277d4270ac609a7",
+      "bytes": 14198
     },
     "tools/build_carplay.py": {
-      "sha256": "ae62e1bcf60d4b5784bbe1a9fc6053ffcd0ff1794515448a744cb7fc082a7f6b",
-      "bytes": 7475
+      "sha256": "cad93fdb4c3340ff958a2b18b2a8bb40a901a09720b5455f788f731fa339144e",
+      "bytes": 8178
     },
     "tools/build_helpers.py": {
       "sha256": "22478f9a2d56ea7fb9b79f3a683b613f59c647f72f1a9883cb6bae0bde634119",
@@ -2559,28 +2823,28 @@
       "bytes": 7922
     },
     "tools/build_installer.py": {
-      "sha256": "bbe8dde5742ca77e1d09535f23335afdaedfb7802daf941561b4ec425ee00762",
-      "bytes": 3257
+      "sha256": "f030daa228dd20640a9e42f80317d5af9797e3a80ee09acbed23b5251c0fa111",
+      "bytes": 4165
     },
     "tools/build_java.py": {
-      "sha256": "e28ea225d8716aa2eb96a3ccc39758df464bf2250252aeb81cdcafe9e2040b90",
-      "bytes": 11557
+      "sha256": "14b1f6a0e5021a292f387e0979226edc879ec2d85260ab5cbbae2e168ad7b060",
+      "bytes": 12261
     },
     "tools/build_overlay.py": {
       "sha256": "447c1471f7e8e0d1a6f7200c06fec10c5aacf9ed95177240b82dedba68eda9da",
       "bytes": 2831
     },
     "tools/build_release.py": {
-      "sha256": "d01981a1e8f61e13a4d9615a3f252d7e0653969b29b5b3bd59ceac84b62cb2f8",
-      "bytes": 9301
+      "sha256": "6a432e252419051a5bf87dc3e46ccce7080c2966602c1873778ae18be3ee4bc4",
+      "bytes": 10141
     },
     "tools/build_speed_limit.py": {
       "sha256": "a5ce6acf72e396a07f283a552b2667400a3aee4463f87bdd8b4524a59069fe82",
       "bytes": 2658
     },
     "tools/build_video.py": {
-      "sha256": "3d4e0f44fc0dc065cd8166017d378cadfc5390d079d83495a5a4a10ac8306657",
-      "bytes": 36154
+      "sha256": "0218513abfa38d92308505a7db3bbd5dec19279fa424c23d08844dd3d2df3ea9",
+      "bytes": 36228
     },
     "tools/carplay_inputs.py": {
       "sha256": "e3def651e7a836fa5b70aac0de14cd924130e23221aebb5577fc812a2275ef31",
@@ -2594,9 +2858,29 @@
       "sha256": "c1c8489a52363e4c21e657bdf1211c998006b50da2a5913ec565ec557f67f101",
       "bytes": 2473
     },
+    "tools/mod-menu-preview/PreviewBackend.java": {
+      "sha256": "3fd3f39ed98acb346d00c7aadaecdc830fb04070e7bd6f05afa9b721c96cab54",
+      "bytes": 3353
+    },
+    "tools/mod-menu-preview/README.md": {
+      "sha256": "a2a5b545b69f2690b73bc02f3f456fb86d799a01faf09739327568223d1c3cf6",
+      "bytes": 4449
+    },
+    "tools/mod-menu-preview/config.example.json": {
+      "sha256": "88f0b702dd6d17618eab8b2c6108712000128b5a107af458b21c3ca7a8fd6756",
+      "bytes": 397
+    },
+    "tools/mod-menu-preview/virtual_menu.java.inc": {
+      "sha256": "3f46899491a087767dab04bd2e448edc127de144032b75fba48256a5fd3cc106",
+      "bytes": 1354
+    },
+    "tools/mod_menu_preview.py": {
+      "sha256": "de6f69d83d82afb070cf470c31244c4cb98c9d602f2830efabeb13ae34aa09b9",
+      "bytes": 28074
+    },
     "tools/package_sd.py": {
-      "sha256": "29cbd4b86a0c718100d3a9cca82503cb0eebcc24f7fc01a55d15f120e04670be",
-      "bytes": 22307
+      "sha256": "d021219b8ba0c2441d34ba5dfd131557926e34b568d83aeb1552f995e3a9ab03",
+      "bytes": 32577
     },
     "tools/prepare_java_input.py": {
       "sha256": "ca6071ec8c1a766ede088817c1d99eb7fac5f10aebf94a755db5713433138bac",
@@ -2623,8 +2907,12 @@
       "bytes": 4739
     },
     "tools/unpack_guidance_history.py": {
-      "sha256": "3bf5afec233e73f331e4e1bf62c3e0a56e988a923f6afda0248efd9ebcd24389",
-      "bytes": 15685
+      "sha256": "c2968624fbc0730af103f830698a91d75aa63ed0daffab8210e55dc536d9d551",
+      "bytes": 16751
+    },
+    "tools/unpack_tx_keyframe.py": {
+      "sha256": "0e2dfc5682be429f59f718d679a9bb87ba27d137eac31af6d1194a9fd24593a2",
+      "bytes": 7702
     },
     "tools/video_build_ffmpeg.py": {
       "sha256": "4ad4a3db30d1b13162cd19c70c9f431b50bb65aa30d00a6d0bb0f8f6c8b31533",
@@ -2643,8 +2931,8 @@
       "bytes": 1868
     },
     "video-profiles/aid-10.json": {
-      "sha256": "15ec70df48732810891b47988c7b141b25064b192a9d031dcbb158fb77346f23",
-      "bytes": 956
+      "sha256": "41557ec17815afc7f421fb143e33f5d6b98dfa99591ab1b7e26d95ac12f3aae9",
+      "bytes": 959
     },
     "video-profiles/aid-12.json": {
       "sha256": "cf2b0549e60a96c1525e5184cee5c6ca50437f585ed89fdbcaf7c14c04fe1391",

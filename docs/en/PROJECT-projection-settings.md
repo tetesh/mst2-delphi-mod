@@ -1,71 +1,60 @@
-# AID projection settings
+# AID projection settings in nextGet toolbox
 
-The installer reads `config.ini` from the SD root. Edit the appropriate section, keep `action=install`, disconnect the phone and repeat installation with the same complete package. Settings changes also work with the same package version. After successful installation and any reboot requested by the installer, reconnect the phone. Active sessions keep their original settings. The SD is not required afterwards.
+Open the **mst2-delphi-mod** tile in the head unit's main menu to enter [nextGet toolbox](PROJECT-mod-menu.md). The tile works without a phone connected.
 
-The current installer accepts older flat, three-section and four-section configurations. Missing `show_street_name` defaults to `true`. An explicit `hide_app_turn_card=false` remains in effect, including in an older AID12 configuration. Older installers reject unsupported keys such as `show_street_name` with `CONFIG_INVALID`. Use the original configuration for the older ZIP and transfer only settings it supports. Keep scripts and helpers from one complete package together. Resume an interrupted operation with its original package.
+1. In **Select AID**, manually choose the instrument cluster in your vehicle. First installation uses the SD setting: default `aid-10` or `aid-12`. **12.3 inches · experimental** awaits vehicle validation with both Android Auto and CarPlay.
+2. Open **AA/CarPlay projection on AID** and choose **Android Auto** or **CarPlay**. The toolbox edits the selected AID layout. Each protocol and layout keeps its own settings.
+3. Return to the toolbox main page and press **Save and restart**. Changes are applied and verified before requesting one HU restart; afterward, processes use the prepared configuration. When changing AID, after that restart, switch off the vehicle, lock it and leave it for 5 minutes. Reconnect the phone afterward. **Discard changes** resets the draft before saving.
+
+Updates preserve the selected AID and your saved settings. The SD configuration in a toolbox package contains only installation and diagnostics settings. [Runtime settings and legacy INI reference](PROJECT-projection-settings-internals.md)
+
+If changes are already applied but the restart request is unavailable, the menu prompts for a manual HU restart. With SD debug enabled, remove the card after recording finishes.
 
 ## Native maneuver text
 
-The AID’s native text line uses structured navigation data from the phone. During guidance it displays the road for the next maneuver, or the instruction for that same maneuver when the road is missing. The line is cleared when both are missing or guidance ends. The separate current-road field (FID19) is outside this feature.
+In either protocol's **Manoeuvres** page, **Text instruction / street for the next turn** is on by default. The native AID line displays the street of the next maneuver while guidance is active. If the app supplies no street, the line uses the instruction for that same maneuver. It clears when neither value is available or guidance ends.
 
-All four sections accept `show_street_name=true` or `false`. The default is `true`. Set it to `false` to hide the entire native text line for that phone protocol and AID profile, including the instruction fallback. Native arrows, maneuver distances and arrival information continue to use their existing paths. Text drawn by the app inside the map and the mod’s Android Auto full-screen side panel are independent of this setting.
+Turning the setting off hides that entire native text line. Native turn arrows, distances and arrival details continue to use their existing data, and the setting leaves text drawn on the app's map and the mod's Android Auto side panel unchanged. Widget availability depends on the navigation app and the selected AID view.
 
-In a vehicle test with Yandex Maps on Android Auto, the previous street appeared again after canceling and starting a new route. The new steps carried it in the instruction when the road field was absent. The native line displayed that instruction. [Observed behavior](PROJECT-validation-summary.md#observed-yandex-aa-street-text)
+In the recorded Yandex Maps test on Android Auto, the new route sent the previous street in the instruction while the street field was empty. The AID line displayed that instruction. [Vehicle observation](PROJECT-validation-summary.md#observed-yandex-aa-street-text)
 
 ## Android Auto
 
-`[android-auto.aid-10]` and `[android-auto.aid-12]` apply to the selected video profile on every supported HU. The main HU display is unchanged. Sections do not add video assets: consult `MANIFEST.json` for the packaged choices. AID12 remains experimental and has not been physically tested with either Android Auto or CarPlay.
-
-| Setting | AID10 | AID12 | Meaning |
+| Menu location and setting | 10.25-inch AID default | 12.3-inch AID default | Effect |
 | --- | --- | --- | --- |
-| `show_street_name` | `true` | `true` | Show native maneuver text. |
-| `hide_app_turn_card` | `true` | `true` | Ask the navigation app to hide its turn card on the AID map because the vehicle provides guidance. Our guidance stays enabled. |
-| `dpi` | `130` | `134` | Secondary display UI density, allowed 80–320. Higher values make UI elements larger. |
-| `safe_area_left` | `222` | `127` | Left UI inset inside the map viewport, pixels. |
-| `safe_area_right` | `222` | `127` | Right inset. |
-| `safe_area_top` | `0` | `52` | Top inset. |
-| `safe_area_bottom` | `0` | `82` | Bottom inset. |
+| **Manoeuvres → Hide the turn card on the map** | On | On | Requests that the navigation app hide the turn card it draws on the AID map. Native AID guidance stays active. The app decides how to respond. |
+| **Map → Android Auto UI scale** | 130 dpi | 134 dpi | Supports 80–320 dpi. Higher values make map UI elements larger. |
 
-`hide_app_turn_card=true` offers AA 4.3 and advertises `hasClusterTurnCard` only when the negotiated version supports it. `false` offers legacy AA 1.7 without the flag. A compatible older negotiated response automatically omits unsupported capabilities. If a phone rejects the AA 4.3 offer itself, apply `false` using the installation steps above and reconnect. Application versions may handle the request differently.
-
-AID10 uses a704×298 viewport at(48,91) in800×480 input; default insets leave260×298. AID12 uses the full800×480 viewport and leaves546×346. Content and stable insets are identical. Insets must be nonnegative and leave positive width and height.
+If the phone fails to start the secondary display with **Hide the turn card on the map** enabled, turn it off, save and restart, then reconnect. This selects the legacy Android Auto offer. [Protocol details](PROJECT-projection-settings-internals.md#android-auto)
 
 ## CarPlay
 
-`[carplay.aid-10]` and `[carplay.aid-12]` apply to the selected cluster on all three supported HU profiles: EU 17263/MU0879, EU 17263/MU0883 and NAR→EU 17264/MU0883. AID12 is experimental and has not been physically tested with either Android Auto or CarPlay. A configuration section does not add binaries missing from a package. CarPlay has no DPI setting here.
+Open **Map** to change the app's view, turn guidance position or speed limit. These controls affect the projected map. Native AID maneuvers still use the app's separate guidance data.
 
-| Setting | Default AID10 / AID12 | Values and meaning |
+| Setting | Default on both AIDs | Choices and behavior |
 | --- | --- | --- |
-| `show_street_name` | `true` | Show native maneuver text. |
-| `scene` | `map-only` | `map-only`: map without a turn card; `app-ui`: request application UI with a card and ETA; `map-only-legacy`: the previous bare `/map` URL. |
-| `maneuver_layout` | `topAligned` | `topAligned`: top; `leftAligned`: left column; `rightAligned`: right column; `auto`: omit the `maneuverLayout` parameter and let iOS choose. |
-| `show_speed_limit` | `false` | Request a separate speed-limit sign, `true` or `false`. The INI accepts only `true` / `false`; the CarPlay URL uses `yes` / `no`. Support varies by navigation app and region. |
-| `safe_area_left` | `0` / `127` | Left inset within the full CarPlay frame: AID10 1010×376, AID12 800×480; pixels. |
-| `safe_area_right` | `0` / `127` | Right inset. |
-| `safe_area_top` | `38` / `52` | Top inset. |
-| `safe_area_bottom` | `40` / `82` | Bottom inset. |
+| **App map view** | **Map only** | **With turn card** requests the app's turn card and estimated arrival time. **Compatibility mode** uses the older map request and sets **Turn guidance position** to **Auto** and **Speed limit sign on the map** to off. Both alternatives are marked experimental. |
+| **Turn guidance position** | **Top** | **Left**, **Right** and **Auto** are experimental. **Auto** leaves the position to iOS. Position can affect the map even in **Map only**. |
+| **Speed limit sign on the map** | Off | Requests a separate sign. Display depends on the app and region. |
 
-The default safeArea is1010×298 at(0,38). For example, left376/right374/top38/bottom40 leaves260×298 at(376,38). These insets use the full CarPlay frame; AA insets use a different viewport. Layout may affect map positioning even with map-only. The iPhone app places its own vehicle marker. Settings affect all apps: changing them for Yandex may move Google or Apple Maps. Automatic per-app selection is not implemented.
+Some app versions supply maps without native maneuver data. The analyzed CarPlay versions of Waze, 5.23.0.1 and 5.24.0.1, showed this limitation. [App validation](PROJECT-carplay.md#app-and-device-validation)
 
-For `scene=map-only-legacy`, set `maneuver_layout=auto` and `show_speed_limit=false`. Conflicting explicit combinations are rejected because a bare URL cannot carry these options. `showETA` is derived from the scene. The image turn card and native AID guidance through iAP2 are separate channels; map-only does not disable native guidance.
+## Map insets
+
+For either protocol, open **Map → Insets**. Set **Left**, **Right**, **Top** and **Bottom** in pixels. Insets define where the navigation app places key map elements. On a 10.25-inch AID, this helps keep them visible between the instrument dials. Leave positive width and height after subtracting the opposing insets from the map area.
+
+| Protocol and cluster | Default left / right / top / bottom | Left or right | Top or bottom |
+| --- | --- | --- | --- |
+| Android Auto, 10.25-inch AID | 222 / 222 / 0 / 0 | 0–703 px | 0–297 px |
+| Android Auto, 12.3-inch AID | 127 / 127 / 52 / 82 | 0–799 px | 0–479 px |
+| CarPlay, 10.25-inch AID | 0 / 0 / 38 / 40 | 0–1009 px | 0–375 px |
+| CarPlay, 12.3-inch AID | 127 / 127 / 52 / 82 | 0–799 px | 0–479 px |
+
+On CarPlay with 10.25-inch AID, the defaults placed Google Maps and Apple Maps in the intended center in vehicle testing. If Yandex Maps offsets its vehicle marker, open **CarPlay → Map → Yandex Maps insets** and enable the preset. It sets the insets to 490 / 260 / 38 / 40. The preset applies to all CarPlay apps at that size and can shift the marker in Google Maps and Apple Maps. Turn it off to edit the insets manually. In the same draft, switching it off restores the preceding insets. Turning off an already saved preset after reopening the menu restores the defaults.
 
 
-AID12 defaults to a 546×346 safeArea at (127,52) inside its 800×480 frame. Insets must be nonnegative: AID10 left/right 0–1009 and top/bottom 0–375; AID12 left/right 0–799 and top/bottom 0–479. Combined insets must leave positive width and height. The experimental AID12 physical-size declaration is 193×116 mm to approximate the existing pixel pitch; it is not a measurement of a tested panel.
+## Media and informational indicators
 
-On the tested AID10 layout, default settings place Google Maps and Apple Maps in the intended central area between the gauges. Yandex Maps uses the safe area differently and offsets its marker. Manual Yandex workaround for AID10: `safe_area_left=490`, `safe_area_right=260`, `safe_area_top=38`, `safe_area_bottom=40`. This centers the Yandex marker in the layout tested by the user. It moves the shared safe area for **all** CarPlay apps and also shifts Google and Apple Maps markers, which were already correctly placed with the defaults. It is not automatic per-app compensation; defaults remain 0/0/38/40. Edit `[carplay.aid-10]`, repeat `action=install`, reboot when requested, and reconnect the iPhone. Test each app both on and off a route.
+Open **AA/CarPlay projection on AID → Media** for the native artwork, track title and artist capability. Native maneuver arrows and distances are listed on each protocol's Maneuvers page. These rows have checked boxes and **Editing not provided**. They cannot change the draft or disable forwarding. The check is not a live-data indicator: the phone app still needs to provide the corresponding information.
 
-## Fixed geometry
-
-Safe-area reserves UI space; it does not paint black bars. AID10 AA input has outer margins48/48/91/91. Its visible raster is1010×376, coded raster1024×384, with38 top and40 bottom compositor rows. AID12 uses800×480 without those rows. This configuration does not change those dimensions, cropping, CarPlay physical size, FPS, bitrate or encoder settings.
-
-## Verification and recovery
-
-Unknown or duplicate sections/keys, invalid booleans, ranges and empty safe areas are rejected before installation target changes. The installation result retains the normalized configuration and its hash. The HU stores it as the transaction-managed `/extbin/apps/mst2-projection.conf`. Do not edit that file directly: doing so conflicts with installer ownership checks. Rollback and uninstall restore its previous contents and original existence.
-
-AA diagnostics report effective DPI/insets, offered/selected protocol and feature state. `cp111-flow.status` reports effective CarPlay safe-area, layout and settings source. Missing or invalid runtime data falls back to known defaults with a reason and does not stop main AA. The historical `/persistence/mst2-delphi-mod/carplay-display.conf` is consulted only for AID10 when the managed file is absent; the managed file takes priority.
-
-For comparisons, change one setting, reconnect the phone and test each app on the same route. Compare layouts at one safe-area first, then adjust insets. Keep the original configuration and diagnostic captures.
-
-The published analysis of Waze5.23.0.1 and5.24.0.1 found that these builds do not opt in to CarPlay semantic navigation metadata. The map may work without native AID arrows. This is version-specific evidence; other installed versions require separate verification. [Reference](https://github.com/luka-dev/mib2q-carplay-rgi/blob/5de7216b60e952a8d38e627970c34af9d401e7c2/docs/cluster-and-rgi/THIRD_PARTY_NAV_APPS.md).
-
-Repeat installation applies the values on the SD. Copy any custom values into the new SD configuration before updating, including the 490/260/38/40 Yandex safe area if you use it.
+[Русский](../ru/PROJECT-projection-settings.md) · [nextGet toolbox](PROJECT-mod-menu.md)

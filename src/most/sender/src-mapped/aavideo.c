@@ -467,6 +467,11 @@ static void status_write(const char *state, unsigned sent, unsigned busy, unsign
     n += scpy(b8+n, "\nsent="); n += u2s(b8+n, sent);
     n += scpy(b8+n, "\nbusy="); n += u2s(b8+n, busy);
     n += scpy(b8+n, "\nmisc="); n += x2s(b8+n, misc);
+    if (g_perm_enabled) {
+        n += scpy(b8+n, "\nboot="); n += scpy(b8+n, g_perm_boot_hex);
+        n += scpy(b8+n, "\nparent="); n += u2s(b8+n, (unsigned)getpid());
+        n += scpy(b8+n, "\nend=1");
+    }
     b8[n++]='\n';
     int fd = open(F_STATUS, Q_WRONLY|Q_CREAT|Q_TRUNC, 0666);
     if (fd < 0 && !g_perm_enabled) fd = open(F_STATUS, Q_WRONLY|Q_CREAT|Q_APPEND, 0666);

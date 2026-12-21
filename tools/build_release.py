@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from build import (AID10_ID, PROCMAN_CONFIG, ROOT, carplay_build_inputs, check_carplay_selection, check_carplay_startup,
+from build import (AID10_ID, MENU_HMI, PROCMAN_CONFIG, ROOT, carplay_build_inputs, check_carplay_selection, check_carplay_startup,
                    load_profile, select_video_backend, select_video_profile)
 from build_inputs import adapter_inputs, release_input_config, verify_release_inputs
 from package_sd import zip_date
@@ -18,8 +18,11 @@ from build_video import AID10_480P_VIDEO_BACKEND, require_new_output
 def build_release(args):
     profiles = args.profile or sorted(path.parent.name for path in (ROOT / 'profiles').glob('*/build.json'))
     experimental_carplay111 = getattr(args, 'experimental_carplay111', False)
+    mod_menu = getattr(args, 'mod_menu', False)
+    if mod_menu and not set(profiles).issubset(MENU_HMI):
+        raise ValueError('--mod-menu requires supported VW STD2Plus profiles')
     if experimental_carplay111 and getattr(args, 'manual_carplay_launcher', None) is not None:
-        raise ValueError('--experimental-carplay111 cannot be combined with a manual launcher')
+        raise ValueError('--carplay cannot be combined with a manual launcher')
     if not profiles or len(set(profiles)) != len(profiles):
         raise ValueError('select at least one profile and list each profile only once')
     if args.video_profile is not None and (not args.profile or len(args.profile) != 1):
@@ -94,30 +97,39 @@ def build_release(args):
     profile_config = output / 'profile-build-config.json'
     profile_config.write_text(json.dumps(config, indent=2) + '\n')
 
-    suffix = '-experimental-carplay111' if experimental_carplay111 else ''
+    suffix = ''
     archive = output / f'mst2-delphi-mod-{args.version}{suffix}.zip'
     options = ['--version', args.version, '--zip-date', args.zip_date, '--output', archive]
+    if getattr(args, 'docs_source_ref', None) is not None:
+        options += ['--docs-source-ref', args.docs_source_ref]
+    if mod_menu:
+        options.append('--mod-menu')
     if experimental_carplay111:
-        options.append('--experimental-carplay111')
+        options.append('--carplay')
     launcher = getattr(args, 'manual_carplay_launcher', None)
     if launcher is not None:
         options += ['--manual-carplay-launcher', launcher]
     for profile in profiles:
         destination = output / profile
-        build_options = ['--portable', '--profile', profile, '--config', profile_config, '--output', destination]
+        build_options = ['--portable', '--profile', profile, '--config', profile_config, '--output', destination,
+                         '--package-version', args.version]
+        if mod_menu:
+            build_options.append('--mod-menu')
         if args.video_profile is not None:
             build_options += ['--video-profile', args.video_profile]
         if args.pipeline_aid10:
             build_options.append('--pipeline-aid10')
         if experimental_carplay111:
-            build_options.append('--experimental-carplay111')
+            build_options.append('--carplay')
         run('build.py', *build_options)
         options += ['--build', profile, destination]
         for video in alternatives[profile]:
             extra = destination / 'video-variants' / video
-            extra_options = ['--experimental-carplay111'] if experimental_carplay111 else []
+            extra_options = ['--carplay'] if experimental_carplay111 else []
+            if mod_menu:
+                extra_options.append('--mod-menu')
             run('build.py', '--portable', '--profile', profile, '--config', profile_config,
-                '--output', extra, '--video-profile', video, *extra_options)
+                '--output', extra, '--video-profile', video, '--package-version', args.version, *extra_options)
             options += ['--build', profile, extra]
     run('package_sd.py', *options)
 
@@ -127,6 +139,8 @@ def main():
     paths = parser.add_mutually_exclusive_group()
     paths.add_argument('--config', type=Path, help='override the default layout with local absolute paths')
     paths.add_argument('--inputs-dir', type=Path, help='root of the input layout (default: project inputs/)')
+    parser.add_argument('--docs-source-ref', help='full published commit for links outside a local candidate ZIP')
+    parser.add_argument('--mod-menu', action='store_true', help='include the native settings menu and both AID geometries')
     parser.add_argument('--check-inputs', action='store_true', help='verify the inputs without creating a build')
     parser.add_argument('--version')
     parser.add_argument('--zip-date', help='fixed YYYY-MM-DD member timestamp')
@@ -140,8 +154,9 @@ def main():
     parser.add_argument('--output', type=Path, help='new directory outside the source project')
     parser.add_argument('--manual-carplay-launcher', type=Path,
                         help='bundle an optional QNX ELF launcher as a manual file for each selected profile')
-    parser.add_argument('--experimental-carplay111', action='store_true',
+    parser.add_argument('--carplay', dest='experimental_carplay111', action='store_true',
                         help='include CarPlay for supported HU profiles and both AID video profiles')
+    parser.add_argument('--experimental-carplay111', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if args.check_inputs:

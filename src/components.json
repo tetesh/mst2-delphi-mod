@@ -100,6 +100,70 @@
     "/extbin/apps/cfg/iap2.cfg": [
       "carplay",
       "iap2.cfg"
+    ],
+    "/extbin/apps/mst2-menu-info.conf": [
+      "menu",
+      "mst2-menu-info.conf"
+    ],
+    "/extbin/apps/hmi/Resources/skin1/Images/mst2-delphi-mod-grid.png": [
+      "menu",
+      "mst2-delphi-mod-grid.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin1/Images/mst2-delphi-mod-flow.png": [
+      "menu",
+      "mst2-delphi-mod-flow.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin1/Images/mst2-delphi-mod-back.png": [
+      "menu",
+      "mst2-delphi-mod-back.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin4/Images/mst2-delphi-mod-grid.png": [
+      "menu",
+      "mst2-delphi-mod-grid.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin4/Images/mst2-delphi-mod-flow.png": [
+      "menu",
+      "mst2-delphi-mod-flow.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin4/Images/mst2-delphi-mod-back.png": [
+      "menu",
+      "mst2-delphi-mod-back.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin5/Images/mst2-delphi-mod-grid.png": [
+      "menu",
+      "mst2-delphi-mod-grid.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin5/Images/mst2-delphi-mod-flow.png": [
+      "menu",
+      "mst2-delphi-mod-flow.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin5/Images/mst2-delphi-mod-back.png": [
+      "menu",
+      "mst2-delphi-mod-back.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin6/Images/mst2-delphi-mod-grid.png": [
+      "menu",
+      "mst2-delphi-mod-grid.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin6/Images/mst2-delphi-mod-flow.png": [
+      "menu",
+      "mst2-delphi-mod-flow.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin6/Images/mst2-delphi-mod-back.png": [
+      "menu",
+      "mst2-delphi-mod-back.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin8/Images/mst2-delphi-mod-grid.png": [
+      "menu",
+      "mst2-delphi-mod-grid.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin8/Images/mst2-delphi-mod-flow.png": [
+      "menu",
+      "mst2-delphi-mod-flow.png"
+    ],
+    "/extbin/apps/hmi/Resources/skin8/Images/mst2-delphi-mod-back.png": [
+      "menu",
+      "mst2-delphi-mod-back.png"
     ]
   },
   "oem": {
@@ -109,9 +173,12 @@
   },
   "other_files": "verbatim source text under src/platform/<firmware_adapter>/runtime/",
   "installer": {
-    "installer-engine": "57ce215ba46ed42bff76082202be2904e933a8d001f450f0107b1b8cdfdb73cb",
-    "identity-reader": "19d5927852124cc5a98787038301bf99b4e4ef9c30b8300b5f6f432879e93616",
-    "package-io": "7717f18d00336d7213440e00c2c178418b493d6305ff9fff77e25ee272fc005c",
-    "diag-collector": "d74b74610eb0a8bd59a85c17798a217741138d1882531b9d1e201aaaf2079f44"
+    "installer-engine": "78bbedabe7d7d86c02cd7ef585f49d67c45e737656b8f035b8d3d85362db5909",
+    "identity-reader": "9b43608e4192445e3da46296b29005665be58a76372c61b9455cd87c69526420",
+    "package-io": "849c1bddfca013350331b55578b0762f0ef0cb0f883b4486d29c3366714b7558",
+    "diag-collector": "d71b5fb5797977c5bc433d71e68211516d45e10fc7f42eabacd791f89659dfb5"
+  },
+  "sd_installer": {
+    "installer-engine-sd": "25082c4ece089a1f82608e91045d11f9eb0b4a7f752d3aa86f84c8c2ff62563e"
   }
 }

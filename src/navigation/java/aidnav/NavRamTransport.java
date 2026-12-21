@@ -8,11 +8,16 @@ import java.util.zip.CRC32;
  */
 public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  public interface Sink{boolean offer(byte[] b,long receivedAt);}
+ public interface CoveredSink extends Sink{
+  boolean offerCovered(byte[] b,long receivedAt,long coveredFrom,boolean breakBefore);
+ }
  public interface Readiness{boolean ready();}
  /** Optional immutable owner snapshot; high32 RG0/3, low32 actual source token, -1 unknown. */
  public interface RouteGuidance{long routeGuidanceSnapshot();}
  public interface Diagnostic{String phase();}
- private final File status,command,readyFile,phaseFile,rgFile,recoveryFile;private final long nonce;
+ private final File status,command,readyFile,rgFile,recoveryFile;private final long nonce;
+ private final NavParkedMap parkedMap;
+ private final NavPhaseWriter phaseWriter;
  private final NavSession.Clock clock;private final Sink sink;
  private NavStallTrace.Session stallSession;private NavStallTrace stallWorker;
  /** Optional diagnostic observer. Configure before start or deterministic polling. */
@@ -25,32 +30,45 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  }
  private long tracedClock(int site){trace(2,-1,site);long now=clock.now();trace(3,now,site);return now;}
  private volatile long sequence,commandSequence;
- private volatile long receiverReadyFloor,receiverAppliedToken;
+ private volatile long receiverReadyFloor;
+ private volatile Applied applied;
+ private long sourceBoundary,intentVersion;
  private long highestObservedToken;
  private long seenAt,lastTime,observedAt,lastNativeAt=-1,lastEpoch;
  private int ttl,flags,pending=-1;
+ private boolean withdrawalIssued;
+ private long withdrawalToken, withdrawalAt;
+ private int withdrawalType=-1;
  private boolean seen,closed,observed,clockSeen,finite,hadPositive,batch,timedOnly,cleanOnClose;
  private long rgSequence,rgSourceToken;private boolean rgStatusValid;private int rgIoFailures;
  private long diagnosticReadAt=-1,workerReadGap=-1,maxWorkerReadGap,workerRejectAt=-1;private String workerLastReject="none";
- private String lastPhase;private Readiness readiness;private long readySequence,sessionStart=-1,maxSession;private Thread worker,poller;
+ private Readiness readiness;private long readySequence,sessionStart=-1,maxSession;private Thread worker,poller;
  private static final int PERIOD_MS=50,OUTPUT_MS=100,VIDEO_LIMIT=8;
  private static final class Video {
-  final byte[] bytes;final long at,readAt,serial;
-  Video(byte[] b,long a,long r,long s){bytes=b;at=a;readAt=r;serial=s;}
+  final byte[] bytes;final long at,readAt,serial,coveredFrom;
+  final boolean breakBefore;
+  Video(byte[] b,long a,long r,long s){this(b,a,r,s,a,false);}
+  Video(byte[] b,long a,long r,long s,long from,boolean broken){
+   bytes=b;at=a;readAt=r;serial=s;coveredFrom=from;breakBefore=broken;
+  }
  }
  private static final class Snapshot {
-  final long serial,readAt,seenAt,token;
+  final long serial,readAt,seenAt,token,epoch,boundary;
   final int ttl,flags;
   final boolean seen,valid,quiet;
-  Snapshot(long s,long r,long a,long t,int l,int f,boolean h,boolean v,boolean q){
-   serial=s;readAt=r;seenAt=a;token=t;ttl=l;flags=f;seen=h;valid=v;quiet=q;
+  Snapshot(long s,long r,long a,long t,int l,int f,boolean h,boolean v,boolean q,long e,long b){
+   serial=s;readAt=r;seenAt=a;token=t;ttl=l;flags=f;seen=h;valid=v;quiet=q;epoch=e;boundary=b;
   }
   boolean fresh(long now){return seen&&now>=seenAt&&now-seenAt<ttl;}
+ }
+ private static final class Applied {
+  final long serial,boundary,expires;
+  Applied(long s,long b,long e){serial=s;boundary=b;expires=e;}
  }
  private Snapshot publication;
  private long checkedRecoveryToken,recoveryToken,recoveryAt=-1;
  private final Video[] video=new Video[VIDEO_LIMIT];
- private int videoHead,videoCount;
+ private int videoHead,videoCount,videoMerged,videoResynced;
  /* Observational MAP-only transition counters. A normal request return means
   * queued, not written or accepted by native. No pulse/status counters enter
   * the phase marker, so an idle live transport creates no diagnostic churn. */
@@ -67,17 +85,25 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  private String phaseWithMap(String phase){
    if(phase==null)return phase;
    boolean sourceDiagnostic=phase.indexOf(" lease[")>=0;
-   int q,w,d,type,io;long serial,ref,read,gap,max,rejected,source,token;String drop,reject;
+   int q,w,d,type,io,merged,resynced;long serial,ref,read,gap,max,rejected,source,token;String drop,reject;
+   Applied proof;
    synchronized(this){
     q=mapQueued;w=mapWritten;d=mapDropped;type=mapLastWrittenType;io=rgIoFailures;
     serial=mapLastWrittenSerial;ref=mapLastWrittenReference;read=diagnosticReadAt;
     gap=workerReadGap;max=maxWorkerReadGap;rejected=workerRejectAt;source=sequence;token=rgSourceToken;
     drop=mapLastDrop;reject=workerLastReject;
+    merged=videoMerged;resynced=videoResynced;proof=applied;
    }
-   if(q==0&&io==0&&!sourceDiagnostic)return phase;
+   int phaseIo=phaseWriter.failures();
+   if(q==0&&io==0&&phaseIo==0&&!sourceDiagnostic)return phase.length()>4096?phase.substring(0,4096):phase;
    String suffix=q==0?"":new StringBuffer(" ramMap[q=").append(q).append(" w=").append(w).append(" d=").append(d).append(" lastDrop=").append(drop).append(" lastCmd=").append(type).append('/').append(serial).append('/').append(ref).append(']').toString();
+   if(phaseIo>0)suffix=new StringBuffer(suffix).append(" phaseIoFailures=").append(phaseIo).toString();
    if(io>0)suffix=new StringBuffer(suffix).append(" ramRg[io=").append(io).append(']').toString();
+   if(sourceDiagnostic)suffix=new StringBuffer(suffix).append(" hmiApply[serial=").append(proof==null?0:proof.serial)
+     .append(" expires=").append(proof==null?0:proof.expires).append(" merged=").append(merged)
+     .append(" resynced=").append(resynced).append(']').toString();
    if(sourceDiagnostic)suffix=new StringBuffer(suffix).append(" ramSource[workerReadGap=").append(gap).append(" maxWorkerReadGap=").append(max).append(" lastReject=").append(reject).append(" rejectAt=").append(rejected).append(" serial=").append(source).append(" token=").append(token).append(" readNow=").append(read).append(']').toString();
+   if(sourceDiagnostic&&persistent())suffix=new StringBuffer(suffix).append(parkedMap.diagnostic()).toString();
   int prefix=4096-suffix.length();
   return new StringBuffer(phase.length()>prefix?phase.substring(0,prefix):phase).append(suffix).toString();
  }
@@ -85,7 +111,9 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  public NavRamTransport(File d,long n,NavSession.Clock c,Sink s){this(d,n,c,s,"");}
  private NavRamTransport(File d,long n,NavSession.Clock c,Sink s,String prefix){
   if(d==null||n==0||c==null||s==null)throw new IllegalArgumentException();
-  status=new File(d,new StringBuffer(prefix).append("status.bin").toString());command=new File(d,new StringBuffer(prefix).append("command.bin").toString());readyFile=new File(d,new StringBuffer(prefix).append("ready.bin").toString());phaseFile=new File(d,new StringBuffer(prefix).append("phase.txt").toString());rgFile=new File(d,new StringBuffer(prefix).append("rg-select.bin").toString());nonce=n;clock=c;sink=s;
+  status=new File(d,new StringBuffer(prefix).append("status.bin").toString());command=new File(d,new StringBuffer(prefix).append("command.bin").toString());readyFile=new File(d,new StringBuffer(prefix).append("ready.bin").toString());rgFile=new File(d,new StringBuffer(prefix).append("rg-select.bin").toString());nonce=n;clock=c;sink=s;
+  phaseWriter=new NavPhaseWriter(this,c,new File(d,new StringBuffer(prefix).append("phase.txt").toString()));
+  parkedMap=new NavParkedMap(d,prefix,n);
   recoveryFile=new File(d,new StringBuffer(prefix).append("recovery.bin").toString());
  }
  /** Enable only with a clock sourced from the same CLOCK_MONOTONIC ABI as ANV3. */
@@ -119,18 +147,29 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   * even when the video callback for that publication has not yet run. */
  synchronized long revokeReadyThrough(long token){
   receiverReadyFloor=Math.max(receiverReadyFloor,Math.max(highestObservedToken,token));
+  applied=null;
+  parkedMap.withdraw();
   if(pending==3)cancelPending("receiver_loss");
   return receiverReadyFloor;
  }
- /** Written by the owner after setting readiness for the applied token. */
- void receiverTokenApplied(long token){if(token>receiverAppliedToken)receiverAppliedToken=token;}
+ /** An HMI timer or a new producer heartbeat alone cannot renew this proof. */
+ synchronized void receiverObservationApplied(byte[] record,long at,long now){
+  Snapshot current=publication;
+  if(closed||current==null||!current.valid||!current.fresh(now)||!NavVideoLease.sourceAvailable(record)||
+     !NavVideoLease.validAnchor(record,at,now)||current.token<=receiverReadyFloor)return;
+  long serial=NavVideoLease.serial(record),epoch=NavVideoLease.timed(record)?u32(record,40):0;
+  if(serial<current.boundary||serial>current.serial||epoch!=current.epoch||
+     u32(record,20)!=current.token||(record[4]&255)!=current.flags||
+     (applied!=null&&serial<=applied.serial))return;
+  applied=new Applied(serial,current.boundary,at+NavVideoLease.ttl(record));
+ }
  /* The nonce-scoped phase is evidence, not a live transport slot. Keep the
   * last published diagnostic after ANV2, withdrawal or session expiry. */
  private void cleanSlots(){status.delete();command.delete();readyFile.delete();rgFile.delete();recoveryFile.delete();}
  /** Fixed-size in-place replacement: opening must not truncate a live slot.
   * CRC/nonce/reference checks still reject partial or stale bytes. No append,
   * no fallback that removes the existing slot, no I/O on the HMI caller. */
- private static void writeSlot(File destination,byte[] record)throws IOException{
+ static void writeSlot(File destination,byte[] record)throws IOException{
   RandomAccessFile out=new RandomAccessFile(destination,"rw");try{
    long size=out.length();if(size!=0&&size!=record.length)throw new IOException("ram_slot_size");
    out.seek(0);out.write(record);
@@ -142,17 +181,55 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
  }
  /** Single pending intent, latest wins. No filesystem or native call here. */
  public boolean request(int type){return requestForSource(type,0);}
+ /** A user's reselect must wait for CLEAN once a withdrawal has left Java. */
+ synchronized boolean requestParkedMap(){
+  if(closed||!timedOnly||!batch||finite)return false;
+  if(!withdrawalIssued&&!parkedMap.hasRequest()){
+   if(pending==0||pending==255)cancelPending("user_reselect_before_withdraw");
+   return false;
+  }
+  Snapshot s=publication;
+  if(s!=null&&parkedMap.queuedFor(s.token)){
+   // The same choice cannot discard a MAP whose current status is torn.
+   return !s.valid||!s.fresh(clock.now());
+  }
+  if(!parkedMap.request())return false;
+  if(pending==3)cancelPending("parked_reselect");
+  return true;
+ }
+ synchronized boolean cancelParkedMap(){
+  boolean hadRequest=parkedMap.hasRequest();
+  if(hadRequest&&pending==3)cancelPending("park_return_cancel");
+  parkedMap.withdraw();
+  return hadRequest;
+ }
+ boolean waitingForParkedMap(){return parkedMap.awaiting();}
+ boolean parkedMapReady(long token){return parkedMap.readyForMap(token);}
  /** Automatic selection is scoped to the owner-validated positive token. */
  boolean requestForSource(int type,long token){
    if(type!=0&&type!=3&&type!=255)return false;
-   long now=clock.now();
    synchronized(this){
    Snapshot s=publication;
-   if(closed||s==null||!s.fresh(now)||(s.flags&17)!=17)return false;
+   long now=clock.now();
+   if(closed||s==null)return false;
+   if(batch&&!finite&&type!=3){
+    if(pending==3)cancelPending("user_withdraw");
+    // Keep an explicit withdrawal for the known leg even if its status
+    // slot is temporarily unreadable. A new leg retires the intent.
+    if(s.token==0)return false;
+    pending=type;++intentVersion;return true;
+   }
+   if(!s.fresh(now)||(s.flags&17)!=17)return false;
    if(token!=0&&(!s.valid||s.token!=token))return false;
-   if(type==3&&batch&&!finite&&s.token<=receiverReadyFloor)return false;
+   if(type==3&&batch&&!finite&&(!s.valid||s.token<=receiverReadyFloor))return false;
+   if(type==3&&parkedMap.awaiting()&&!parkedMap.readyForMap(s.token))return false;
   if(pending==3){mapDropped=mapCount(mapDropped);mapLastDrop="superseded";}
-   pending=type;if(type==3)mapQueued=mapCount(mapQueued);return true;
+   pending=type;++intentVersion;
+   if(type==3){
+    mapQueued=mapCount(mapQueued);
+    parkedMap.queued(s.token);
+   }
+   return true;
    }
  }
  private static byte[] readStatus(File f)throws IOException{
@@ -207,9 +284,27 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   Video next=video[videoHead];video[videoHead]=null;videoHead=(videoHead+1)%VIDEO_LIMIT;videoCount--;return next;
  }
  private void appendVideo(Video next){
+  if(batch&&!finite&&sink instanceof CoveredSink&&NavVideoLease.timed(next.bytes)&&videoCount>0){
+   int tail=(videoHead+videoCount-1)%VIDEO_LIMIT;
+   Video prior=video[tail];
+   if(prior.bytes[4]==next.bytes[4]&&NavVideoLease.sourceAvailable(next.bytes)&&
+      NavVideoLease.sameSource(prior.bytes,next.bytes)&&next.at>=prior.at&&
+      next.at-prior.at<NavVideoLease.ttl(prior.bytes)){
+    video[tail]=new Video(next.bytes,next.at,next.readAt,next.serial,prior.coveredFrom,prior.breakBefore);
+    videoMerged=mapCount(videoMerged);
+    return;
+   }
+  }
   if(videoCount==VIDEO_LIMIT){
    workerLastReject="video_overflow";workerRejectAt=next.readAt;
-   stopLocked("video_overflow",false,false);return;
+   if(!batch||finite||!(sink instanceof CoveredSink)){
+    stopLocked("video_overflow",false,false);return;
+   }
+   clearVideo();
+   invalidateProof(next.serial);
+   videoResynced=mapCount(videoResynced);
+   phaseWriter.request();
+   next=new Video(next.bytes,next.at,next.readAt,next.serial,next.at,true);
   }
   video[(videoHead+videoCount)%VIDEO_LIMIT]=next;videoCount++;
  }
@@ -283,8 +378,22 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
         checkedRecoveryToken=token;
         if(observedRecovery>0){recoveryToken=token;recoveryAt=observedRecovery;}
        }
-       if(seen&&((lastEpoch!=0&&epoch!=lastEpoch)||rgSourceToken!=token||!positive))cancelPending("source_boundary");
-       if(positive&&token>highestObservedToken)highestObservedToken=token;
+       if(!seen||epoch!=lastEpoch||rgSourceToken!=token){
+        invalidateAuthority("source_boundary",serial);
+       }else if(flags!=(b[4]&255)||(timed&&anchor-lastNativeAt>=ttl)){
+        invalidateProof(serial);
+       }
+       parkedMap.lostSource(token);
+       if(positive){
+        // A new ordinary lease can follow an unrelated loss before the
+        // previous withdrawal reached the client. A manual lease cannot
+        // start until Java has bound and published its CLEAN ticket.
+        if(withdrawalIssued&&token>withdrawalToken&&!parkedMap.bound()){
+         withdrawalIssued=false;withdrawalToken=0;withdrawalType=-1;
+         parkedMap.withdraw();
+        }
+        if(token>highestObservedToken)highestObservedToken=token;
+       }
        lastEpoch=epoch;lastNativeAt=timed?anchor:-1;
        seenAt=anchor;seen=true;ttl=advertised;flags=b[4]&255;rgSourceToken=token;rgStatusValid=true;
        appendVideo(new Video(b,anchor,readAt,serial));
@@ -292,22 +401,34 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
      }
     }else reject(io?"status_io":"invalid_status",readAt);
     publication=new Snapshot(sequence,readAt,seenAt,rgSourceToken,ttl,flags,seen,rgStatusValid,
-       !positiveAtEntry&&(!seen||(flags&1)==0));
+       !positiveAtEntry&&(!seen||(flags&1)==0),lastEpoch,sourceBoundary);
     notifyAll();
    }
   }finally{trace(18,-1,0);}
  }
  private void reject(String why,long at){
-  workerLastReject=why;workerRejectAt=at;flags=0;cancelPending(why);
+  workerLastReject=why;workerRejectAt=at;flags=0;invalidateProof(sequence);
+  // A torn or temporarily unreadable slot cannot apply a MAP. A new
+  // valid status will either confirm the same leg or cancel its intent.
+  if(!batch||finite)cancelPending(why);
+ }
+ private void invalidateAuthority(String why,long serial){
+  invalidateProof(serial);cancelPending(why);
+ }
+ private void invalidateProof(long serial){
+  applied=null;sourceBoundary=serial;
  }
  private void post(Video v){
   boolean delivered=false;
-  trace(6,v.at,0);try{delivered=sink.offer(v.bytes,v.at);}finally{trace(7,v.at,delivered?1:0);}
+  trace(6,v.at,0);try{
+   delivered=sink instanceof CoveredSink?((CoveredSink)sink).offerCovered(v.bytes,v.at,v.coveredFrom,v.breakBefore):
+      sink.offer(v.bytes,v.at);
+  }finally{trace(7,v.at,delivered?1:0);}
   synchronized(this){
    if(closed)return;
    if(!delivered){
     if(sequence==v.serial){reject("consumer_reject",v.readAt);
-     publication=new Snapshot(sequence,v.readAt,seenAt,rgSourceToken,ttl,flags,seen,false,false);notifyAll();}
+     publication=new Snapshot(sequence,v.readAt,seenAt,rgSourceToken,ttl,flags,seen,false,false,lastEpoch,sourceBoundary);notifyAll();}
    }else if(finite&&!batch){
     if((v.bytes[4]&1)!=0)hadPositive=true;
     else if(hadPositive)stopLocked("source_end",true,false);
@@ -334,7 +455,9 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
    // Silence during initial attach, source expiry or staged recovery leaves
    // the native waiter in control of its own deadline.
    if(s.token<=receiverReadyFloor)return 0;
-   if(receiverAppliedToken!=s.token||!readiness.ready())return -1;
+   Applied proof=applied;
+   if(proof==null||proof.boundary!=s.boundary||now>=proof.expires||
+      !readiness.ready())return -1;
    return 3;
   }
   return readiness.ready()?3:0;
@@ -346,25 +469,59 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   return true;
  }
  private boolean mapIsReady(Snapshot s,long now){return s.valid&&s.fresh(now)&&readinessType(s,now)==3;}
+ private boolean mapStillReady(Snapshot claimed,long now,long version){
+  Snapshot current=publication;
+  return !closed&&pending==3&&intentVersion==version&&current!=null&&
+     current.boundary==claimed.boundary&&claimed.fresh(now)&&mapIsReady(current,now);
+ }
  private void publish(Snapshot s,boolean heartbeat){
-  long now=tracedClock(4);int intent=-1;long serial=0;boolean pairMap=false;
+  long now=tracedClock(4);int intent=-1;long serial=0,version=0;boolean pairMap=false;
+  if(heartbeat&&timedOnly&&persistent()){
+   Snapshot parkSource=latest();
+   if(parkSource==null)return;
+   long token=parkSource.valid&&parkSource.fresh(now)?parkSource.token:0;
+   parkedMap.publish(token,parkSource.seenAt,clock);
+   now=clock.now();
+  }
   synchronized(this){
    if(closed)return;
    s=publication; // latest complete snapshot at the point of claiming a MAP
    boolean permanent=batch&&!finite;
-   if(pending==3&&permanent&&!mapIsReady(s,now))cancelPending("map_not_ready");
-   if(pending>=0&&s.fresh(now)&&(s.flags&17)==17){
-    if(commandSequence==0xffffffffL){stopLocked("command_limit",false,false);return;}
-    serial=++commandSequence;intent=pending;pending=-1;pairMap=permanent&&intent==3;
+   boolean retryWithdraw=permanent&&pending<0&&withdrawalType>=0&&withdrawalToken==s.token&&
+       s.valid&&now-withdrawalAt>=250;
+   if((pending>=0||retryWithdraw)&&s.fresh(now)&&(s.flags&17)==17){
+    pairMap=permanent&&pending==3;
+    if(!pairMap||mapIsReady(s,now)){
+     intent=retryWithdraw?withdrawalType:pending;version=intentVersion;
+     if(!pairMap){
+      if(commandSequence==0xffffffffL){stopLocked("command_limit",false,false);return;}
+      serial=++commandSequence;pending=-1;
+      if(permanent){
+       withdrawalIssued=true;withdrawalToken=s.token;withdrawalAt=now;withdrawalType=intent;
+      }
+     }
+    }
    }
   }
-  if(pairMap){
+  if(pairMap&&intent==3){
    // A prior ready0 may still be in the separate slot. Publish a current
    // ready3 before exposing MAP, even when the heartbeat is not due.
-   if(!mapIsReady(s,clock.now())){
-    synchronized(this){mapDropped=mapCount(mapDropped);mapLastDrop="map_not_ready";}
-    intent=-1;
-   }else if(!writeReadiness(s,3))return;
+   now=clock.now();
+   synchronized(this){if(!mapStillReady(s,now,version))intent=-1;}
+   if(intent==3){
+    if(!writeReadiness(s,3))return;
+    now=clock.now();
+    synchronized(this){
+     if(!mapStillReady(s,now,version)){
+      intent=-1;
+     }else{
+      if(commandSequence==0xffffffffL){stopLocked("command_limit",false,false);return;}
+      serial=++commandSequence;pending=-1;
+      withdrawalIssued=parkedMap.queuedFor(s.token);
+      withdrawalToken=withdrawalIssued?s.token:0;withdrawalType=-1;
+     }
+    }
+   }
   }
   if(intent>=0){
    try{
@@ -386,7 +543,7 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   if(stopped())return;
   trace(12,s.readAt,0);try{publishRouteGuidance(s);}finally{trace(13,s.readAt,0);}
   if(s.quiet&&!stopped()){
-   trace(19,s.readAt,0);try{savePhase();}catch(IOException failure){fail("phase_io");}
+   trace(19,s.readAt,0);phaseWriter.request();
   }
  }
  /** Output lane only. RG cannot grant freshness or infer RG3 from readiness. */
@@ -398,7 +555,8 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
   int type=(int)(snapshot>>>32);long token=snapshot&0xffffffffL;
   boolean known=snapshot!=-1&&(type==0||type==3)&&s.valid&&s.fresh(now);
   if(token!=0&&token!=s.token)known=false;
-  if(type==3&&(token==0||(s.flags&1)==0||(s.flags&8)!=0||((s.flags&16)==0&&(s.flags&6)!=6)))known=false;
+  if(type==3&&(token==0||(s.flags&1)==0||(s.flags&8)!=0||((s.flags&16)==0&&(s.flags&6)!=6)||
+     (persistent()&&!mapIsReady(s,now))))known=false;
   if(!known){type=255;token=0;}
   byte[] record=encodeCommand(++rgSequence,s.serial,type);record[2]=71;w32(record,24,token);
   CRC32 crc=new CRC32();crc.update(record,0,28);w32(record,28,crc.getValue());
@@ -407,15 +565,10 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
    rgFile.delete();
   }
  }
- private void savePhase()throws IOException{
-  if(!(readiness instanceof Diagnostic))return;
-  String phase=phaseWithMap(((Diagnostic)readiness).phase());if(phase==null||phase.equals(lastPhase))return;
-  if(phase.length()>4096)phase=phase.substring(0,4096);
-  FileOutputStream out=new FileOutputStream(phaseFile);
-  try{out.write(phase.getBytes("US-ASCII"));}finally{out.close();}
-  lastPhase=phase;
+ String phaseSnapshot(){
+  return readiness instanceof Diagnostic ? phaseWithMap(((Diagnostic)readiness).phase()) : null;
  }
- void publishOnce(){Snapshot s;synchronized(this){s=publication;}if(s!=null)publish(s,true);}
+ void publishOnce(){Snapshot s;synchronized(this){s=publication;}if(s!=null){publish(s,true);if(s.quiet)phaseWriter.poll();}}
  public void pollOnce(){
   synchronized(this){if(worker!=null)throw new IllegalStateException("reader_running");}
   readOnce();postOnce();publishOnce();
@@ -436,7 +589,8 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
    publish(s,heartbeat);previous=s;
   }}catch(InterruptedException ex){fail("output_interrupt");}catch(RuntimeException ex){fail("output_failure");}
   finally{
-   try{savePhase();}catch(IOException ignored){}
+   phaseWriter.finish();
+   parkedMap.close();
    if(cleanOnClose)cleanSlots();else rgFile.delete();
    if(stallSession!=null)try{stallSession.finish();}catch(Throwable ignored){}
   }
@@ -451,7 +605,8 @@ public final class NavRamTransport implements NavEndpoint.MapControl,Runnable {
    daemon(new Runnable(){public void run(){videoLoop();}},"aidnav-video-post").start();
    daemon(new Runnable(){public void run(){outputLoop();}},"aidnav-ram-publish").start();
    worker.start();
-  }catch(RuntimeException failure){stopLocked("start_failure",false,false);throw failure;}
+   if(readiness instanceof Diagnostic)phaseWriter.start();
+  }catch(RuntimeException failure){phaseWriter.finish();stopLocked("start_failure",false,false);throw failure;}
  }
  /** Advance to the next future grid point, never burst to catch up. */
  static long nextDeadline(long due,long now){

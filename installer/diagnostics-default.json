@@ -553,7 +553,8 @@
       "batch": "event",
       "max_bytes": 65920,
       "required": false,
-      "fault_trigger": false
+      "fault_trigger": false,
+      "whole_event": true
     },
     {
       "id": "guidance-history",
@@ -647,6 +648,88 @@
       "max_bytes": 104,
       "required": false,
       "fault_trigger": false
+    },
+    {
+      "id": "menu-reboot-hold",
+      "group": "bootstrap",
+      "path": "/dev/shmem/mst2-menu-reboot.hold",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 256,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "menu-reboot-status",
+      "group": "bootstrap",
+      "path": "/dev/shmem/mst2-menu-reboot.status",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 1024,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "most-launch-stock",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-native-most-stock",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 256,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "most-launch-admit",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-native-most-admitting",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 256,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "most-constructor",
+      "group": "bootstrap",
+      "path": "/dev/shmem/aa-permanent-native-status.txt",
+      "level": "basic",
+      "batch": "event",
+      "max_bytes": 8192,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "tx-start",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-tx-start.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 16384,
+      "required": false,
+      "fault_trigger": false
+    },
+    {
+      "id": "tx-first-aa",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-tx-first-aa.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 281372,
+      "required": false,
+      "fault_trigger": false,
+      "whole_event": true
+    },
+    {
+      "id": "tx-first-carplay",
+      "group": "video",
+      "path": "/dev/shmem/aa-permanent-native-tx-first-carplay.bin",
+      "level": "debug",
+      "batch": "event",
+      "max_bytes": 281372,
+      "required": false,
+      "fault_trigger": false,
+      "whole_event": true
     }
   ]
 }

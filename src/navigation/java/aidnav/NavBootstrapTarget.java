@@ -3,6 +3,7 @@ import de.vw.mib.genericevents.*;
 import de.vw.mib.asl.api.bap.dispatcher.BAPDispatcher;
 import de.vw.mib.bap.mqbab2.common.api.APIFactoryInterface;
 import de.vw.mib.bap.mqbab2.common.api.configuration.ConfigurationService;
+import de.vw.mib.timer.TimerManager;
 /** Queue-only entry into an EXISTING hsmtask. Caller must supply initialized
  * original HMI services. No task/thread/JVM creation, global replacement or I/O.
  * Construction registers a dynamic private target; it does not attach NavSD.
@@ -18,11 +19,14 @@ import de.vw.mib.bap.mqbab2.common.api.configuration.ConfigurationService;
 public final class NavBootstrapTarget implements Target {
  static final int BAP_TARGET=1190001;private static final int BOOT=100901,VIDEO=100902;
  private final GenericEvents events;
+ private final EventDispatcherHSM router;
+ private final TimerManager startupTimer;
  private final APIFactoryInterface api;
  private final NavEndpoint.MapControl control;
  private final NavSession.Clock clock;
  private final long budget;
- private final Object ticket=new Object();
+ private Object ticket=new Object();
+ private volatile boolean bootstrapCanceled;
  private int targetId;
  private long videoNonce,pendingAt,pendingFrom,postedSequence,pendingPostedAt;
  private byte[] pendingVideo;
@@ -42,46 +46,85 @@ public final class NavBootstrapTarget implements Target {
  }
  private volatile String state="QUEUED";
  private volatile NavHmiUnit unit;
- private NavBootstrapTarget(GenericEvents e,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b){events=e;api=a;control=m;clock=k;budget=b;}
+ private NavBootstrapTarget(GenericEvents e,EventDispatcherHSM r,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b,TimerManager timer){
+  events=e;router=r;api=a;control=m;clock=k;budget=b;startupTimer=timer;
+ }
  public static NavBootstrapTarget queue(GenericEvents e,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b)throws Exception {return queue(e,a,m,k,b,0);}
  public static NavBootstrapTarget queue(GenericEvents e,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b,long nonce)throws Exception {return queue(e,a,m,k,b,nonce,false);}
  public static NavBootstrapTarget queue(GenericEvents e,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b,long nonce,boolean auto)throws Exception {
+  return queue(e,a,m,k,b,nonce,auto,null);
+ }
+ static NavBootstrapTarget queue(GenericEvents e,APIFactoryInterface a,NavEndpoint.MapControl m,NavSession.Clock k,long b,long nonce,boolean auto,TimerManager timer)throws Exception {
   if(e==null||a==null||m==null||k==null||b<=0||b>60000)throw new IllegalArgumentException();
   NavStartupHook.mark("q/dispatch");
   EventDispatcherHSM router=e.getEventDispatcher();
   if(router==null)throw new IllegalStateException("no_router");
   NavStartupHook.mark("q/ctor");
-  NavBootstrapTarget t=new NavBootstrapTarget(e,a,m,k,b);t.videoNonce=nonce;t.trialAuto=auto;
-  synchronized(t){try{
+  NavBootstrapTarget t=new NavBootstrapTarget(e,router,a,m,k,b,timer);t.videoNonce=nonce;t.trialAuto=auto;
+  synchronized(t){boolean sent=false;try{
   NavStartupHook.mark("q/register");
   int id=router.registerTarget(t,"hsmtask");
   NavStartupHook.mark("q/readback");
   if(t.targetId!=id||router.getTarget(id)!=t||!"hsmtask".equals(router.getTaskId(id)))throw new IllegalStateException("bootstrap_route");
   NavStartupHook.mark("q/event");
-  EventGeneric event=e.getEventFactory().newEvent(id,id,BOOT);event.setObject(0,t.ticket);
   NavStartupHook.mark("q/send");
-  router.send(event);NavStartupHook.mark("q/return");return t;
-  }catch(Exception failure){t.state="BLOCKED";if(t.unit!=null)try{t.unit.stop();}catch(RuntimeException ignored){}throw failure;}}
+  t.sendBoot();sent=true;NavStartupHook.mark("q/return");return t;
+  }finally{if(!sent)t.blockBoot();}}
+ }
+ private void sendBoot() throws Exception{
+  EventGeneric event=events.getEventFactory().newEvent(targetId,targetId,BOOT);
+  event.setObject(0,ticket);
+  router.send(event);
+ }
+ private void blockBoot(){
+  ticket=null;state="BLOCKED";
+  if(unit!=null)try{unit.stop();}catch(RuntimeException ignored){}
+ }
+ private boolean retryable(){return "REFUSED_CONFIG_SERVICE".equals(state);}
+ boolean startupPending(){
+  return !bootstrapCanceled&&(retryable()||"QUEUED".equals(state)||"RETRY_QUEUED".equals(state));
+ }
+ void cancelBootstrap(){bootstrapCanceled=true;}
+ private boolean routeOwned(){
+  return events.getEventDispatcher()==router&&router.getTarget(targetId)==this&&
+      "hsmtask".equals(router.getTaskId(targetId));
+ }
+ private boolean retryContext(){
+  return !bootstrapCanceled&&(startupTimer==null||
+      NavStartupHook.ownsRetryContext(events,startupTimer,api))&&routeOwned();
+ }
+ synchronized void retryBoot(){
+  if(!startupPending())return;
+  try{
+   if(!retryContext()){ticket=null;state="STARTUP_RETIRED";return;}
+   if(!retryable())return;
+   ticket=new Object();state="RETRY_QUEUED";
+   sendBoot();
+  }catch(Throwable uncertain){blockBoot();}
  }
  /** Entry for a bounded transport worker. Never calls NavSD on this thread. */
   public boolean postVideo(byte[] b){return postVideoAt(b,clock.now());}
  /** Preserve transport observation time through queue delays. */
   public boolean postVideoAt(byte[] b,long receivedAt){
+   return postVideoCoveredAt(b,receivedAt,receivedAt,false);
+  }
+  boolean postVideoCoveredAt(byte[] b,long receivedAt,long coveredFrom,boolean breakBefore){
    trace(producerTrace,20,receivedAt,b,0,0);
-   if(videoNonce==0||!state.equals("ATTACHED")||b==null||(b.length!=36&&b.length!=48))return false;
+   if(bootstrapCanceled||videoNonce==0||!state.equals("ATTACHED")||b==null||(b.length!=36&&b.length!=48))return false;
    byte[] copy=(byte[])b.clone();
    long now=clock.now();
-   if(!NavVideoLease.validRecord(copy,videoNonce)||!NavVideoLease.validAnchor(copy,receivedAt,now))return false;
+   if(coveredFrom<0||coveredFrom>receivedAt||!NavVideoLease.validRecord(copy,videoNonce)||
+      !NavVideoLease.validAnchor(copy,receivedAt,now))return false;
    Object notify;long coverage;boolean broken;
    synchronized(this){
-   if(!state.equals("ATTACHED")||NavVideoLease.serial(copy)<=postedSequence)return false;
+   if(bootstrapCanceled||!state.equals("ATTACHED")||NavVideoLease.serial(copy)<=postedSequence)return false;
   byte[] prior=pendingVideo==null?inFlightVideo:pendingVideo;
   long priorAt=pendingVideo==null?inFlightAt:pendingAt;
   long priorFrom=pendingVideo==null?inFlightFrom:pendingFrom;
   boolean priorBreak=pendingVideo==null?inFlightBreak:pendingBreak;
   boolean inherited=pendingVideo==null?priorBreak:pendingInheritedBreak;
-  pendingFrom=receivedAt;pendingBreak=false;pendingInheritedBreak=false;
-  if(prior!=null){
+  pendingFrom=coveredFrom;pendingBreak=breakBefore;pendingInheritedBreak=false;
+  if(prior!=null&&!breakBefore){
     boolean overlaps=receivedAt>=priorAt&&(receivedAt-priorAt<=NavVideoLease.ttl(prior)||NavVideoLease.timed(copy));
     if(!overlaps||!NavVideoLease.sourceAvailable(prior)||!NavVideoLease.sourceAvailable(copy)||!NavVideoLease.sameSource(prior,copy)){
     pendingBreak=true;
@@ -108,8 +151,14 @@ public final class NavBootstrapTarget implements Target {
    }
    catch(Exception failure){
     trace(producerTrace,26,receivedAt,copy,coverage,0);
-    synchronized(this){if(videoTicket==notify){videoTicket=null;videoQueued=false;pendingVideo=null;pendingFrom=0;pendingBreak=false;pendingInheritedBreak=false;}}
-    return false;
+    synchronized(this){
+     if(videoTicket==notify){
+      videoTicket=null;videoQueued=false;
+     }
+    }
+    // The slot belongs to the owner timer even if its wake-up failed.
+    // A previously consumed or newer slot must not be revoked by this send.
+    return true;
    }
  }
  public GenericEvents getMainObject(){return events;}
@@ -121,6 +170,7 @@ public final class NavBootstrapTarget implements Target {
  public void gotEvent(EventGeneric event){
   if(event!=null&&event.getReceiverEventId()==VIDEO){gotVideoEvent(event);return;}
   gotBootEvent(event);
+  if(retryable())NavStartupHook.retryRefused(this);
  }
  private void gotVideoEvent(EventGeneric event){
   trace(ownerTrace,27,-1,null,0,0);
@@ -210,13 +260,22 @@ public final class NavBootstrapTarget implements Target {
   finally{trace(ownerTrace,36,receivedAt,record,coveredFrom,completed?1:0);}
  }
  private synchronized void gotBootEvent(EventGeneric event){
-  if(event==null||event.getReceiverTargetId()!=targetId||event.getSenderTargetId()!=targetId||(event.getReceiverEventId()!=BOOT&&event.getReceiverEventId()!=VIDEO))return;
+  if(event==null||event.getReceiverTargetId()!=targetId||event.getSenderTargetId()!=targetId||event.getReceiverEventId()!=BOOT)return;
   try{
-   if(!event.contains(0)||event.getObject(0)!=ticket)return;
-   if(!state.equals("QUEUED"))return;
+   if(ticket==null||!event.contains(0)||event.getObject(0)!=ticket)return;
+   boolean retry="RETRY_QUEUED".equals(state);
+   if(!retry&&!"QUEUED".equals(state))return;
+   ticket=null;
+   if(!retryContext()){state="STARTUP_RETIRED";return;}
    NavStartupHook.mark("b/route");
-   EventDispatcherHSM router=events.getEventDispatcher();
-   if(router.getTarget(targetId)!=this||!"hsmtask".equals(router.getTaskId(targetId))){state="REFUSED_ROUTE";return;}
+   if(!routeOwned()){state="REFUSED_ROUTE";return;}
+   // Check for a known missing local prerequisite before the lazy dispatcher
+   // can register a route or start the attachment.
+   NavStartupHook.mark("b/config");
+   if(startupTimer!=null&&!NavStartupHook.configurationManagerAvailable(events)){state="REFUSED_CONFIG_SERVICE";return;}
+   ConfigurationService c=api.getConfigurationService();
+   if(c==null){state="REFUSED_CONFIG_SERVICE";return;}
+   if(c.isNavigationFeatureSelected()||c.isNARVariantSelected()||c.isExboxFeatureSelected()){state="REFUSED_CONFIG";return;}
    // Reuse the already-registered dispatcher; else the proven lazy path.
    // After the factory call the routed target is READ AGAIN: initialize()
    // may have registered or replaced 1190001. Attach only to the
@@ -229,6 +288,7 @@ public final class NavBootstrapTarget implements Target {
    NavStartupHook.mark("b/dispatcher");
    Object dispatcher=router.getTarget(BAP_TARGET);
    if(!(dispatcher instanceof BAPDispatcher)||!"hsmtask".equals(router.getTaskId(BAP_TARGET))){
+    if(dispatcher!=null){state="REFUSED_DISPATCHER_ROUTE";return;}
     NavStartupHook.mark("b/dispatcher-lazy");
     BAPDispatcher created=api.getBapDispatcher();
     if(created==null){state="REFUSED_DISPATCHER_NULL";return;}
@@ -236,11 +296,8 @@ public final class NavBootstrapTarget implements Target {
     if(!(dispatcher instanceof BAPDispatcher)||!"hsmtask".equals(router.getTaskId(BAP_TARGET))){state="REFUSED_DISPATCHER_ROUTE";return;}
     NavStartupHook.mark(dispatcher==created?"b/dispatcher-direct":"b/dispatcher-reuse");
    }
-   NavStartupHook.mark("b/config");
-   ConfigurationService c=api.getConfigurationService();
-   if(c==null){state="REFUSED_CONFIG_SERVICE";return;}
-   // Exact stock Nav target creation predicates; never preempt a delayed stock owner.
-   if(c.isNavigationFeatureSelected()||c.isNARVariantSelected()||c.isExboxFeatureSelected()){state="REFUSED_CONFIG";return;}
+   if(!retryContext()){state="STARTUP_RETIRED";return;}
+   if(router.getTarget(BAP_TARGET)!=dispatcher||!"hsmtask".equals(router.getTaskId(BAP_TARGET))){state="REFUSED_DISPATCHER_ROUTE";return;}
    state="ATTACHING";
    unit=NavHmiUnit.attach((BAPDispatcher)dispatcher,control,clock,budget);
    if(unit!=null&&videoNonce!=0)unit.bindVideoSession(videoNonce);
@@ -250,11 +307,11 @@ public final class NavBootstrapTarget implements Target {
    /* Clear the marker only on the successful terminal; refusals keep the
     * last b/* subphase so a stall is pinpointed on disk. */
    if(unit!=null)NavStartupHook.mark(null);else NavStartupHook.mark("b/done");
-  }catch(Exception failure){state="BLOCKED";}
+  }catch(Throwable failure){blockBoot();}
  }
  public String diagnostic(){NavHmiUnit u=unit;return u==null?state:new StringBuffer(state).append(" ").append(u.diagnostic()).toString();}
  /** Read-only cross-thread forwarding of the owned unit atomic snapshot. */
- public long routeGuidanceSnapshot(){NavHmiUnit u=unit;return state.equals("ATTACHED")&&u!=null?u.routeGuidanceSnapshot():-1;}
- public boolean readyForSource(){NavHmiUnit u=unit;return state.equals("ATTACHED")&&u!=null&&u.readyForSource();}
+ public long routeGuidanceSnapshot(){NavHmiUnit u=unit;return !bootstrapCanceled&&state.equals("ATTACHED")&&u!=null?u.routeGuidanceSnapshot():-1;}
+ public boolean readyForSource(){NavHmiUnit u=unit;return !bootstrapCanceled&&state.equals("ATTACHED")&&u!=null&&u.readyForSource();}
  public String phase(){if(state.equals("BLOCKED"))return state;NavHmiUnit u=unit;return u==null?state:u.phase();}
 }

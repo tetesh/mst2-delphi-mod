@@ -6,7 +6,7 @@
 
 [⬇ Download](https://github.com/tetesh/mst2-delphi-mod/releases/latest) · [Compatibility](docs/en/PROJECT-compatibility-matrix.md) · [Installation](docs/en/PROJECT-user-guide.md)
 
-The phone sends a separate video stream for AID while the main projection screen stays available on the head unit. The mod also sends route guidance, playback information and album artwork to the cluster’s factory widgets when the phone supplies them. The diagram shows the shared Android Auto and CarPlay path. The vehicle photos below were taken with Android Auto.
+The phone sends a separate video stream for AID while the main projection screen stays available on the head unit. The mod also sends route guidance, playback information and album artwork to the cluster’s factory widgets when the phone supplies them. The diagram shows the shared Android Auto and CarPlay path.
 
 > **Beta · For advanced users and developers.** Check your equipment combination and your ability to restore the head unit before installation.
 
@@ -20,9 +20,9 @@ The phone sends a separate video stream for AID while the main projection screen
 - **Android Auto and Apple CarPlay on AID.** The phone sends a separate map to the cluster while the main projection screen stays on the HU. Android Auto supports Google Maps, Yandex Maps and Waze; CarPlay also offers Apple Maps. App availability depends on the phone and its software.
 - **Native route guidance.** Factory AID widgets can show the next maneuver, its distance and road or instruction, including outside the map tab. Route and arrival fields depend on the navigation app and the selected cluster view.
 - **Music and artwork from both sources.** Track title, artist and artwork appear in factory media widgets when those data are available.
-- **Android Auto side panels.** In AID10 (`aid-10`) full-screen view on every supported HU, the left panel shows the maneuver, distance, street and roundabout exit number; the right panel shows the track, artist and artwork, including during pause. Fields depend on navigation and player data. Other views use the factory layout; these drawn panels are not added to CarPlay.
-- **Speed limits.** Android Auto reads the visible Yandex Maps speed widget on the main HU screen and shows the sign on AID10. CarPlay can request a separate sign through its settings; display support depends on the app and region.
-- **Settings for each cluster.** `config.ini` configures Android Auto and CarPlay separately for AID10 and AID12. [Settings reference](docs/en/PROJECT-projection-settings.md)
+- **Android Auto side panels.** In 10.25-inch AID (`aid-10`) full-screen view on every supported HU, the left panel shows the maneuver, distance, street and roundabout exit number; the right panel shows the track, artist and artwork, including during pause. Fields depend on navigation and player data. Other views use the factory layout; these drawn panels are not added to CarPlay.
+- **Speed limits.** Android Auto reads the visible Yandex Maps speed widget on the main HU screen and shows the sign on 10.25-inch AID. CarPlay can request a separate sign through its settings; display support depends on the app and region.
+- **nextGet toolbox.** Mod settings in the HU main menu. [Screenshots and overview](#toolbox).
 - **Waiting and reconnection.** “Connect your phone” appears when phone video is unavailable. Reconnecting the phone restores the map.
 
 <a id="in-the-vehicle"></a>
@@ -58,7 +58,7 @@ The phone sends a separate video stream for AID while the main projection screen
 | Yandex Maps | Vehicle-tested | On the map |
 | Waze | Vehicle-tested | Unconfirmed |
 
-Widget availability depends on the app and selected AID view. The native AID line can show the road for the next maneuver or its instruction. Its visibility is controlled by `show_street_name`. [Projection settings](docs/en/PROJECT-projection-settings.md)
+Widget availability depends on the app and selected AID view. The native AID line can show the road for the next maneuver or its instruction. Its visibility is controlled by **Text instruction / street for the next turn** in nextGet toolbox. [Projection settings](docs/en/PROJECT-projection-settings.md)
 
 Speed signs are read from the visible Yandex Maps widget on the main Android Auto screen, in full or split view. The Android Auto feed available to the mod contains no separate speed-limit value.
 
@@ -82,11 +82,31 @@ Speed signs are read from the visible Yandex Maps widget on the main Android Aut
 | Apple Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
 | Waze | Vehicle-tested | Not displayed in the test | Not recorded | Not recorded |
 
-The table summarizes CarPlay app behavior observed on EU 17263 / MU0879 / AID10. Reconnection, track titles and artwork worked with both phone protocols on this hardware. [Vehicle results by build](docs/en/PROJECT-validation-summary.md#vehicle-102-eu0879-aid10)
+The table summarizes CarPlay app behavior observed on EU 17263 / MU0879 / 10.25-inch AID. Reconnection, track titles and artwork worked with both phone protocols on this hardware. [Vehicle results by build](docs/en/PROJECT-validation-summary.md#vehicle-102-eu0879-aid10)
 
 </details>
 
-*Photos have been aligned and retouched with ImageGen. Android Auto photos include the app's map turn card; its request is controlled by `hide_app_turn_card`. See the [projection settings](docs/en/PROJECT-projection-settings.md).*
+<a id="toolbox"></a>
+
+<details>
+<summary>nextGet toolbox screenshots and menu overview</summary>
+
+After installation, open **MENU → mst2-delphi-mod** on the HU.
+
+![The mst2-delphi-mod tile highlighted in the HU main menu](docs/images/toolbox/menu-grid-highlighted-en.svg)
+
+![Mod settings main screen](docs/images/toolbox/mod-main-en.png)
+
+- **Select AID:** 10.25 inches or the experimental 12.3-inch layout.
+- **AA/CarPlay projection:** Android Auto UI scale, map insets and guidance display. Settings are stored separately for each layout.
+- **Information and Service:** HU identification, mod information, projection status and the last saved fault. Media describes track, artist and artwork forwarding to native widgets.
+- **Apply:** edits accumulate in a draft. Discard them or save and apply with a restart.
+
+Modular YAML catalogs and JSON localization dictionaries let new sections share the renderer and settings save flow.
+
+[Menu guide](docs/en/PROJECT-mod-menu.md) · [Add sections and actions](docs/en/PROJECT-mod-menu-development.md)
+
+</details>
 
 ## 🧩 Compatibility
 
@@ -100,9 +120,9 @@ The mod supports **Delphi MST2 STD2 Plus** for the three combinations of factory
 | **STD2** Standard | Unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support |
 | **STD2** Nav | Currently unsupported; support may be added later |
 
-**Apple CarPlay** is available in CarPlay-enabled builds for all three listed head-unit profiles. Vehicle testing confirmed Android Auto and CarPlay on EU 17263 / MU0879 with AID10, including reconnection, track titles and artwork. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 vehicle validation is pending. [CarPlay supported hardware and app limits](docs/en/PROJECT-carplay.md)
+**Apple CarPlay** is available in CarPlay-enabled builds for all three listed head-unit profiles. Vehicle testing confirmed Android Auto and CarPlay on EU 17263 / MU0879 with 10.25-inch AID, including reconnection, track titles and artwork. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 vehicle validation is pending. [CarPlay supported hardware and app limits](docs/en/PROJECT-carplay.md)
 
-> EXPERIMENTAL: AID12.3-inch has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
+> EXPERIMENTAL: 12.3-inch AID has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 
 → [Identify your head unit, software version and Variant](docs/en/PROJECT-hu-identification.md)<br>
 → [Compatibility matrix and test results](docs/en/PROJECT-compatibility-matrix.md)
@@ -125,7 +145,7 @@ The head unit, software version and factory Variant must match the profile. Each
 ### Steps
 
 1. Identify your head unit and find the exact combination in the compatibility matrix.
-2. Check the dependencies above and prepare a backup as described in the guide.
+2. Check the prerequisites and read what the installer backs up automatically.
 3. Download the SD ZIP from the [release page](https://github.com/tetesh/mst2-delphi-mod/releases/latest) and read the selected release’s notes, if provided.
 4. Follow the [user guide](docs/en/PROJECT-user-guide.md) for SD preparation, `config.ini`, installation and the diagnostic boot.
 
@@ -165,10 +185,10 @@ The documentation combines practical guides and Delphi MST2 research: HU startup
 Prepare the local `inputs/` directory with the SDK, factory files and dependencies for Android Auto and CarPlay, then check the inputs:
 
 ```sh
-python3 -B tools/build_release.py --check-inputs --experimental-carplay111
+python3 -B tools/build_release.py --check-inputs --carplay
 ```
 
-All three HU profiles are checked by default. `--experimental-carplay111` includes the additional CarPlay inputs; the current complete package also requires this flag when building.
+All three HU profiles are checked by default. `--carplay` includes the additional CarPlay inputs; the current complete package also requires this flag when building.
 
 Profile definitions live under `profiles/`, common code and firmware adapters under `src/`, and AID layouts under `video-profiles/`. Payload paths describe file placement in the SD package; ready payload binaries are not stored in profile directories. Build the package through `tools/build_release.py`. [Build command and options](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md)
 
@@ -201,4 +221,6 @@ Thanks to the authors and contributors of these projects:
 - **kamgurgul** and the **open-android-auto** contributors — the Android Auto turn-card option and the protocol fields used to request it: [mib2q-carplay](https://github.com/kamgurgul/mib2q-carplay) · [open-android-auto](https://github.com/mrmees/open-android-auto).
 - The **[FFmpeg](https://ffmpeg.org/)** authors and contributors — the software H.264 decoder used by the video pipeline. Its QNX build uses **AMDFX60** patches for NEON alignment and H.264 deblocking: [mib-cluster-map donor revision](https://github.com/AMDFX60/mib-cluster-map/commit/28bf16dfe7e4871490fe4ab889d1693fd799a5b0) · [patch notices](src/video/ffmpeg/neon/README.md).
 
-[Projection settings](docs/en/PROJECT-projection-settings.md) · [Настройки проекции](docs/ru/PROJECT-projection-settings.md): per-profile Android Auto DPI, turn-card visibility and safe-area; experimental CarPlay layout and safe-area settings.
+[Projection settings](docs/en/PROJECT-projection-settings.md) · [Настройки проекции](docs/ru/PROJECT-projection-settings.md): per-profile Android Auto DPI, turn-card visibility and safe-area; CarPlay layout and safe-area settings.
+
+[Toolbox menu development: adapters, YAML and action bindings](docs/en/PROJECT-mod-menu-development.md).

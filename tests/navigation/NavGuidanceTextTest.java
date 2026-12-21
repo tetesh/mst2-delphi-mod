@@ -18,6 +18,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
 import java.util.zip.CRC32;
 
@@ -56,6 +57,12 @@ public final class NavGuidanceTextTest {
         expects(config(file, "active_video_profile=aid-10\n" + MATRIX), false, true, "configured");
         expects(config(file, "active_video_profile=aid-12\r\n" + MATRIX.replace("\n", "\r\n")),
                 true, false, "profile=aid-12");
+        expects(config(file, "active_video_profile=aid-10\nactive_video_profile_source=config\n"
+                + "active_video_profile_coding=unknown\n\n" + MATRIX), false, true, "configured");
+        expects(config(file, "active_video_profile=aid-12\nactive_video_profile_source=coding\n"
+                + "active_video_profile_coding=resolution_3\n\n" + MATRIX), true, false, "configured");
+        expects(config(file, "active_video_profile=aid-12\nactive_video_profile_coding=resolution_1\n" + MATRIX),
+                true, true, "invalid-settings");
         String old = MATRIX.replaceAll("show_street_name=(true|false)\n", "");
         expects(config(file, old), true, true, "missing-profile");
         expects(config(file, old.substring(0, old.indexOf("[carplay.aid-12]"))), true, true, "missing-profile");
@@ -627,19 +634,52 @@ public final class NavGuidanceTextTest {
         throw new AssertionError("Metadata heartbeat was not consumed " + diagnostic);
     }
 
+    private static NavGuidanceSettings.Monitor attachSettings(NavHmiUnit unit, File file) throws Exception {
+        Field sessionField = NavHmiUnit.class.getDeclaredField("session");
+        Field guidanceField = NavSession.class.getDeclaredField("guidance");
+        Field monitorField = NavGuidance.class.getDeclaredField("settingsMonitor");
+        sessionField.setAccessible(true);
+        guidanceField.setAccessible(true);
+        monitorField.setAccessible(true);
+        Object guidance = guidanceField.get(sessionField.get(unit));
+        ((NavGuidanceSettings.Monitor)monitorField.get(guidance)).close();
+        NavGuidanceSettings.Monitor monitor = new NavGuidanceSettings.Monitor(file);
+        monitorField.set(guidance, monitor);
+        return monitor;
+    }
+
+    private static void awaitProfile(NavGuidanceSettings.Monitor settings, String profile) throws Exception {
+        long deadline = System.currentTimeMillis() + 4000;
+        String expected = "profile=" + profile;
+        while (!settings.current().diagnostic.contains(expected) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        check(settings.current().diagnostic.contains(expected), settings.current().diagnostic);
+    }
+
+    private static void atomicSettings(File file, String text, FileTime modified) throws Exception {
+        File next = File.createTempFile("projection-", ".tmp", file.getParentFile());
+        Files.write(next.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        Files.setLastModifiedTime(next.toPath(), modified);
+        Files.move(next.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
     private static void matrix(File root, boolean aid10, long generation, byte[] cpFixture) throws Exception {
         check(root.mkdir(), "new projection directory");
         System.setProperty("aidnav.companionGuidanceDir", root.getAbsolutePath());
-        Field cached = NavGuidanceSettings.class.getDeclaredField("cached");
-        cached.setAccessible(true);
         String profile = aid10 ? "aid-10" : "aid-12";
-        cached.set(null, config(new File(root, "projection.conf"), "active_video_profile=" + profile + "\n" + MATRIX));
+        File settingsFile = new File(root, "projection.conf");
+        String original = "active_video_profile=" + profile + "\nactive_video_profile_source=config\n"
+                + "active_video_profile_coding=unknown\n\n" + MATRIX;
+        config(settingsFile, original);
         write(root, "aa-permanent-boot.identity", "1122334455667788\n".getBytes(StandardCharsets.US_ASCII));
         write(root, "cp-route.snapshot", cpFixture);
 
         NavCompassProfileTest.Harness test = new NavCompassProfileTest.Harness(null);
         try {
             test.attach();
+            NavGuidanceSettings.Monitor monitor = attachSettings(test.unit, settingsFile);
+            awaitProfile(monitor, profile);
             test.ack(0, 20);
             test.running();
             aaOpen(root, generation, test.time, GuidanceIngress.OPEN_MODERN);
@@ -651,6 +691,22 @@ public final class NavGuidanceTextTest {
                     "phone=aa source=road active=true reason=available"), "AA road visibility diagnostic");
             check(test.unit.diagnostic().contains("roadChars=9 instructionChars=10"),
                     "AA candidate lengths are logged");
+
+            if (aid10) {
+                FileTime unchangedTime = Files.getLastModifiedTime(settingsFile.toPath());
+                String updated = original.replace("active_video_profile=aid-10", "active_video_profile=aid-12");
+                atomicSettings(settingsFile, updated, unchangedTime);
+                awaitProfile(monitor, "aid-12");
+                await(test, "Next Road", "routeAuthority=aa-live");
+                atomicSettings(settingsFile, updated.replace("dpi=130", "dpi=500"), unchangedTime);
+                Thread.sleep(1200);
+                check(monitor.current().diagnostic.contains("profile=aid-12"),
+                        "a transient invalid replacement keeps the last valid projection settings");
+                checkStatusAndGet(test, fid20("Next Road"));
+                atomicSettings(settingsFile, original, unchangedTime);
+                awaitProfile(monitor, "aid-10");
+                await(test, "", "routeAuthority=aa-live");
+            }
 
             offer(generation, GuidanceIngress.STATE, concat(step(7, "", "First Turn"),
                     step(8, "Later Road", "Later Turn")));
@@ -715,21 +771,20 @@ public final class NavGuidanceTextTest {
             checkStatusAndGet(test, fid20(""));
         } finally {
             test.unit.stop();
-            cached.set(null, null);
         }
     }
 
     private static void offView(File root) throws Exception {
         check(root.mkdir(), "new off-view directory");
         System.setProperty("aidnav.companionGuidanceDir", root.getAbsolutePath());
-        Field cached = NavGuidanceSettings.class.getDeclaredField("cached");
-        cached.setAccessible(true);
-        cached.set(null, config(new File(root, "projection.conf"), "active_video_profile=aid-10\n" +
-                MATRIX.replace("show_street_name=false", "show_street_name=true")));
+        File settingsFile = new File(root, "projection.conf");
+        config(settingsFile, "active_video_profile=aid-10\n" +
+                MATRIX.replace("show_street_name=false", "show_street_name=true"));
         write(root, "aa-permanent-boot.identity", "1122334455667788\n".getBytes(StandardCharsets.US_ASCII));
         NavCompassProfileTest.Harness test = new NavCompassProfileTest.Harness(null);
         try {
             test.attach();
+            awaitProfile(attachSettings(test.unit, settingsFile), "aid-10");
             test.ack(0, 20);
             test.running();
             long opened = test.time, aa = 20;
@@ -797,7 +852,6 @@ public final class NavGuidanceTextTest {
                     "phone metadata and view changes leave BAP service running");
         } finally {
             test.unit.stop();
-            cached.set(null, null);
         }
     }
 

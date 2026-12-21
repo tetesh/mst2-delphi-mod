@@ -11,9 +11,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASE_SHA256 = "87e25a7cdf6a88ee659d60548bf3e00de5aee3b97f2dfc98172ac4673a04c25b"
-COMPASS_RELEASE_SHA256 = "d87621e9c18895f43ad82838f0935544cbed58afb55df1648ebc78b46911ec01"
-CLASS_COUNT = 91
+LAYOUT = ROOT / "src/navigation/resources/jar-layout.json"
 
 
 def main():
@@ -24,7 +22,7 @@ def main():
     build_args = args.build_args
     if build_args[:1] == ["--"]:
         build_args = build_args[1:]
-    expected_sha = COMPASS_RELEASE_SHA256 if "--compass" in build_args else RELEASE_SHA256
+    expected_members = {name for group in json.loads(LAYOUT.read_text()) for name in group["members"]}
     with tempfile.TemporaryDirectory(dir=args.scratch) as temporary:
         root = Path(temporary)
         copies = []
@@ -41,14 +39,16 @@ def main():
                     raise SystemExit("Corrupt JAR member")
                 names = archive.namelist()
                 classes = [n for n in names if n.endswith(".class")]
-                if (len(names) != CLASS_COUNT + 1 or len(classes) != CLASS_COUNT or
-                        len(names) != len(set(names))):
+                menu_members = {name for name in names if name.startswith("de/vw/mib/modmenu/")}
+                if (set(names) - menu_members != expected_members or len(names) != len(set(names)) or
+                        bool(menu_members) != ("--mod-menu" in build_args)):
                     raise SystemExit("Unexpected JAR member inventory")
                 if any(archive.read(name)[:8] != bytes.fromhex("cafebabe0000002f") for name in classes):
                     raise SystemExit("Unexpected J9 class version")
-        if copies[0] != copies[1] or hashlib.sha256(copies[0]).hexdigest() != expected_sha:
-            raise SystemExit("JAR does not reproduce the released bytes")
-        print(f"Java rebuild: {CLASS_COUNT} class files and two byte-identical JARs", flush=True)
+        if copies[0] != copies[1]:
+            raise SystemExit("Two builds of the current source produced different JARs")
+        print(f"Java rebuild: {len(classes)} class files, SHA-256 {hashlib.sha256(copies[0]).hexdigest()}",
+              flush=True)
 
         build = root / "first"
         inputs = json.loads((build / "java-build.json").read_text())["inputs"]
@@ -81,6 +81,24 @@ def main():
         subprocess.run(
             [inputs["jdk/bin/java"]["path"], "-classpath", classpath,
              "aidnav.guidance.NextDistanceTest"], check=True,
+        )
+        subprocess.run(
+            [inputs["jdk/bin/javac"]["path"], "-encoding", "UTF-8", "-classpath", classpath,
+             "-d", classes, ROOT / "tests/navigation/NavRamRecoveryTest.java",
+             ROOT / "tests/navigation/NavCompassProfileTest.java"],
+            check=True,
+        )
+        fault_scratch = root / "transport-faults"
+        fault_scratch.mkdir()
+        subprocess.run(
+            [inputs["jdk/bin/java"]["path"], "-classpath", classpath,
+             "aidnav.NavRamRecoveryTest", fault_scratch], check=True,
+        )
+        empty_libraries = root / "empty-libraries"
+        empty_libraries.mkdir()
+        subprocess.run(
+            [inputs["jdk/bin/java"]["path"], f"-Djava.library.path={empty_libraries}", "-classpath", classpath,
+             "aidnav.NavCompassProfileTest", root / "parked-map", "parked"], check=True,
         )
 
 

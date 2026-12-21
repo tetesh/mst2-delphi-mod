@@ -1,0 +1,12 @@
+{
+  "emulator_root": "/path/to/external/mst2-delphi/emulator",
+  "graphical_stand": "/path/to/prepared-hmi58-graphical-stand",
+  "java_inputs": "/path/to/java-inputs",
+  "oem_api": "/path/to/hmi58-api.jar",
+  "angle_lib_dir": "/path/to/angle/libraries",
+  "angle_lock": "/path/to/angle/smoke.json",
+  "output": "./preview-output",
+  "most_port": 10877,
+  "input_port": 10878,
+  "gl_port": 10880
+}

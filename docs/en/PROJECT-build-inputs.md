@@ -28,7 +28,7 @@ inputs/
 Before compiling, check the input sets, Java, QNX SDK, toolchain executables and upstream archives. The default checks all three profiles and reports missing files and digest mismatches in one run.
 
 ```sh
-python3 -B tools/build_release.py --check-inputs --experimental-carplay111
+python3 -B tools/build_release.py --check-inputs --carplay
 ```
 
 ### Additional factory inputs for CarPlay
@@ -42,9 +42,9 @@ Extract these members from `MMC01/EXTBIN_APPS/1/default/EXTBIN_APPS.bin` for eac
 | `lib/` | `ipod-drvr-iap2.so`, `libAirPlay.so`, `libAirPlaySupport.so`, `libiap2client.so.1` |
 | `usr/bin/` | `mm-ipod` |
 
-Add `--experimental-carplay111` to a portable release build to include CarPlay for the selected HU and video choices. Put the firmware-matched factory files in `inputs/carplay/0879/` or `inputs/carplay/0883/`. Both MU0883 profiles use the same MU0883 input set. A custom build config supplies the absolute directories as `carplay_oem_dirs.0879` and `carplay_oem_dirs.0883`. The two builders check each required file against the shared and MU-specific SHA-256 pins. Use the same OEM directory for both AID geometries. [Exact files and pins](../../tools/carplay_inputs.py) · [CarPlay status](PROJECT-carplay.md)
+Add `--carplay` to a portable release build to include CarPlay for the selected HU and video choices. Put the firmware-matched factory files in `inputs/carplay/0879/` or `inputs/carplay/0883/`. Both MU0883 profiles use the same MU0883 input set. A custom build config supplies the absolute directories as `carplay_oem_dirs.0879` and `carplay_oem_dirs.0883`. The two builders check each required file against the shared and MU-specific SHA-256 pins. Use the same OEM directory for both AID geometries. [Exact files and pins](../../tools/carplay_inputs.py) · [CarPlay status](PROJECT-carplay.md)
 
-The prepared startup files in this tree select the CarPlay launcher, so a complete current profile build requires `--experimental-carplay111`, even when the vehicle test uses Android Auto only. The flag selects the compiled source set; it does not force the phone source. Verify the added inputs with `python3 -B tools/build_release.py --check-inputs --experimental-carplay111`.
+The prepared startup files in this tree select the CarPlay launcher, so a complete current profile build requires `--carplay`, even when the vehicle test uses Android Auto only. The flag selects the compiled source set; it does not force the phone source. Verify the added inputs with `python3 -B tools/build_release.py --check-inputs --carplay`.
 
 The NowPlaying configuration is derived from the verified factory `iap2.cfg` by enabling only its `[nowplaying]` section. The expected output hash is pinned. The OEM file is a local input, not a file copied into the project source.
 
@@ -296,7 +296,7 @@ Both directory options also work with the full build. The build verifies the inp
 After supplying the pinned inputs, use the [release command](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) for the full build with the default layout. To rebuild just one profile against the dependency from that run, use the generated configuration and a fresh output directory. The example uses MU0879. For another target, select its profile ID.
 
 ```sh
-python3 -B tools/build.py --portable --experimental-carplay111 \
+python3 -B tools/build.py --portable --carplay \
   --profile delphi-mst2-eu-vw-p0879d-std2plus-variant-17263 \
   --config ../mst2-delphi-mod-build/profile-build-config.json \
   --output ../mu0879-source-build
@@ -309,3 +309,5 @@ A new profile from an activator backup plus firmware is **experimental**. Use bo
 ## 5. Keep build inputs and results
 
 Keep the prepared `inputs/` locally and preserve build outputs outside the source tree. For each tested build, retain the input versions and SHA-256 values, source commit, `BUILD_COMPARISON.json` and the SHA-256 of the completed ZIP. See the [release packaging procedure](HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release) for the next step.
+
+Compatibility: older scripts may still use `--experimental-carplay111`; it is a hidden alias for `--carplay`, not a separate feature mode. New build receipts and package manifests use `carplay: true`. Older package manifests may contain `experimental_carplay111: true` for the same feature.

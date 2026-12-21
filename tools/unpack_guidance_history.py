@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode incoming AGD2 or outgoing FID20 files exported by unpack_diagnostics.py."""
+"""Decode incoming AGD2 or Java NavSD history files exported by unpack_diagnostics.py."""
 import argparse
 import json
 from pathlib import Path
@@ -48,6 +48,8 @@ INTEGER = re.compile(r"-?[0-9]{1,19}")
 HEX_CRC = re.compile(rb"[0-9a-fA-F]{1,8}")
 HEX_TEXT = re.compile(r"[0-9a-fA-F]*")
 EVENTS = {"prepared", "decision", "attempt", "return", "failure", "entity_failure"}
+SELECTION_NUMBERS = {"datatype", "value", "source_token"}
+SELECTION_RESULTS = {"accepted", "rejected", "ignored", "waiting_parked_map", "transport_error", "interrupted"}
 REQUIRED_NUMBERS = {
     "v", "seq", "mono_ms", "fid", "call", "owner_epoch", "admitted_epoch", "owns", "running", "attachment",
 }
@@ -195,11 +197,20 @@ def outgoing_fields(line, required, optional=()):
 
 
 def outgoing_record(line):
-    row = outgoing_fields(line, REQUIRED_NUMBERS, OPTIONAL_NUMBERS | {"text_bytes"})
-    if (row["v"] != 1 or row["fid"] != 20 or row["seq"] < 1 or row["mono_ms"] < 0 or row["call"] < 0 or
+    row = outgoing_fields(line, REQUIRED_NUMBERS, OPTIONAL_NUMBERS | SELECTION_NUMBERS | {"text_bytes"})
+    if (row["v"] != 1 or row["seq"] < 1 or row["mono_ms"] < 0 or row["call"] < 0 or
             row["attachment"] < 1 or row["owns"] not in (0, 1) or row["running"] not in (0, 1) or
-            row.get("event") not in EVENTS or row.get("op") not in {"-", "status", "get"} or
             row.get("phone") not in {"none", "aa", "carplay"} or not row.get("detail")):
+        raise ValueError("invalid FID20 event header")
+    if row["fid"] == 39:
+        event = row.get("event")
+        allowed = {"-"} if event == "receive" else SELECTION_RESULTS
+        if (row["call"] == 0 or event not in {"receive", "result"} or row.get("op") != "setget" or
+                row.get("flow") != "aid_to_hu" or row["detail"] not in allowed or
+                not SELECTION_NUMBERS <= row.keys() or not 0 <= row["source_token"] <= 0xFFFFFFFF):
+            raise ValueError("invalid FID39 SetGet header")
+        return row
+    if row["fid"] != 20 or row.get("event") not in EVENTS or row.get("op") not in {"-", "status", "get"}:
         raise ValueError("invalid FID20 event header")
     if "text_bytes" in row or "text_hex" in row:
         size = row.get("text_bytes", -1)
@@ -286,6 +297,11 @@ def read_bounded(path, cap):
 
 def print_outgoing(result):
     for row in result["records"]:
+        if row["fid"] == 39:
+            print(f"{row['mono_ms']:>10}ms origin={row['origin']} seq={row['seq']} "
+                  f"{row['event']} AID->HU SetGet fid=39 value={row['value']} datatype={row['datatype']} "
+                  f"call={row['call']} source_token={row['source_token']} detail={row['detail']}")
+            continue
         text = row.get("text", row.get("text_prefix"))
         print(f"{row['mono_ms']:>10}ms origin={row['origin']} seq={row['seq']} "
               f"{row['event']} op={row['op']} phone={row['phone']} call={row['call']} "
@@ -305,8 +321,8 @@ def main():
     parser.add_argument("history", type=Path)
     parser.add_argument("--boot", type=boot_token)
     parser.add_argument("--format", choices=("auto", "incoming", "outgoing"), default="auto")
-    parser.add_argument("--previous", type=Path, help="previous 512 KiB outgoing FID20 segment")
-    parser.add_argument("--status", type=Path, help="outgoing FID20 writer status from the same capture")
+    parser.add_argument("--previous", type=Path, help="previous 512 KiB Java history segment")
+    parser.add_argument("--status", type=Path, help="Java history writer status from the same capture")
     parser.add_argument("--json", action="store_true", help="emit chronological machine-readable JSON")
     parser.add_argument("--allow-torn", action="store_true", help="accept a reported short final record")
     args = parser.parse_args()

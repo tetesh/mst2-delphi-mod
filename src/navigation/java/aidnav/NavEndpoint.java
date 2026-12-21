@@ -31,17 +31,21 @@ public final class NavEndpoint {
   }catch(RuntimeException failure){source.endpointTransportError("get_transport",now);return false;}
  }
  public boolean setGet(int lcu,int function,int datatype,int type,int value,long now){
-  if(!ready(lcu,now)||function!=39||type!=0)return false;
+  String result=setGetResult(lcu,function,datatype,type,value,now);
+  return "accepted".equals(result)||"rejected".equals(result);
+ }
+ String setGetResult(int lcu,int function,int datatype,int type,int value,long now){
+  if(!ready(lcu,now)||function!=39||type!=0)return "ignored";
   /* Same boundary: refuse silently in ANNOUNCED — requestError is itself
    * a component1-rejected call, so no error publication either. */
-  if(source.phase().equals("ANNOUNCED"))return false;
+  if(source.phase().equals("ANNOUNCED"))return "ignored";
   try{
    boolean accepted=datatype==0&&(value==0||value==3||value==255||value==2&&wire.hasCompass())&&control.request(value);
    // Selection may synchronously withdraw RUNNING when its DSI publication
    // fails. In that case the original SetGet has no outstanding reply.
-   if(!source.phase().equals("RUNNING"))return false;
+   if(!source.phase().equals("RUNNING"))return "transport_error";
    if(accepted)wire.currentRg();else wire.error(function);
-   return true;
-  }catch(RuntimeException failure){source.endpointTransportError("setget_transport",now);return false;}
+   return accepted?"accepted":"rejected";
+  }catch(RuntimeException failure){source.endpointTransportError("setget_transport",now);return "transport_error";}
  }
 }

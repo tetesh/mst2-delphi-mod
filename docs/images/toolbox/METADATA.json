@@ -1,0 +1,62 @@
+{
+  "applicable_defaults": {
+    "active_video_profile": "aid-10",
+    "carplay_safe_area": [
+      0,
+      0,
+      38,
+      40
+    ],
+    "android_auto_safe_area": [
+      222,
+      222,
+      0,
+      0
+    ],
+    "android_auto_dpi": 130
+  },
+  "image_size": [
+    800,
+    480
+  ],
+  "production_sources": {
+    "MenuBootstrap.java": "a842e6ab53134d32bc2516320c18c72d6421cee4dfe56a2576707d81ab01fbc2",
+    "MenuCatalog.java": "f47e2c9b91cec7a10a4155768efec81f5ca30ed2793624aef9de017be6f07672",
+    "MenuDiagnostics.java": "8db5c9ebba2d3ab27b16d4a03edfb3f568f8a865829e29a2971d8d48c8829164",
+    "MenuInformation.java": "bb3b2618c7e0e871c504d7c299515e90a2fb6027a50759e3507a2d3a4599b127",
+    "MenuReboot.java": "0f426f600053f08837f8297ae590ec58bf07e573a8c6226b30a8cdbbe33ef76d",
+    "MenuService.java": "e4f05ae32ae9fd73acbebf8f73ce8458406bada18863083be57c8c2d6f54e474",
+    "MenuSettings.java": "7ebf655134b215d12742956c0c8850b727f6766f99be9bc4257cf8dd12442392",
+    "NativeModMenu.java": "a7fad5469695138892aa475c67a0c81491a8a3f1b058e897e7fed1cb7645c7c9",
+    "SkinResources.java": "d8b53d04af92dc54105b9863dfed7beac61348ff8b2fa779e10fd40bb16d1e5f",
+    "StockSettingsStyle.java": "7927ed7a9b064d62ccae986a5007d9525c3e64a707f5eabde0fc0d9c9c5f2fd2"
+  },
+  "images": [
+    {
+      "file": "mod-main-en.png",
+      "locale": "en",
+      "guest_page": "root",
+      "sha256": "5c9fee498b076987a8e34c952ec8a90fd3777984c769c156c34a99f6b843472a"
+    },
+    {
+      "file": "mod-main-ru.png",
+      "locale": "ru",
+      "guest_page": "root",
+      "sha256": "51a85b834a4e00f3a39db21e5dc7f024fe6553b5b993fec7b9125dccfa60e1a5"
+    }
+  ],
+  "annotations": [
+    {
+      "file": "menu-grid-highlighted-en.svg",
+      "sha256": "5da6146e33377f375affbb972259529f75ff8becd9823b0dd92c3c9340d4a2f8",
+      "annotation": "Outline around the mst2-delphi-mod tile; source pixels unchanged",
+      "embedded_source_sha256": "560c9e1b8d1cdef0eaea2cb25ba0eadcb76f2708b655ca19bcd3d0134e5ffb91"
+    },
+    {
+      "file": "menu-grid-highlighted-ru.svg",
+      "sha256": "2d93ed13aaad56ac5e42e5af8bfc8d9643f3c8b712def65d4326312e6e08ec0d",
+      "annotation": "Outline around the mst2-delphi-mod tile; source pixels unchanged",
+      "embedded_source_sha256": "61e829ff03be1ba26f61ac024e24d24494910e103f31b314e84ad2c1b214d12b"
+    }
+  ]
+}

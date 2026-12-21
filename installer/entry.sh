@@ -143,6 +143,9 @@ call_engine() {
             set -- --video-profile "$VIDEO_PROFILE" "$@"
         fi
     fi
+    if [ -e "$SD/shared/payloads.json" ] || [ -L "$SD/shared/payloads.json" ]; then
+        set -- --shared-payloads "$SD/shared/payloads.json" "$@"
+    fi
     "$ENGINE" --package "$SD/profiles/$SELECTED" --release "$SD/release.json" \
         --root "${ROOT:-/}" --identity "$RUN/identity.json" --action "$operation" \
         --result "$RUN/engine.result.json" --log "$RUN/engine.log" \
@@ -214,9 +217,24 @@ probe_diagnostic_state() {
             set -- --video-profile "$VIDEO_PROFILE" "$@"
         fi
     fi
-    "$ENGINE" --package "$SD/profiles/$metadata_profile" --release "$SD/release.json" \
-        --root "${ROOT:-/}" --action diagnostic-state --profile "$metadata_profile" \
-        --result "$RUN/diagnostic-state.json" --log "$RUN/diagnostic-state.log" "$@" || return 1
+    if [ -e "$SD/shared/payloads.json" ] || [ -L "$SD/shared/payloads.json" ]; then
+        set -- --shared-payloads "$SD/shared/payloads.json" "$@"
+    fi
+    # A component boot can briefly hold the journal writer lock while finishing
+    # a menu transaction. Retry only that transient read-lock failure.
+    diag_probe_attempt=0
+    while :; do
+        if "$ENGINE" --package "$SD/profiles/$metadata_profile" --release "$SD/release.json" \
+            --root "${ROOT:-/}" --action diagnostic-state --profile "$metadata_profile" \
+            --result "$RUN/diagnostic-state.json" --log "$RUN/diagnostic-state.log" "$@"; then
+            break
+        fi
+        IFS= read -r diag_line < "$RUN/diagnostic-state.json" || return 1
+        case "$diag_line" in *'"error":"STATE_LOCK"'*) ;; *) return 1 ;; esac
+        [ "$diag_probe_attempt" -lt 5 ] || return 1
+        diag_probe_attempt=$((diag_probe_attempt + 1))
+        sleep 1 || return 1
+    done
     IFS= read -r diag_line < "$RUN/diagnostic-state.json" || return 1
     case "$diag_line" in *'"status":"DIAGNOSTIC_STATE_ONLY"'*) ;; *) return 1 ;; esac
     diag_sha=${diag_line#*'"state_sha256":"'}
@@ -379,6 +397,15 @@ install)
     esac
     if [ "$DIAGNOSTICS" != off ]; then
         probe_diagnostic_state "$SELECTED" || fail INSTALL_HU_OK_DIAGNOSTIC_RECEIPT_FAILED
+        # If the first read raced a component writer, the install path may have
+        # waited for it. Reuse an existing receipt only after ALREADY_INSTALLED;
+        # a new or changed package still needs its normal diagnostic boot.
+        if [ "$install_status" = ALREADY_INSTALLED ] &&
+           "$IO" match-lock "$DIAG_RECEIPT" "$DIAG_RECEIPT_TEXT"; then
+            use_diagnostic_profile "$SELECTED"
+            diagnostic_capture metadata_only
+            exit $?
+        fi
         "$IO" publish-line "$DIAG_RECEIPT" "$DIAG_RECEIPT_TEXT" || fail INSTALL_HU_OK_DIAGNOSTIC_RECEIPT_FAILED
         if [ "$install_status" = ALREADY_INSTALLED ]; then
             status ALREADY_INSTALLED_REBOOT_SAME_SD_FOR_DIAGNOSTICS

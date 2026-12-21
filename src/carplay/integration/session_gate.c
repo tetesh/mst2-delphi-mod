@@ -298,7 +298,7 @@ int cp111_gate_feed(struct cp111_session_gate *gate, uint32_t generation, unsign
         gate->video.synced = 0;
         return CP111_REJECT_PTS;
     }
-    /* AID 10 SW1701 needs the SPS before the first IDR. The converter keeps
+    /* AID 10.25 SW1701 needs the SPS before the first IDR. The converter keeps
      * a leading AUD, if supplied, and inserts SPS/PPS immediately after it.
      * Skip just that non-VCL unit. No encoded slice bytes are changed. */
     const unsigned length_bytes = gate->video.length_size;

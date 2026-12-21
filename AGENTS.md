@@ -1,10 +1,23 @@
 # Working on mst2-delphi-mod
 
-- Start with the [contributor guide](docs/en/PROJECT-contributing.md), [compatibility matrix](docs/en/PROJECT-compatibility-matrix.md) and [input checklist](docs/en/PROJECT-build-inputs.md).
-- Keep shared code under `src/` and firmware-specific bindings in the adapter. `profile.json` defines what the installer accepts and installs. `build.json` selects the source adapter and component map. If only one profile needs a different file layout, give it its own component map and update that profile’s binding. Profiles packaged together share one installer and helper set.
-- Define AID video profiles in `video-profiles/`. In the HU's `build.json`, set the default with `video_profile` and use the optional `video_profiles` list for allowed choices. Use the same HU identity for all video choices supported by that HU. See the [profile schema](docs/en/PROJECT-profile-schema.md#video-binding).
-- Treat a port based on a backup and factory image as experimental. Document the factory comparison, source changes and tests in the same contribution. For an unreleased build, record the tested commit, ZIP SHA-256 if available, and results in the PR or a linked report. When preparing a release, add its column to the compatibility matrix and link the evidence in each tested profile's row. Record tested AIDs under the relevant video profile and in the linked reports. Follow the [compatibility evidence guide](docs/en/PROJECT-contributing.md#compatibility-evidence). English documentation is sufficient for contributions.
-- Keep prepared input sets in the ignored `inputs/` directory or configure a local override. Run `python3 -B tools/build_release.py --check-inputs --experimental-carplay111` before a release build. Run `python3 -B tools/build.py --check-startup --profile PROFILE_ID` to verify prepared startup files for a profile. See the [build and packaging guide](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md) for complete commands.
-- Preserve accepted archives and their SHA-256. Use a fresh output directory for each build. Compare both bytes and modes before claiming that files match a tested release. State which checks ran on the host, on a stand or in a vehicle.
-- Keep device backups, keys, firmware images, SDKs and local build outputs out of version control and public source archives. Use anonymized results in contributions. Check [third-party notices](THIRD_PARTY_NOTICES.md) before publishing derived files or packages.
-- Run checks relevant to the change. Update the source and licensing inventories when project files change. Obtain explicit authorization before publishing a release or writing to physical SD media.
+## Start here
+
+- Use the [developer workflow](docs/en/PROJECT-developer-workflow.md), [contributor guide](docs/en/PROJECT-contributing.md), [compatibility matrix](docs/en/PROJECT-compatibility-matrix.md) and [input checklist](docs/en/PROJECT-build-inputs.md).
+- Before preparing a candidate, compare the complete working tree with the current main. Review the changed behavior and its documentation before the final package build. Keep the comparison commit, exact artifact hashes, commands and evidence boundaries.
+
+## Task routes
+
+- **Build or package:** [source build and release packaging](docs/en/HU-MST2-Delphi-MU0879-10-source-build-and-reproducibility.md#package-a-release). Follow the standard toolbox recipe; use the documented component/legacy recipes only when that is the intended output.
+- **nextGet toolbox:** [catalogs, locales, setting validation, actions and adapters](docs/en/PROJECT-mod-menu-development.md). The user-facing entry and save flow are described in the [menu guide](docs/en/PROJECT-mod-menu.md).
+- **Preview in QEMU:** [prepared external inputs, CLI, isolation, screenshots and limitations](docs/en/PROJECT-mod-menu-development.md#preview-menu-in-qemu). The preview is a graphical fixture, separate from a production HU profile and from vehicle acceptance.
+- **Host checks:** [verification workflow](docs/en/PROJECT-developer-workflow.md#host-checks) and the authoritative [CI workflow](.github/workflows/ci.yml). Keep the workflow and documented commands aligned.
+- **HU profile, firmware adapter or AID layout:** [porting guide](docs/en/HU-MST2-Delphi-MU0879-11-porting-a-new-profile.md) and [profile schema](docs/en/PROJECT-profile-schema.md). Keep shared behavior under src/ and target-specific bindings in the adapter.
+- **Installation, update, rollback, removal or diagnostics:** [user guide](docs/en/PROJECT-user-guide.md) and [deployment internals](docs/en/HU-MST2-Delphi-MU0879-12-deployment-and-early-helper-internals.md). Use the exact final archive for package QA.
+- **New files or changed provenance:** [refresh both inventories](docs/en/PROJECT-developer-workflow.md#refresh-the-source-inventories) after reviewing [third-party notices](THIRD_PARTY_NOTICES.md) and staging intended paths.
+
+## Evidence and boundaries
+
+- Keep OEM images, SDKs, keys, personal backups and machine-local outputs outside version control. Use ignored local inputs or an explicit external configuration.
+- Preserve accepted archives and their SHA-256. Compare bytes and modes before carrying verification from one artifact to another.
+- Record host, ARM/QNX fixture, graphical preview and vehicle outcomes separately. Add version-specific evidence to the compatibility matrix using the [contribution rules](docs/en/PROJECT-contributing.md#compatibility-evidence).
+- Obtain explicit authorization before publication or writing physical SD media.

@@ -134,3 +134,7 @@ Set the version and update the documentation and compatibility matrix. Build the
 Do not reuse a released tag or replace an accepted archive silently. A later full release can support direct first installation or upgrades from supported earlier versions; it must preserve the original backup. Support claims require the corresponding checks, not just a changed version string.
 
 [User guide](PROJECT-user-guide.md) · [Documentation](README.md) · [Русский](../ru/PROJECT-contributing.md)
+
+## Extending the toolbox menu
+
+Use the [menu development guide](PROJECT-mod-menu-development.md) for HU admission, YAML pages and rows, JSON locales, setting validation, Java action bindings and the verification steps. New behavior must be implemented and checked in its owning component before it is exposed in the menu.

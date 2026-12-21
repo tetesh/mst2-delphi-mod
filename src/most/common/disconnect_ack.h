@@ -42,9 +42,10 @@ static inline int disconnect_ack_correlates(const struct release_record *ack,
            pending->generation == generation && ack->endpoint == coid &&
            ack->function == D6_DISCONNECT_FUNCTION && pending->function == D6_DISCONNECT_FUNCTION &&
            ack->state == ACKED && ack->result == D6_DISCONNECT_ACK &&
-           ack->tag && ack->tag == pending->tag &&
+           ack->tag && ack->tag == pending->tag && pending->context &&
            (!ack->context || ack->context == pending->context) &&
-           (pending->endpoint == 0xffff0000u || pending->endpoint == ack->resource);
+           (ack->resource >> 16) != 0 && (ack->resource >> 16) < 0xfff0u &&
+           pending->endpoint == ack->resource;
 }
 static inline int disconnect_ack_matches(const struct release_record *ack,
                                          const struct release_record *pending,

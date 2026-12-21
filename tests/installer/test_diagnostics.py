@@ -6,6 +6,7 @@ from pathlib import Path
 import resource
 import shlex
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -472,6 +473,10 @@ class DiagnosticsTest(unittest.TestCase):
         defaults = json.loads((PROJECT / "installer/diagnostics-default.json").read_text())
         boot = "aab76749ad23a6e4"
         fixture = {
+            "menu-reboot-status": b"stage=1 code=11 end=1\n",
+            "most-launch-stock": b"stock diagnostic fixture\n",
+            "most-launch-admit": b"native diagnostic fixture\n",
+            "most-constructor": b"boot=aab76749ad23a6e4 parent=123 end=1\n",
             "guidance-phone-session": b"AAL1" + bytes(range(36)),
             "carplay-phone-session": b"CPB2" + bytes(range(96)),
             "guidance-data": b"S" * 384 + b"R" * (65920 - 384),
@@ -497,7 +502,13 @@ class DiagnosticsTest(unittest.TestCase):
         for profile in sorted((PROJECT / "profiles").glob("delphi-*")):
             with self.subTest(profile=profile.name):
                 manifest = diagnostics_manifest(profile.name, profile, defaults)
-                self.assertEqual(len(json.loads(manifest)["sources"]), 62)
+                sources = {item["id"]: item for item in json.loads(manifest)["sources"]}
+                self.assertEqual(len(sources), 70)
+                for id_ in ("tx-first-aa", "tx-first-carplay"):
+                    self.assertEqual(sources[id_], {
+                        "id": id_, "group": "video", "path": f"/dev/shmem/aa-permanent-native-{id_}.bin",
+                        "level": "debug", "batch": "event", "max_bytes": 281372,
+                        "required": False, "fault_trigger": False, "whole_event": True})
                 self.manifest.write_bytes(manifest)
                 result = self.run_collector(0, mode="basic")
                 _, index, bundle = self.bundle(result)
@@ -505,7 +516,9 @@ class DiagnosticsTest(unittest.TestCase):
                 basic = [r for r in index["records"] if r["id"] in fixture]
                 self.assertEqual({(r["id"], r["phase"]) for r in basic}, {
                     ("guidance-data", "snapshot"), ("guidance-phone-session", "snapshot"),
-                    ("carplay-phone-session", "snapshot")})
+                    ("carplay-phone-session", "snapshot"),
+                    ("menu-reboot-status", "snapshot"), ("most-launch-stock", "snapshot"),
+                    ("most-launch-admit", "snapshot"), ("most-constructor", "snapshot")})
                 for row in basic:
                     self.assertEqual(row["source_offset"], 0)
                     self.assertEqual(bundle[row["offset"]:row["offset"] + row["bytes"]],
@@ -524,6 +537,93 @@ class DiagnosticsTest(unittest.TestCase):
                 self.assertLessEqual(len(bundle), 15 * MIB)
                 self.assertLessEqual(sum(p.stat().st_size for p in run.iterdir()), 16 * MIB)
                 self.result.unlink()
+
+    def test_tx_keyframes_are_attributed_to_the_current_debug_epoch_and_boot(self):
+        manifest = json.loads((PROJECT / "installer/diagnostics-default.json").read_text())
+        paths = {item["id"]: item for item in manifest["sources"]}
+        aa, carplay = (paths[id_] for id_ in ("tx-first-aa", "tx-first-carplay"))
+        frame_size = aa["max_bytes"]
+        boot = "0123456789abcdef"
+        (self.shm / Path(manifest["bindings"]["boot"]["path"]).name).write_text(boot + "\n")
+        (self.shm / "media").write_text("frames=1\n")
+        self.profile([source("media"), aa, carplay], bindings=manifest["bindings"])
+
+        def capture_file(source_):
+            return self.shm / Path(source_["path"]).name
+
+        def frame(source_type, boot_, epoch, time_ms):
+            data = bytearray(frame_size)
+            struct.pack_into("<4sIQ", data, 0, b"TSF1", frame_size, int(boot_, 16))
+            struct.pack_into("<II", data, 20, epoch, source_type)
+            struct.pack_into("<I", data, 68, frame_size - 124)
+            struct.pack_into("<Q", data, 96, time_ms * 1000000)
+            data[-4:] = b"TFE1"
+            return data
+
+        def verify(rows, expected):
+            self.assertEqual([(r["phase"], r["status"], r["bytes"]) for r in rows], expected)
+
+        _, first, _ = self.bundle(self.run_collector(0, mode="debug"))
+        self.result.unlink()
+        for source_, source_type in ((aa, 2), (carplay, 3)):
+            capture_file(source_).write_bytes(frame(source_type, boot, first["debug_epoch"],
+                                                    first["start_monotonic_ms"] + 1))
+
+        _, second, data = self.bundle(self.run_collector(0, mode="debug"))
+        self.result.unlink()
+        self.assertNotEqual(first["debug_epoch"], second["debug_epoch"])
+        stale = [("initial", "stale_keyframe", 0), ("final", "stale_keyframe", 0)]
+        for source_ in (aa, carplay):
+            verify([r for r in second["records"] if r["id"] == source_["id"]], stale)
+            self.assertEqual(capture_file(source_).stat().st_size, frame_size)
+        self.assertNotIn(b"TSF1", data)
+
+        lease = self.shm / f"aa-permanent-native-{boot}-timing.lease"
+        running = subprocess.Popen(self.command(mode="debug", duration=2))
+        try:
+            until = time.monotonic() + 1.5
+            blocked_epochs = {first["debug_epoch"], second["debug_epoch"], 0}
+            while time.monotonic() < until:
+                pulse, epoch, _ = struct.unpack("<QII", lease.read_bytes())
+                if epoch not in blocked_epochs:
+                    break
+                time.sleep(.01)
+            else:
+                self.fail("third debug run did not publish a new timing lease")
+            fresh = frame(2, boot, epoch, pulse)
+            capture_file(aa).write_bytes(fresh)
+            capture_file(carplay).write_bytes(frame(3, "0123456789abcdee", epoch, pulse))
+            self.assertEqual(running.wait(timeout=4), 0)
+        finally:
+            if running.poll() is None:
+                running.kill()
+                running.wait()
+        _, third, data = self.bundle(json.loads(self.result.read_text()))
+        self.assertEqual(third["debug_epoch"], epoch)
+        records = [r for r in third["records"] if r["id"] == aa["id"]]
+        verify(records, [("initial", "stale_keyframe", 0), ("final", "ok", frame_size)])
+        verify([r for r in third["records"] if r["id"] == carplay["id"]], stale)
+        self.assertEqual(data[records[-1]["offset"]:records[-1]["offset"] + frame_size], fresh)
+
+    def test_whole_events_keep_all_three_phases_without_exporting_oversize_tails(self):
+        (self.shm / "media").write_text("frames=1\n")
+        (self.shm / "fault").write_text("trigger\n")
+        frame = b"TSF1" + b"x" * (281372 - 8) + b"TFE1"
+        (self.shm / "complete-frame").write_bytes(frame)
+        (self.shm / "oversize-frame").write_bytes(frame + b"x")
+        whole = dict(batch="event", level="debug", required=False,
+                     whole_event=True, max_bytes=len(frame))
+        self.profile([source("media"), source("fault", fault_trigger=True, batch="event"),
+                      source("complete-frame", **whole), source("oversize-frame", **whole)])
+        _, index, bundle = self.bundle(self.run_collector(2, mode="debug"))
+        for id_ in ("complete-frame", "oversize-frame"):
+            rows = [r for r in index["records"] if r["id"] == id_]
+            self.assertEqual([r["phase"] for r in rows], ["initial", "fault", "final"])
+            for row in rows:
+                self.assertEqual(row["source_offset"], 0)
+                data = bundle[row["offset"]:row["offset"] + row["bytes"]]
+                self.assertEqual((row["status"], data), ("ok", frame) if id_ == "complete-frame"
+                                 else ("oversize", b""))
 
     def test_final_only_validates_budget_and_reports_unavailable_without_tail(self):
         (self.shm / "media").write_text("frames=1\n")

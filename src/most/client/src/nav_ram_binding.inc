@@ -2,6 +2,7 @@
  * nonce is supplied. Runs on source/SAL worker only, never the AA callback. */
 #include "nav_native_state.h"
 #include "nav_ram_wire.h"
+#include "../../common/park_intent.h"
 #ifndef AIDNAV_RAM_BASE
 #define AIDNAV_RAM_BASE "/dev/shmem/aidnav-"
 #endif
@@ -18,8 +19,13 @@ static int navsd_selection_permitted(void){return !nr_configured||!nr_selection_
 static unsigned nr_history_sequence[6],nr_history_time[6];
 static char nr_status_path[80],nr_command_path[80],nr_ready_path[80];
 static char nr_rg_path[80],nr_replug_path[80];
+static char nr_park_intent_path[80],nr_park_ack_path[80];
+static uint32_t nr_manual_cleaned,nr_manual_revision;
+static uint64_t nr_manual_ack_at;
 static unsigned nr_recover_selection;
 static uint32_t nr_owned_reference_floor;
+static uint32_t nr_authority_floor,nr_authority_flags,nr_authority_token,nr_authority_epoch;
+static uint32_t nr_ready_reference;
 static unsigned nr_hmi_ready,nr_hmi_started,nr_hmi_at;static uint32_t nr_ready_serial;
 enum { NAVRAM_HMI_FRESH_MS = 1000u, NAVRAM_HMI_PLAYING_MS = 2500u };
 #if defined(AIDNAV_READY_DIAGNOSTICS) && AIDNAV_READY_DIAGNOSTICS
@@ -100,6 +106,10 @@ static void navram_init(void){
  for(unsigned i=0;"ready.bin"[i];i++)nr_ready_path[n+i]="ready.bin"[i];
  for(unsigned i=0;"rg-select.bin"[i];i++)nr_rg_path[n+i]="rg-select.bin"[i];
  for(unsigned i=0;"recovery.bin"[i];i++)nr_replug_path[n+i]="recovery.bin"[i];
+ aa_park_path(nr_park_intent_path,base,nonce,"park-intent.bin");
+ aa_park_path(nr_park_ack_path,base,nonce,"park-ack.bin");
+ nr_manual_cleaned=nr_manual_revision=0;
+ nr_manual_ack_at=0;
  /* b2-review R1: the status serial is transport identity, not per-attempt
   * state — the Java consumers (NavRamTransport.sequence,
   * NavBootstrapTarget.postedSequence, NavVideoLease.lastSequence) reject
@@ -114,9 +124,73 @@ static void navram_init(void){
 #endif
   if(nr_state.nonce!=nonce)nr_selection_withdrawn=0;
   nav_native_init(&nr_state,nonce,g_ctx);nr_state.sequence=keep;}
- nr_owned_reference_floor=0;
+ nr_owned_reference_floor=nr_authority_floor=nr_ready_reference=0;
  nr_enabled=1;
 }
+/* A staged ticket permits negotiation only. Keep the prior selection
+ * withdrawn until an ordinary, fresh owner MAP arrives for this lease. */
+static int navram_manual_current(void)
+{
+ if(!nr_manual_revision||g_admitted)return 1;
+ unsigned char record[AA_PARK_INTENT_BYTES];
+ size_t n=nav_ram_read(nr_park_intent_path,record,sizeof record);
+ struct aa_park_intent intent;
+ uint64_t now=monotonic_ms();
+ if(!g_clock_bad&&aa_park_decode_intent(&intent,record,n,nr_state.nonce,nr_manual_cleaned,now)&&
+    intent.revision==nr_manual_revision&&intent.selection==3)return 1;
+ if(!perm_session_abort)slog("MANUAL_MAP_INTENT_LOST",perm_generation,"revision",nr_manual_revision);
+ nr_selection_withdrawn=1;nr_requested=0;perm_session_abort=1;clear_own_go();
+ return 0;
+}
+
+static int navram_manual_begin(uint32_t previous)
+{
+ const struct aa_perm_page *page=perm_control.page;
+ if(aa_perm_get(&page->park_new_leg)!=perm_generation)return 1;
+ nr_manual_cleaned=aa_perm_get(&page->park_cleaned_leg);
+ nr_manual_revision=aa_perm_get(&page->park_revision);
+ return previous&&previous==nr_manual_cleaned&&nr_manual_revision&&
+        nr_selection_withdrawn&&navram_manual_current();
+}
+
+static int navram_manual_publish_ack(void)
+{
+ const struct aa_perm_page *page=perm_control.page;
+ if(perm_session_abort||ns_lease.state!=NAV_OWNED||ns_lease.token!=perm_generation||
+    perm_leg_command()!=AA_PERM_ALLOW||
+    aa_perm_get(&page->park_new_leg)!=perm_generation||
+    aa_perm_get(&page->park_cleaned_leg)!=nr_manual_cleaned||
+    aa_perm_get(&page->park_revision)!=nr_manual_revision)return 0;
+ uint64_t now=monotonic_ms();
+ if(g_clock_bad||!now)return 0;
+ unsigned char record[AA_PARK_INTENT_BYTES];
+ aa_park_ack(record,nr_state.nonce,nr_manual_cleaned,perm_generation,nr_manual_revision,
+             ns_lease.token,now);
+ if(!nav_ram_write(nr_park_ack_path,record,sizeof record))return 0;
+ nr_manual_ack_at=now;
+ return 1;
+}
+
+static int navram_manual_ack(void)
+{
+ if(!nr_manual_revision)return 1;
+ return perm_wait_forward()&&navram_manual_current()&&navram_manual_publish_ack()&&
+        navram_manual_current()&&perm_leg_command()==AA_PERM_ALLOW;
+}
+
+/* This runs after the intent check and before sampling positive ANV3.
+ * Java can miss the first proof. Refresh only while that same explicit
+ * request still awaits its ordinary MAP on the same live owned lease. */
+static void navram_manual_refresh(void)
+{
+ if(!nr_manual_ack_at||!nr_manual_revision||nr_requested||g_admitted||
+    (nr_state.flags&1)==0||nr_state.token!=ns_lease.token||
+    nr_state.label!=ns_lease.label||nr_state.width!=ns_lease.width)return;
+ uint64_t now=monotonic_ms();
+ if(!g_clock_bad&&now>=nr_manual_ack_at&&now-nr_manual_ack_at>=250u)
+  (void)navram_manual_publish_ack();
+}
+
 /* Publish recovery evidence before the corresponding owned lease. With
  * no explicit witness the ordinary negotiation has no replug authority. */
 static int navram_replug(void)
@@ -168,13 +242,51 @@ static void navram_end(void){
 static void navram_failed(void){
  nav_native_retire(&nr_state);nr_enabled=0;ns_abort=1;clear_own_go();
 }
+static uint32_t navram_reference(const unsigned char *record){
+ return ((uint32_t)record[20]<<24)|((uint32_t)record[21]<<16)|
+        ((uint32_t)record[22]<<8)|record[23];
+}
+static unsigned navram_emission_age(uint32_t reference,unsigned now){
+ if(perm_enabled&&reference<perm_reference_floor)return 501;
+ unsigned slot=reference%6;
+ return reference&&nr_history_sequence[slot]==reference?now-nr_history_time[slot]:501;
+}
 static unsigned navram_reference_age(const unsigned char*record,unsigned now){
- uint32_t ref=((uint32_t)record[20]<<24)|((uint32_t)record[21]<<16)|((uint32_t)record[22]<<8)|record[23];
- if(perm_enabled&&ref<perm_reference_floor)return 501;
- unsigned slot=ref%6;return ref&&nr_history_sequence[slot]==ref?now-nr_history_time[slot]:501;
+ return navram_emission_age(navram_reference(record),now);
+}
+/* Positive intent must reference an emission of the current native
+ * authority. A recent withdrawal or a prior phase of this token cannot
+ * renew it. A negative ready keeps its existing withdrawal semantics. */
+static int navram_current_reference(uint32_t reference){
+ return nr_authority_floor&&reference>=nr_authority_floor&&
+        nr_state.flags==nr_authority_flags&&nr_state.token==nr_authority_token&&
+        (nr_state.flags&17u)==17u&&nr_state.token&&ns_lease.state==NAV_OWNED&&
+        ns_lease.token==nr_state.token&&ns_lease.label==nr_state.label&&
+        ns_lease.width==nr_state.width;
+}
+static void navram_note_authority(uint32_t epoch){
+ if(nr_authority_floor&&nr_authority_flags==nr_state.flags&&
+    nr_authority_token==nr_state.token&&nr_authority_epoch==epoch)return;
+ nr_authority_floor=nr_state.sequence;nr_authority_flags=nr_state.flags;
+ nr_authority_token=nr_state.token;nr_authority_epoch=epoch;
+}
+/* Read the ready slot after the command. A withdrawal that replaced the
+ * ready pulse between the two initial reads cannot authorize MAP. */
+static int navram_map_ready(uint32_t map_reference){
+ unsigned char ready[32];
+ size_t n=nav_ram_read(nr_ready_path,ready,sizeof ready);
+ unsigned now=now_ms(),type;
+ uint32_t serial=nr_ready_serial ? nr_ready_serial-1u : 0;
+ return !g_clock_bad&&navram_current_reference(map_reference)&&
+        navram_emission_age(map_reference,now)<=500u&&
+        nav_ram_command(ready,n,nr_state.nonce,nr_published,
+                        n==sizeof ready ? navram_reference_age(ready,now) : 501u,&serial,&type)&&
+        type==3&&navram_reference(ready)>=map_reference&&
+        navram_current_reference(navram_reference(ready));
 }
 static void navram_poll(void){
- if(!nr_enabled)return;
+ if(!nr_enabled||!navram_manual_current())return;
+ navram_manual_refresh();
 #ifdef AIDNAV_NATIVE_AGE
  uint64_t sampled_at=monotonic_ms();
  unsigned now=(unsigned)sampled_at;unsigned char record[NAV_VIDEO_TIMED_BYTES];
@@ -211,6 +323,11 @@ static void navram_poll(void){
    size_t n=nav_native_frame(&nr_state,record,sizeof record);
 #endif
   if(!n||!nav_ram_write(nr_status_path,record,n)){slog("RAM_WRITE_FAILED",(unsigned)errno_get(),0,0);navram_failed();return;}
+#ifdef AIDNAV_NATIVE_AGE
+  navram_note_authority(nr_observation.epoch);
+#else
+  navram_note_authority(0);
+#endif
   nr_last=now;nr_emitted=1;nr_published=nr_state.sequence;
   unsigned slot=nr_published%6;nr_history_sequence[slot]=nr_published;nr_history_time[slot]=now;
  }
@@ -230,15 +347,18 @@ static void navram_poll(void){
  }else nr_diag_reason=1;
  if(nr_diag_counts[nr_diag_reason]!=~0u)nr_diag_counts[nr_diag_reason]++;
 #endif
- if(ready_n==32&&record[4]!=255&&nav_ram_command(record,ready_n,nr_state.nonce,nr_published,navram_reference_age(record,ready_now),&nr_ready_serial,&ready_type)){
+ uint32_t ready_serial=nr_ready_serial;
+ if(ready_n==32&&record[4]!=255&&
+    nav_ram_command(record,ready_n,nr_state.nonce,nr_published,navram_reference_age(record,ready_now),&ready_serial,&ready_type)&&
+    (!perm_enabled||ready_type!=3||navram_current_reference(navram_reference(record)))){
+  nr_ready_serial=ready_serial;nr_ready_reference=navram_reference(record);
   nr_hmi_ready=ready_type==3;nr_hmi_at=ready_now;
 #if defined(AIDNAV_CONTROL_MEASURE) && AIDNAV_CONTROL_MEASURE
   if(nr_hmi_ready){nr_hmi_started=1;nr_control_gap_logged=0;}
   /* Java publishes explicit false only against a withdrawn, observed
    * positive lease. A receiver can lose that lease before requesting MAP.
    * Never rotate an unowned attempt or use an earlier token's reference. */
-  uint32_t ready_ref=((uint32_t)record[20]<<24)|((uint32_t)record[21]<<16)|
-                     ((uint32_t)record[22]<<8)|record[23];
+  uint32_t ready_ref=nr_ready_reference;
   int withdrawn=perm_enabled&&!ready_type&&nr_owned_reference_floor&&
                 ready_ref>=nr_owned_reference_floor&&(nr_state.flags&1)&&
                 nr_state.token&&ns_lease.state==NAV_OWNED&&ns_lease.token==nr_state.token&&
@@ -265,16 +385,22 @@ static void navram_poll(void){
  // Re-read time AFTER I/O so a blocked read cannot renew an old command.
  unsigned consumed=now_ms();if(g_clock_bad){navram_failed();return;}
  if(n==32)age=navram_reference_age(record,consumed);
- if(n&&nav_ram_command(record,n,nr_state.nonce,nr_published,age,&nr_command,&type)){
-  if(type==3&&(nr_state.flags&1)){nr_requested=1;nr_selection_withdrawn=0;slog("RAM_SELECTION_MAP",nr_command,0,0);}
+ uint32_t command_serial=nr_command;
+ if(n&&nav_ram_command(record,n,nr_state.nonce,nr_published,age,&command_serial,&type)){
+  if(type==3&&(nr_state.flags&1)){
+   if(perm_enabled&&!navram_map_ready(navram_reference(record)))return;
+   nr_command=command_serial;nr_requested=1;nr_selection_withdrawn=0;
+   slog("RAM_SELECTION_MAP",nr_command,0,0);
+  }
   else if(type==0||type==255){
    /* Stock ActiveRgType SetGet updates selection/status; it does not stop
     * NavSD. Honour a non-video selection immediately without treating it
     * as transport death. Lease/CM teardown remains owned by the finite FSM. */
-   nr_requested=0;nr_selection_withdrawn=1;clear_own_go();
+   nr_command=command_serial;nr_requested=0;nr_selection_withdrawn=1;clear_own_go();
+   if(perm_enabled&&(nr_state.flags&1)&&ns_lease.state==NAV_OWNED)perm_session_abort=1;
    slog("RAM_SELECTION_WITHDRAW",type,"command_serial",nr_command);
-  }
- }else if(nr_recover_selection&&!nr_requested&&!nr_selection_withdrawn&&nr_state.flags==17u&&
+  }else if(!perm_enabled)nr_command=command_serial;
+ }else if(nr_recover_selection&&!nr_manual_revision&&!nr_requested&&!nr_selection_withdrawn&&nr_state.flags==17u&&
           ns_lease.state==NAV_OWNED&&ns_lease.token==nr_state.token&&!ns_leg_abort()){
   uint32_t request_serial,request_ref;
   if(!nav_ram_missed_map(record,n,nr_state.nonce,nr_owned_reference_floor,nr_published,
@@ -285,7 +411,8 @@ static void navram_poll(void){
   if(g_clock_bad){navram_failed();return;}
   if(witness_n==sizeof witness&&!ns_leg_abort()&&
      nav_ram_map_witness(witness,witness_n,nr_state.nonce,nr_state.token,request_ref,
-                         nr_published,navram_reference_age(witness,consumed))){
+                         nr_published,navram_reference_age(witness,consumed))&&
+     navram_current_reference(request_ref)&&navram_map_ready(navram_reference(witness))){
    nr_command=request_serial;nr_requested=1;
    slog("RAM_SELECTION_MAP_RECOVERED",nr_command,"reference",request_ref);
   }
@@ -304,7 +431,9 @@ static void navram_receive(unsigned source,const U8*p,unsigned n){
   navram_poll();
  }
 }
-static int navram_retire(void){if(nr_enabled){
+static int navram_retire(void){
+ if(nr_manual_revision&&!g_admitted)nr_selection_withdrawn=1;
+ if(nr_enabled){
 #ifdef AIDNAV_NATIVE_AGE
  uint64_t at=monotonic_ms();
  nav_native_retire(&nr_state);unsigned char b[NAV_VIDEO_TIMED_BYTES];

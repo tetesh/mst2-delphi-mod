@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.zip.CRC32;
 
-/** Bounded, best-effort record of prepared guidance and local OEM FID20 calls. */
+/** Bounded, best-effort record of FID20 publications and incoming FID39 SetGet. */
 public final class GuidanceTrace implements Runnable {
     private static final String HISTORY = "aa-native-guidance.history";
     private static final String STATUS = "aa-native-guidance.status";
@@ -129,16 +129,43 @@ public final class GuidanceTrace implements Runnable {
 
     private static String operation(boolean get) { return get ? "get" : "status"; }
 
+    public synchronized long selectionReceived(long time, int datatype, int value, long token) {
+        long id = ++call;
+        enqueueSelection(time, datatype, value, token, id, "receive", "-");
+        return id;
+    }
+
+    public synchronized void selectionResult(long time, int datatype, int value, long token,
+                                             long id, String result) {
+        enqueueSelection(time, datatype, value, token, id, "result", result);
+    }
+
+    private void enqueueSelection(long time, int datatype, int value, long token,
+                                  long id, String event, String result) {
+        if (!reserve()) return;
+        put(new Entry(sequence, time, ownerEpoch, 0, id, attachment, source, owns, running,
+                      null, null, event, "setget", result, null, 39, datatype, value, token));
+    }
+
     private synchronized void enqueue(String event, String op, String detail, GuidanceSnapshot snapshot,
                                       long epoch, long callId, String text) {
-        if (closed) return;
+        if (!reserve()) return;
+        put(new Entry(sequence, now, ownerEpoch, epoch, callId, attachment, source, owns, running,
+                      snapshot, aaClear, event, op, detail, text, 20, 0, 0, 0));
+    }
+
+    private boolean reserve() {
+        if (closed) return false;
         ++sequence;
         if (size == queue.length) {
             ++droppedFull;
-            return;
+            return false;
         }
-        queue[size++] = new Entry(sequence, now, ownerEpoch, epoch, callId, attachment, source, owns, running,
-                                  snapshot, aaClear, event, op, detail, text);
+        return true;
+    }
+
+    private void put(Entry entry) {
+        queue[size++] = entry;
         if (size == 1) notifyAll();
     }
 
@@ -283,7 +310,8 @@ public final class GuidanceTrace implements Runnable {
             if (i == first || i - first > 19) return false;
         }
         for (int i = HISTORY_HEADER.length(); i < end; ++i) {
-            if (line[i] == ' ' && matches(line, end, i, " fid=20 ")) return true;
+            if (line[i] == ' ' && (matches(line, end, i, " fid=20 ") ||
+                                  matches(line, end, i, " op=setget fid=39 "))) return true;
         }
         return false;
     }
@@ -450,15 +478,15 @@ public final class GuidanceTrace implements Runnable {
 
     private static final class Entry {
         private static final String HEX = "0123456789abcdef";
-        final long seq, now, ownerEpoch, epoch, callId, attachment;
-        final int source;
+        final long seq, now, ownerEpoch, epoch, callId, attachment, sourceToken;
+        final int source, fid, datatype, value;
         final boolean owns, running;
         final GuidanceSnapshot snapshot;
         final String aaClear, event, op, detail, text;
 
         Entry(long seq, long now, long ownerEpoch, long epoch, long callId, long attachment, int source, boolean owns,
               boolean running, GuidanceSnapshot snapshot, String aaClear, String event,
-              String op, String detail, String text) {
+              String op, String detail, String text, int fid, int datatype, int value, long sourceToken) {
             this.seq = seq;
             this.now = now;
             this.ownerEpoch = ownerEpoch;
@@ -474,17 +502,25 @@ public final class GuidanceTrace implements Runnable {
             this.op = op;
             this.detail = detail;
             this.text = text;
+            this.fid = fid;
+            this.datatype = datatype;
+            this.value = value;
+            this.sourceToken = sourceToken;
         }
 
         String line(String origin) throws IOException {
             StringBuffer row = new StringBuffer("v=1 origin=").append(origin).append(" seq=").append(seq)
                     .append(" mono_ms=").append(now).append(" event=").append(event).append(" op=").append(op)
-                    .append(" fid=20 call=").append(callId).append(" detail=").append(detail)
+                    .append(" fid=").append(fid).append(" call=").append(callId).append(" detail=").append(detail)
                     .append(" phone=").append(source == CarPlayGuidanceInput.AA ? "aa" :
                             source == CarPlayGuidanceInput.CARPLAY ? "carplay" : "none")
                     .append(" owner_epoch=").append(ownerEpoch).append(" admitted_epoch=").append(epoch)
                     .append(" owns=").append(owns ? 1 : 0).append(" running=").append(running ? 1 : 0)
                     .append(" attachment=").append(attachment);
+            if (fid == 39) {
+                row.append(" flow=aid_to_hu datatype=").append(datatype).append(" value=").append(value)
+                        .append(" source_token=").append(sourceToken);
+            }
             if (snapshot != null) {
                 row.append(" generation=").append(snapshot.generation).append(" revision=").append(snapshot.revision)
                         .append(" route_epoch=").append(snapshot.routeEpoch).append(" active=").append(snapshot.active ? 1 : 0)

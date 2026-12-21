@@ -6,7 +6,7 @@
 
 Поддерживаются только **MU0879 и MU0883** в перечисленных ниже конфигурациях. **MU0879 рекомендуем как наиболее стабильную версию.** MU0883 — самая новая в рассматриваемой ветке, но имеет отдельные проблемы. Номера MU не задают хронологию выпусков. [Порядок версий ПО](PROJECT-hu-identification.md#firmware-versions)
 
-Для перечисленных конфигураций **Delphi MST2 STD2 Plus** доступны Android Auto и сборки с Apple CarPlay. STD2 Standard и STD2 Nav не входят в список поддерживаемых конфигураций. [Доступность и проверки CarPlay](PROJECT-carplay.md)
+Перечисленные конфигурации **Delphi MST2 STD2 Plus** поддерживают Android Auto и Apple CarPlay. STD2 Standard и STD2 Nav не входят в список поддерживаемых конфигураций. [Подробнее о CarPlay](PROJECT-carplay.md)
 
 | Профиль ГУ | Заводской Variant | Заводской регион | Класс ПО | Регион ПО | Установленный Train / MU |
 |---|---|---|---|---|---|
@@ -18,27 +18,17 @@
 
 `NAR → EU` означает, что на плате с заводским регионом NAR установлено ПО региона EU. Видеопрофиль по умолчанию для всех трёх конфигураций — [`aid-10`, 1010 × 376](#video-1010x376).
 
-## Доступность CarPlay
-
-| Профиль ГУ | Видеопрофили сборки | Проверка CarPlay в автомобиле |
-|---|---|---|
-| EU 17263 · MU0879 | `aid-10`, `aid-12` | ✅ [1.0.2: проверено в автомобиле на AID10](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) |
-| EU 17263 · MU0883 | `aid-10`, `aid-12` | Предстоит. |
-| NAR → EU 17264 · MU0883 | `aid-10`, `aid-12` | ✅ [1.0.2: AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) |
-
-Проверьте флаг `experimental_carplay111` в `MANIFEST.json` выбранного пакета. [Результаты проверки CarPlay](PROJECT-validation-summary.md#carplay-validation)
-
 <a id="результаты-android-auto-по-версиям-мода"></a>
 
 ## Проверки по версиям мода
 
-**1.0.2** включает три перечисленных профиля ГУ и оба видеопрофиля. В каждой колонке приведены результаты для указанной версии. [Проверки выпуска](PROJECT-validation-summary.md#release-102-validation)
+**Apple CarPlay добавлен в [1.0.1](PROJECT-release-1.0.1.md)** для всех трёх профилей ГУ и входит в последующие полные пакеты. В таблице приведены результаты проверок каждой версии.
 
-| Профиль ГУ | `1.0.2` | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
-|---|---|---|---|---|---|---|
-| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
-| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Сборка и тесты компонентов прошли. Автомобильная проверка предстоит](PROJECT-validation-summary.md#release-102-validation) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
-| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-101-nar2eu0883) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
+| Профиль ГУ | `1.0.3` | `1.0.2` | `1.0.1` | `0.0.7` | `0.0.6` | `0.0.4` | `0.0.3` |
+|---|---|---|---|---|---|---|---|
+| [EU 17263 · MU0879](../../profiles/delphi-mst2-eu-vw-p0879d-std2plus-variant-17263/profile.json) | ✅ [AA, CarPlay и nextGet toolbox с `aid-10`](PROJECT-validation-summary.md#vehicle-103-eu0879-aid10) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-102-eu0879-aid10) | ✅ [AA и CarPlay с `aid-10`](PROJECT-validation-summary.md#vehicle-101-eu0879-aid10) | ✅ [Проверено в автомобиле с `aid-10`](PROJECT-validation-summary.md#compat-0015) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0012) | ✅ [Проверено в автомобиле с `5NA920790D` (`aid-10`)](PROJECT-validation-summary.md#compat-0009) | ✅ [Установка, автодиагностика и запуск с `5NA920790D`](PROJECT-validation-summary.md#compat-0006) |
+| [EU 17263 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-variant-17263/profile.json) | 🧪 [Сборка и проверки пакета; проверка в авто предстоит](PROJECT-validation-summary.md#release-103-validation) | 🧪 [Сборка и тесты компонентов прошли. Автомобильная проверка предстоит](PROJECT-validation-summary.md#release-102-validation) | 🧪 [Сборки/хост; автомобильная проверка предстоит](PROJECT-validation-summary.md#carplay-validation) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | 🧪 [Проверки на хосте и стенде](PROJECT-validation-summary.md#compat-0013) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0010) | 🧪 [Проверки на стенде](PROJECT-validation-summary.md#compat-0004) |
+| [NAR → EU 17264 · MU0883](../../profiles/delphi-mst2-eu-vw-p0883d-std2plus-nar2eu-variant-17264/profile.json) | 🧪 [Сборка и проверки пакета; проверка в авто предстоит](PROJECT-validation-summary.md#release-103-validation) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-102-nar2eu0883) | ✅ [AA, CarPlay и компас](PROJECT-validation-summary.md#vehicle-101-nar2eu0883) | 🧪 [Хост и сборка для ГУ](PROJECT-validation-summary.md#compat-0015)<br>🚗 Проверка предстоит | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0014) | 🧪 [Хостовые проверки](PROJECT-validation-summary.md#compat-0011) | ✅ [Проверено в автомобиле](PROJECT-validation-summary.md#compat-0005) |
 
 
 - **✅** — испытано в автомобиле на этой версии. В ячейке указан объём проверки.
@@ -51,13 +41,13 @@
 
 В переносимых сборках `MANIFEST.json` хранит доступные ID видео для каждого профиля ГУ. Полный пакет предлагает экспериментальный `aid-12` в дополнение к `aid-10` по умолчанию. Модель и ПО проверенной AID и версию мода сверяйте по карточке результата.
 
-Числа в названиях обозначают класс диагонали приборки в дюймах. `aid-10` рассчитан на 10-дюймовый класс, `aid-12` — на 12,3-дюймовую `3G0920791D`. Раскладку определяет выбранный видеопрофиль. Установщик автоматически определяет ГУ, а видеопрофиль можно выбрать в `config.ini`. Перед выбором сверяйте модель и ПО приборки с таблицами ниже. [Выбор видео](PROJECT-user-guide.md#configuration)
+ID сохранены для совместимости. `aid-10` рассчитан на AID 10.25 дюйма, `aid-12` — на 12,3-дюймовую `3G0920791D`. Раскладку определяет выбранный видеопрофиль. Установщик автоматически определяет ГУ. В полном пакете toolbox `config.ini` выбирает AID только при первой установке; после установки выбор меняется в nextGet toolbox на ГУ, а обновление его сохраняет. Перед выбором сверяйте модель и ПО приборки с таблицами ниже. [Выбор видео](PROJECT-user-guide.md#configuration)
 
 По номерам приборок других ревизий см. [кандидатов для проверки геометрии](#aid-geometry-candidates).
 
 <a id="video-1010x376"></a>
 
-### AID 10″ · 1010 × 376 · Android Auto
+### AID 10.25 дюйма · 1010 × 376 · Android Auto
 
 Видеопрофиль [`aid-10`](../../video-profiles/aid-10.json) задаёт кодированный кадр **1024 × 384** и видимую область **1010 × 376**. Этот видеопрофиль использует общую раскладку для всех трёх профилей ГУ. Боковые панели навигации и музыки предусмотрены для полноэкранного вида карты. В остальных режимах раскладку определяет AID. Результаты проверки каждой связки указаны выше. [Раскладки видео](AID-5NA920790D-04-video-and-aa-layout.md)
 
@@ -72,11 +62,11 @@ CarPlay на `aid-10` принимает H.264 с кодированным ра�
 
 <a id="video-800x480"></a>
 
-### AID 12,3″ · 800 × 480 · экспериментальный профиль
+### AID 12.3 дюйма · 800 × 480 · экспериментальный профиль
 
 Видеопрофиль [`aid-12`](../../video-profiles/aid-12.json) задаёт кодированный кадр и видимую область **800 × 480** для 12,3-дюймовой `3G0920791D`, SW `4191`. Android Auto использует весь кадр телефона 800×480 и перекодирует его. CarPlay использует тот же растр для отдельного потока H.264, который передаётся по MOST без перекодирования. [Выбор видео](PROJECT-user-guide.md#configuration) · [Геометрия CarPlay](PROJECT-carplay.md)
 
-> AID12.3″ — экспериментальная поддержка. На физической приборке не проверена ни с Android Auto, ни с Apple CarPlay. Стендовые проверки перечислены отдельно.
+> AID 12.3 дюйма — экспериментальная поддержка. На физической приборке не проверена ни с Android Auto, ни с Apple CarPlay. Стендовые проверки перечислены отдельно.
 
 <a id="aid-geometry-candidates"></a>
 

@@ -10,19 +10,31 @@ static int manager_ready(uint32_t m)
            (!observed(&watching_manager) || observed(&watching_manager)==m) &&
            !observed(&allocator_unstable) && !READ8(0x24c8f2u);
 }
-int cmown_watch(const struct cmoc_record *id,uint32_t epoch,uint32_t registrations)
+enum cmown_result cmown_watch(const struct cmoc_record *id,uint32_t epoch,uint32_t registrations)
 {
-    if(!id || !enter()) return 0;
-    int result=0;
+    if(!id) return CMOWN_REFUSED;
+    enum cmown_result acquired=enter();
+    if(acquired!=CMOWN_DONE) return acquired;
+    enum cmown_result result=CMOWN_WAITING;
     uint32_t m=CMOWN_MANAGER;
     if(!m && !observed(&watching_manager)) goto done;
-    if(owner.error || !manager_ready(m)) {result=-1;goto done;}
-    if(owner.epoch!=epoch || !native_ready() || owner.bound) goto done;
-    int reg=registration(id);
-    if(reg!=1) {result=reg;goto done;}
-    if(owner.trylock(allocator_mutex(m))) goto done;
-    if(m!=CMOWN_MANAGER || allocation.serial==UINT32_MAX ||
-       (owner.watch_epoch && !owner.reset_finished && owner.reset_seen)) result=-1;
+    if(owner.error || !manager_ready(m) || owner.bound) {
+        result=CMOWN_REFUSED;goto done;
+    }
+    /* A reset between PREPARE and WATCH leaves the unarmed request
+     * waiting for DISARM. It must not be re-prepared in the new epoch. */
+    if(owner.epoch!=epoch || !native_ready()) goto done;
+    result=registration(id);
+    if(result!=CMOWN_DONE) goto done;
+    result=try_mutex(owner.trylock,allocator_mutex(m));
+    if(result!=CMOWN_DONE) goto done;
+    if(m!=CMOWN_MANAGER || observed(&allocator_unstable)) result=CMOWN_REFUSED;
+    else if(observed(&pending_unlocks)) result=CMOWN_WAITING;
+    else if(owner.watch_epoch) {
+        result=same_watch(id) && owner.watch_epoch==epoch &&
+               owner.registration_slots==registrations && allocation.serial==owner.watch_version &&
+               !allocation.invalid && !owner.reset_seen ? CMOWN_DONE : CMOWN_REFUSED;
+    } else if(allocation.serial==UINT32_MAX) result=CMOWN_REFUSED;
     else {
         allocation=(struct allocation_watch){.manager=m,.app=CMOWN_APP,.epoch=epoch,
             .instance=FIELD(id,INSTANCE),.word=FIELD(id,ALLOC_WORD),.serial=allocation.serial+1u};
@@ -33,11 +45,11 @@ int cmown_watch(const struct cmoc_record *id,uint32_t epoch,uint32_t registratio
         memset(owner.reset_source,0,sizeof owner.reset_source);
         memset(owner.reset_sink,0,sizeof owner.reset_sink);
         publish_word(&watching_manager,m);
-        result=1;
+        result=CMOWN_DONE;
     }
-    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=-1;}
+    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=CMOWN_REFUSED;}
  done:
-    leave();return result;
+    return leave(result);
 }
 
 /* Kind 3 is a listener registration. Other clients can legitimately share
@@ -120,46 +132,53 @@ static int native_revoked(struct cmoc_record *out)
     return 1;
 }
 
-int cmown_refresh(const struct cmoc_record *id,struct cmoc_record *out)
+enum cmown_result cmown_refresh(const struct cmoc_record *id,struct cmoc_record *out)
 {
-    if(!id || !out || !enter()) return 0;
-    int result=-1;
+    if(!id || !out) return CMOWN_REFUSED;
+    enum cmown_result acquired=enter();
+    if(acquired!=CMOWN_DONE) return acquired;
+    enum cmown_result result=CMOWN_REFUSED;
     if(owner.error || !same_watch(id) ||
        (FIELD(id,OWNER_EPOCH) && FIELD(id,OWNER_EPOCH)!=owner.watch_epoch)) goto done;
     if(!owner.reset_seen) {
-        if(owner.epoch==owner.watch_epoch) result=native_revoked(out)?2:1;
+        if(owner.epoch==owner.watch_epoch) result=native_revoked(out)?CMOWN_NOTICE:CMOWN_DONE;
         goto done;
     }
     reset_notice(out);
-    result=2;
+    result=CMOWN_NOTICE;
     if(FIELD(id,ACTION)!=CMOC_ACTION_RECONCILE && FIELD(id,ACTION)!=CMOC_ACTION_FINISH) goto done;
     if(FIELD(id,RESET_SERIAL)!=owner.reset_serial || FIELD(id,RESET_EPOCH)!=owner.epoch) goto done;
-    if(owner.bound && !cmoc_identity_same(id,&owner.identity)) {result=-1;goto done;}
+    if(owner.bound && !cmoc_identity_same(id,&owner.identity)) {result=CMOWN_REFUSED;goto done;}
     uint32_t m=CMOWN_MANAGER;
-    if(!manager_ready(m)) {result=-1;goto done;}
-    int reg=registry_lock();
-    if(reg!=1) {result=reg;goto done;}
-    if(owner.trylock(allocator_mutex(m))) {result=0;goto done;}
-    if(observed(&pending_unlocks)) result=0;
-    else if(observed(&allocator_unstable) || reset_release(id,out)<0) result=-1;
-    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=-1;}
+    if(!manager_ready(m)) {result=CMOWN_REFUSED;goto done;}
+    result=registry_lock();
+    if(result!=CMOWN_DONE) goto done;
+    result=try_mutex(owner.trylock,allocator_mutex(m));
+    if(result!=CMOWN_DONE) goto done;
+    if(observed(&pending_unlocks)) result=CMOWN_WAITING;
+    else if(observed(&allocator_unstable) || reset_release(id,out)<0) result=CMOWN_REFUSED;
+    else result=CMOWN_NOTICE;
+    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=CMOWN_REFUSED;}
  done:
-    if(result<0) fault(CMOC_ERROR_MUTATION);
-    leave();
-    return observed(&allocator_unstable)?-1:result;
+    if(result==CMOWN_REFUSED) fault(CMOC_ERROR_MUTATION);
+    return leave(result);
 }
 
-int cmown_disarm(const struct cmoc_record *id)
+enum cmown_result cmown_disarm(const struct cmoc_record *id)
 {
-    if(!id || !enter()) return 0;
-    int result=-1;
+    if(!id) return CMOWN_REFUSED;
+    enum cmown_result acquired=enter();
+    if(acquired!=CMOWN_DONE) return acquired;
+    enum cmown_result result=CMOWN_REFUSED;
     uint32_t m=CMOWN_MANAGER;
     if(owner.error || owner.bound || !same_watch(id) ||
        (FIELD(id,OWNER_EPOCH) && FIELD(id,OWNER_EPOCH)!=owner.watch_epoch) ||
        !manager_ready(m)) goto done;
-    if(owner.trylock(allocator_mutex(m))) {result=0;goto done;}
+    result=try_mutex(owner.trylock,allocator_mutex(m));
+    if(result!=CMOWN_DONE) goto done;
     int released=(FIELD(id,FLAGS)&CMOC_RELEASE_CONFIRMED)!=0;
-    if(observed(&pending_unlocks)) result=0;
+    result=CMOWN_REFUSED;
+    if(observed(&pending_unlocks)) result=CMOWN_WAITING;
     else if(!observed(&allocator_unstable) && allocation.manager==m && allocation.epoch==owner.watch_epoch &&
        allocation.serial==owner.watch_version && !allocation.frame && !allocation.invalid &&
        (released?(allocation.acquired && allocation.released==CMOC_RELEASE_CONFIRMED &&
@@ -168,9 +187,117 @@ int cmown_disarm(const struct cmoc_record *id)
         !allocation.invalid):!allocation.acquired)) {
         owner.watch_epoch=0;
         owner.reset_seen=owner.reset_finished=0;
-        result=1;
+        result=CMOWN_DONE;
     }
-    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=-1;}
+    if(owner.unlock(allocator_mutex(m))) {publish_word(&allocator_unstable,1);result=CMOWN_REFUSED;}
  done:
-    leave();return result;
+    return leave(result);
+}
+
+static int prepare_graph_absent(void)
+{
+    for(unsigned i=0;i<10;i++) {
+        const unsigned char *s=src(owner.last,i);
+        if(s[4]==0xcd && s[5]==1 && s[6]==20) return 0;
+    }
+    for(unsigned i=0;i<20;i++) {
+        const unsigned char *t=sink(owner.last,i);
+        if((t[0]==0xd6 || t[0]==0xfe) && t[1]==1 && t[2]==20) return 0;
+    }
+    return 1;
+}
+
+/* An empty cancel may recover a sticky operation error. An observation
+ * gap or broken pin remains fatal, even when the current snapshot is empty. */
+enum cmown_result cmown_cancel_empty(const struct cmoc_record *id,
+                                    uint32_t expected_epoch, int armed)
+{
+    if(!id) return CMOWN_REFUSED;
+    enum cmown_result acquired=enter();
+    if(acquired!=CMOWN_DONE) return acquired;
+    enum cmown_result result=CMOWN_REFUSED;
+    if(owner.bound || owner.scope || owner.error==CMOC_ERROR_NATIVE_PIN ||
+       owner.error==CMOC_ERROR_NATIVE_UNSTABLE || owner.error==CMOC_ERROR_EXHAUSTED)
+        goto done;
+    if(armed ? (!same_watch(id) || owner.watch_epoch!=expected_epoch) :
+               (owner.watch_epoch || owner.epoch<expected_epoch))
+        goto done;
+    if(!prepare_graph_absent()) goto done;
+    if(armed) {
+        uint32_t m=CMOWN_MANAGER;
+        if(!manager_ready(m)) goto done;
+        result=try_mutex(owner.trylock,allocator_mutex(m));
+        if(result!=CMOWN_DONE) goto done;
+        if(observed(&pending_unlocks)) result=CMOWN_WAITING;
+        else if(observed(&allocator_unstable) || m!=CMOWN_MANAGER ||
+                allocation.manager!=m || allocation.epoch!=owner.watch_epoch ||
+                allocation.serial!=owner.watch_version || allocation.app!=CMOWN_APP ||
+                allocation.instance!=FIELD(id,INSTANCE) || allocation.word!=FIELD(id,ALLOC_WORD) ||
+                allocation.frame || allocation.invalid || allocation.acquired)
+            result=CMOWN_REFUSED;
+        if(owner.unlock(allocator_mutex(m))) {
+            publish_word(&allocator_unstable,1);
+            result=CMOWN_REFUSED;
+        }
+        if(result!=CMOWN_DONE) goto done;
+    } else if(observed(&pending_unlocks)) {
+        result=CMOWN_WAITING;
+        goto done;
+    }
+    owner.watch_epoch=owner.reset_seen=owner.reset_finished=0;
+    owner.error=0;
+    result=CMOWN_DONE;
+ done:
+    return leave(result);
+}
+
+enum cmown_result cmown_cancel_allocation(const struct cmoc_record *id,uint32_t submitted_handle,
+                                         struct cmoc_record *out)
+{
+    if(!id || !out) return CMOWN_REFUSED;
+    enum cmown_result acquired=enter();
+    if(acquired!=CMOWN_DONE) return acquired;
+    enum cmown_result result=CMOWN_REFUSED;
+    uint32_t m=CMOWN_MANAGER;
+    if(owner.bound || owner.scope || owner.error || !same_watch(id) ||
+       FIELD(id,OWNER_EPOCH)!=owner.watch_epoch || !manager_ready(m) ||
+       !prepare_graph_absent() || (owner.reset_seen && owner.reset_source[4])) goto done;
+    result=registration(id);
+    if(result!=CMOWN_DONE) goto done;
+    result=try_mutex(owner.trylock,allocator_mutex(m));
+    if(result!=CMOWN_DONE) goto done;
+    if(observed(&pending_unlocks)) result=CMOWN_WAITING;
+    else if(observed(&allocator_unstable) || m!=CMOWN_MANAGER || allocation.manager!=m ||
+            allocation.app!=CMOWN_APP || allocation.epoch!=owner.watch_epoch ||
+            allocation.serial!=owner.watch_version || allocation.frame || allocation.invalid ||
+            allocation.instance!=FIELD(id,INSTANCE) || allocation.word!=FIELD(id,ALLOC_WORD))
+        result=CMOWN_REFUSED;
+    else if(!allocation.acquired) result=CMOWN_WAITING;
+    else if(allocation.width!=32 || !allocation.label || allocation.label>=0xffffu ||
+            allocation.handle>=0xffffu ||
+            (submitted_handle!=UINT32_MAX && submitted_handle!=allocation.handle))
+        result=CMOWN_REFUSED;
+    else {
+        uint32_t pair=lookup_pair(m,(uint16_t)allocation.handle);
+        if(allocation.invalid) result=CMOWN_REFUSED;
+        else if(!allocation.released)
+            result=!same_pair(pair) ? CMOWN_REFUSED :
+                   submitted_handle==UINT32_MAX ? CMOWN_NOTICE : CMOWN_WAITING;
+        else if(pair || (allocation.f0b_seen && submitted_handle==UINT32_MAX))
+            result=CMOWN_REFUSED;
+        else if(submitted_handle!=UINT32_MAX && !allocation.f0b_seen) result=CMOWN_WAITING;
+        else result=CMOWN_DONE;
+    }
+    if(result==CMOWN_NOTICE || result==CMOWN_DONE) {
+        FIELD(out,HANDLE)=allocation.handle;
+        FIELD(out,LABEL)=allocation.label;
+        FIELD(out,WIDTH)=allocation.width;
+    }
+    if(owner.unlock(allocator_mutex(m))) {
+        publish_word(&allocator_unstable,1);
+        result=CMOWN_REFUSED;
+    }
+    if(result==CMOWN_DONE) owner.watch_epoch=owner.reset_seen=owner.reset_finished=0;
+ done:
+    return leave(result);
 }

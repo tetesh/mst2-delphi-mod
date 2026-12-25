@@ -133,6 +133,8 @@ typedef int (*tx_fn_t)(const void *, unsigned short);
 #include "observer.h"
 #include "trace_ring.h"
 #include "permanent_control.h"
+#include "status_writer.h"
+#include "control_probe.h"
 #include "permanent_media.h"
 #include "../../common/ring_posix.h"
 
@@ -451,7 +453,7 @@ static void log_line(const char *a, unsigned v1, const char *b, unsigned v2) {
     if (b) { b8[n++]=' '; n += scpy(b8+n, b); b8[n++]=' '; n += x2s(b8+n, v2); }
     b8[n++]='\n';
     if (g_perm_enabled) {
-        if (!aa_perm_append_line(F_LOG, b8, n, MAX_LOG_LINES * sizeof(b8))) g_log_broken = 1;
+        (void)status_writer_append(F_LOG, b8, n, MAX_LOG_LINES * sizeof(b8));
         ++g_log_lines;
         return;
     }
@@ -473,6 +475,7 @@ static void status_write(const char *state, unsigned sent, unsigned busy, unsign
         n += scpy(b8+n, "\nend=1");
     }
     b8[n++]='\n';
+    if (g_perm_enabled) { (void)status_writer_offer(F_STATUS,b8,n);return; }
     int fd = open(F_STATUS, Q_WRONLY|Q_CREAT|Q_TRUNC, 0666);
     if (fd < 0 && !g_perm_enabled) fd = open(F_STATUS, Q_WRONLY|Q_CREAT|Q_APPEND, 0666);
     if (fd >= 0) { write(fd, b8, n); close(fd); }
@@ -1397,8 +1400,24 @@ static struct rb_state direct_binding;
 static struct endpoint_info direct_base_endpoint, direct_bound_endpoint;
 static unsigned direct_retry_base_coid, direct_retry_route_conflict;
 #define APP107_SLOT (0x26ddf8ul+107u*4u)
-static int rb_worker_lock(void*p){(void)p;return ((int(*)(void*))0x1ea0d0)((void*)0x26ddf0);}
-static void rb_worker_unlock(void*p){(void)p;((void(*)(void*))0x1ea258)((void*)0x26ddf0);}
+static int (*direct_registry_trylock)(void *),(*direct_registry_unlock)(void *);
+static int rb_worker_lock(void *p)
+{
+ (void)p;
+ if(!direct_registry_trylock || !direct_registry_unlock) {
+  void *lib=dlopen("libc.so.3",1);
+  if(!lib)return 0;
+  direct_registry_trylock=(int(*)(void*))dlsym(lib,"pthread_mutex_trylock");
+  direct_registry_unlock=(int(*)(void*))dlsym(lib,"pthread_mutex_unlock");
+ }
+ return direct_registry_trylock && direct_registry_unlock &&
+        direct_registry_trylock((void*)0x26ddf0)==0;
+}
+static void rb_worker_unlock(void *p)
+{
+ (void)p;
+ if(direct_registry_unlock((void*)0x26ddf0))direct_retry_route_conflict=1;
+}
 static unsigned rb_worker_read(void*p){(void)p;return *(volatile unsigned*)APP107_SLOT;}
 static int rb_worker_cas(void*p,unsigned old,unsigned val){(void)p;return __sync_bool_compare_and_swap((unsigned*)APP107_SLOT,old,val);}
 static const struct rb_io direct_binding_io={rb_worker_lock,rb_worker_unlock,rb_worker_read,rb_worker_cas,0};
@@ -1409,6 +1428,7 @@ static int(*direct_timeout)(int,int,const void*,const void*,void*);
 static probe_send_fn direct_send;
 static int direct_stop(void){
  int rr=rb_restore(&direct_binding,&direct_binding_io);
+    if(rr==RB_LOCK_FAILED)return rr; /* No mutation: keep the endpoint for the next turn. */
     log_line("route restore",(unsigned)rr,0,0);
     if(direct_coid>=0&&direct_detach&&!direct_binding.published){int rc=direct_detach(direct_coid);log_line("direct detach rc",(unsigned)rc,0,0);}
     /* A previously published coid can still be held by a native sender.
@@ -1515,13 +1535,17 @@ static int direct_retire_for_retry(void)
  if(route==RB_BOUND){
   /* Restore by CAS, and retain the dead child coid until Most exits.
    * Native senders may still hold it. The successor gets a new coid. */
-  if(direct_stop()!=RB_RESTORED)return 0;
+  int stopped=direct_stop();
+  if(stopped==RB_LOCK_FAILED)return 0;
+  if(stopped!=RB_RESTORED)return -1;
  }else if(route==RB_BASE_PRESENT){
-  if(rb_confirm_base(&direct_binding,&direct_binding_io)!=RB_BASE_PRESENT)return 0;
+  int confirmed=rb_confirm_base(&direct_binding,&direct_binding_io);
+  if(confirmed==RB_LOCK_FAILED)return 0;
+  if(confirmed!=RB_BASE_PRESENT)return -1;
   log_line("route already at known base",old,"retained",(unsigned)direct_coid);
   direct_coid=-1;
   unlink(ppath("reply_endpoint.bin"));
- }else return 0;
+ }else return -1;
  direct_retry_base_coid=old;
  direct_binding=(struct rb_state){0};
  return 1;
@@ -1707,12 +1731,17 @@ static int ctrl_spawn(void) {
          setenv("AAVIDEO_DIR", AA_PERM_DEFAULT_DIR, 1) != 0))
         return -1;
     int pid = spawnl(P_NOWAIT, F_CLIENT, "gfxclient", (char *)0);
+    int spawn_error = pid <= 0 ? errno_get() : 0;
     if (g_perm_enabled) unsetenv(AA_PERM_PAGE_ENV);
     unsetenv(AA_MAP_ENV);
     unsetenv("AAVIDEO_DIRECT");
     unsetenv("AAVIDEO_FB");
     endpoint_client_pid=pid;
-    log_line("ctrl spawn pid", (unsigned)pid, 0, 0);
+    if (pid > 0 || !g_perm_enabled) log_line("ctrl spawn pid", (unsigned)pid, 0, 0);
+    if (spawn_error) {
+        int *error = __get_errno_ptr();
+        if (error) *error = spawn_error;
+    }
     return pid;
 }
 
@@ -1775,7 +1804,7 @@ static int ctrl_wait(void) {
 #endif
 
 /* -------- worker -------- */
-static void *worker(void *arg) {
+static void *worker_run(void *arg) {
     (void)arg;
 #if AAVIDEO_TX
     if (g_perm_enabled) {
@@ -2084,6 +2113,20 @@ static void gate_mark(const char *name) {
      * same boot keep exactly one record at each fixed path. */
     int fd = open(path, Q_WRONLY | Q_CREAT | (g_perm_enabled ? Q_TRUNC : Q_APPEND), 0666);
     if (fd >= 0) { write(fd, "1\n", 2); close(fd); }
+}
+
+/* Stop the independent observer on terminal pre-controller returns as well.
+ * Their stop operations are idempotent and do not release any lower resource. */
+static void *worker(void *arg)
+{
+    void *result = worker_run(arg);
+#if AAVIDEO_TX
+    if (g_perm_enabled) {
+        control_probe_stop();
+        recovery_fault_writer_stop();
+    }
+#endif
+    return result;
 }
 
 __attribute__((constructor))

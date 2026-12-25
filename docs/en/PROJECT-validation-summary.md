@@ -2,6 +2,30 @@
 
 These records define the evidence limits referenced by the compatibility matrix. Raw logs, working builds, factory images and private data are not included here.
 
+<a id="release-105-validation"></a>
+
+## Release 1.0.5
+
+Startup preparation, early fault records, late replies, cleanup and repeated admission for AA, CarPlay and the standby screen were checked. Host checks and 16 ARM/QNX component scenarios passed with substituted I/O, CM, driver boundaries and controlled time. All six target builds passed their file checks. EU and NAR → EU menu JARs passed J9 checks with RU/EN and Grid/FlowList, including a startup fault with session 0. Red-sign recognition, state transport and rendering were checked with synthetic frames; the normal sign remains byte-identical to the previous implementation.
+
+The exact ZIP is checked separately for installation, upgrade, rollback, removal and diagnostic collection; its SHA-256 and outcomes are recorded in the accompanying QA report. Component tests do not establish an image on the physical cluster. Vehicle compatibility of 1.0.5 is confirmed for EU 17263 / MU0879 and NAR → EU 17264 / MU0883 with `aid-10`. Detailed vehicle results for late AID startup and the red sign are not recorded separately. [Release changes](PROJECT-release-1.0.5.md) · [Compatibility matrix](PROJECT-compatibility-matrix.md)
+
+Runtime CPU usage and frame pacing with diagnostics enabled versus disabled have not been measured separately.
+
+<a id="vehicle-105-eu0879-aid10"></a>
+
+### 1.0.5 · EU 17263 / MU0879 · 10.25-inch AID
+
+Vehicle compatibility of 1.0.5 is confirmed on Delphi MST2 STD2 Plus EU `17263` / MU`0879`, AID `5NA920790D` SW `1701` / HW `508`, using the `aid-10` video profile.
+
+<a id="vehicle-105-nar2eu0883"></a>
+
+### 1.0.5 · NAR → EU 17264 / MU0883 · 10.25-inch AID
+
+Vehicle compatibility of 1.0.5 is confirmed for Delphi MST2 STD2 Plus with factory variant `17264` and EU MU`0883` software, using the `aid-10` video profile. AID software and hardware versions were not specified for this check.
+
+These two records confirm configuration compatibility with 1.0.5. They do not record separate detailed vehicle acceptance of a 15-minute AID wait or the red sign. EU 17263 / MU0883 and physical 12.3-inch AID remain separate validation items.
+
 <a id="release-103-validation"></a>
 
 ## Release 1.0.3

@@ -7,6 +7,7 @@
 #include "nav_lease.h"
 #include "permanent_control.h"
 #include "process_identity.h"
+#include "control_probe.h"
 #include "ring_posix.h"
 #include "qnx_open_flags.h"
 
@@ -25,7 +26,7 @@ struct permanent_runtime {
     char park_path[80], park_intent_path[80];
     unsigned opted_out, waiting_clean, quarantined, stopping, child_reaped, reset_stage, reset_ready;
     unsigned carplay_pid, carplay_bad_generation, carplay_hint_generation, carplay_after_generation;
-    unsigned carplay_reopen_after;
+    unsigned carplay_reopen_after, carplay_identity_wait_at;
     struct aa_perm_value command;
     struct { unsigned active, leg; } recovery;
     struct aa_ring_mapping input, carplay_output, output;
@@ -34,6 +35,7 @@ struct permanent_runtime {
 
 static const uint64_t nonce = 0x1234, g_perm_boot = 42;
 static const unsigned g_perm_pid = 200;
+static const uint64_t g_perm_parent_start=1001;
 static int endpoint_client_pid=201, route=1, child_same=1, g_clock_bad;
 static unsigned clock_ms=1000, binding=11, park_writes, ready_ack_writes;
 static struct aa_perm_page control;
@@ -64,7 +66,23 @@ uint64_t process_identity_start(uint32_t pid)
 {
     return pid==aa.producer_pid || pid==cp.producer_pid ? (uint64_t)pid * 100u : 0;
 }
-int aa_ring_producer_alive(unsigned pid) { return process_identity_start(pid)!=0; }
+int aa_ring_producer_alive(unsigned pid) { return pid==(unsigned)endpoint_client_pid || process_identity_start(pid)!=0; }
+/* Completed async identity observations are the boundary of this decision
+ * fixture; the actual worker and delayed publication have their own tests. */
+enum control_probe_state control_probe_identity(const struct control_probe_key *key,uint32_t now,uint64_t *observed)
+{
+    (void)now;
+    assert(key->boot==g_perm_boot && key->parent_start==g_perm_parent_start && key->parent_pid==g_perm_pid);
+    if(observed)*observed=0;
+    if(!key->start) {
+        uint64_t start=process_identity_start(key->pid);
+        if(!start)return CP_PENDING;
+        if(observed)*observed=start;
+        return CP_VALID;
+    }
+    enum process_identity_result state=process_identity_check(key->pid,key->start);
+    return state==PROCESS_LIVE_SAME?CP_VALID:state==PROCESS_UNKNOWN?CP_PENDING:CP_INVALID;
+}
 int aa_ring_snapshot(const struct aa_ring *ring,struct aa_ring_snapshot *out)
 {
     if (!ring) return AA_RING_INVALID;

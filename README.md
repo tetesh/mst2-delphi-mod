@@ -52,11 +52,11 @@ The phone sends a separate video stream for AID while the main projection screen
 |---|---|
 | ![Google Maps between the gauges](docs/images/aid-google-gauges.jpg) | ![Connect your phone waiting screen](docs/images/aid-connect-phone.jpg) |
 
-| Navigation app | Map and maneuver guidance on AID | Remaining time and distance |
-|---|---|---|
-| Google Maps | Vehicle-tested | In factory widgets |
-| Yandex Maps | Vehicle-tested | On the map |
-| Waze | Vehicle-tested | Unconfirmed |
+| Navigation app | Map | Native maneuver | Next-maneuver street / instruction | Time and distance to destination |
+|---|---|---|---|---|
+| Google Maps | Vehicle-tested | Vehicle-tested | Displayed | In factory widgets |
+| Yandex Maps | Vehicle-tested | Vehicle-tested | Displayed | On the map |
+| Waze | Vehicle-tested | Vehicle-tested | Displayed | On the map |
 
 Widget availability depends on the app and selected AID view. The native AID line can show the road for the next maneuver or its instruction. Its visibility is controlled by **Text instruction / street for the next turn** in nextGet toolbox. [Projection settings](docs/en/PROJECT-projection-settings.md)
 
@@ -75,7 +75,7 @@ Speed signs are read from the visible Yandex Maps widget on the main Android Aut
 |---|---|
 | ![CarPlay Google Maps with track artwork, street name and right-turn guidance](docs/images/aid-carplay-google-gauges.jpg) | ![CarPlay Apple Maps with native left-turn guidance and ETA](docs/images/aid-carplay-apple-gauges.jpg) |
 
-| Navigation app | Map | Native maneuver | Next-maneuver street / instruction | ETA |
+| Navigation app | Map | Native maneuver | Next-maneuver street / instruction | Time and distance to destination |
 |---|---|---|---|---|
 | Yandex Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
 | Google Maps | Vehicle-tested | Vehicle-tested | Displayed | Vehicle-tested |
@@ -116,11 +116,9 @@ The mod supports **Delphi MST2 STD2 Plus** for the three combinations of factory
 
 | Head unit | Status |
 |---|---|
-| **STD2 Plus** | Supported profiles and tested AID combinations are listed in the matrix |
-| **STD2** Standard | Unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support |
-| **STD2** Nav | Currently unsupported; support may be added later |
-
-**Apple CarPlay** is available in CarPlay-enabled builds for all three listed head-unit profiles. Vehicle testing confirmed Android Auto and CarPlay on EU 17263 / MU0879 with 10.25-inch AID, including reconnection, track titles and artwork. Vehicle testing on NAR → EU 17264 / MU0883 confirmed comparable operation and a working compass. EU 17263 / MU0883 vehicle validation is pending. [CarPlay supported hardware and app limits](docs/en/PROJECT-carplay.md)
+| **STD2 Plus** (without factory navigation) | Supported profiles and tested AID combinations are listed in the matrix |
+| **STD2** Standard (without CarPlay or Android Auto and with no option to activate them) | Unsupported; support is not planned because of platform limitations and the lack of factory App-Connect support |
+| **STD2** Nav (with factory navigation) | Currently unsupported; support may be added later |
 
 > EXPERIMENTAL: 12.3-inch AID has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
 
@@ -134,13 +132,11 @@ The head unit, software version and factory Variant must match the profile. Each
 
 ### Requirements
 
-| Dependency | Why it is needed |
-|---|---|
-| **Congo + Duke MST2 activator, installed separately** | The installer uses its ability to run `delphi.sh` from SD. The activator is not included in this project |
-| **A matching HU profile and a compatible AID** | The installer checks the HU software and factory identity; cluster compatibility is established through vehicle testing |
-| **Navigation display enabled in the cluster** | The tested `5NA920790D SW1701 HW508`, paired with a head unit without factory navigation, requires compass/navigation display enabled in module `17 — Dashboard`. This is separate vehicle coding; the installer does not perform it |
-
-[Code the tested AID with CarScanner](docs/en/AID-5NA920790D-02-coding-carscanner.md).
+| Dependency | HU class | Why it is needed |
+|---|---|---|
+| **Congo + Duke MST2 activator, installed separately** | STD2 Plus (without factory navigation) | The installer uses its ability to run `delphi.sh` from SD. The activator is not included in this project |
+| [**A matching HU profile and a compatible AID**](docs/en/PROJECT-compatibility-matrix.md) | STD2 Plus (without factory navigation) | The installer checks the HU software and factory identity. If the package has no matching profile, installation does not proceed and nothing is installed on the HU. Cluster compatibility is established through vehicle testing |
+| [**Navigation display enabled in the cluster**](docs/en/AID-5NA920790D-02-coding-carscanner.md) | STD2 Plus (without factory navigation) | For head units without factory navigation, enable compass/navigation display in module `17 — Dashboard`. This is separate vehicle coding; the installer does not perform it. |
 
 ### Steps
 

@@ -43,8 +43,20 @@ enum cmoc_error {
     CMOC_ERROR_EXHAUSTED,
     CMOC_ERROR_NATIVE_PIN,
     CMOC_ERROR_NATIVE_INSTALL,
-    CMOC_ERROR_NATIVE_UNSTABLE
+    CMOC_ERROR_NATIVE_UNSTABLE,
+    CMOC_ERROR_CANCEL_OWN
 };
+
+/* CANCEL_OWN is release-only and requires the old generation's TX drain.
+ * PREPARE requests carry the prefix identity, the known prepare epoch or
+ * zero, and no graph fields. GRAPH requests name the exact bound graph and
+ * allocator lease. PREPARE|ALLOCATED requires the known epoch. For that
+ * request, a release permission or terminal supplies the handle, label
+ * and width read from the watched allocator lease, even if its F0A reply
+ * was lost. CANCEL_REMOVE authorizes a first stock CM Remove for
+ * the intact graph. CANCEL_RELEASE authorizes a first F0B for that lease
+ * after its original graph detaches. A cancellation terminal closes CM.
+ * This action neither supplies a D6 receipt nor changes a mutation ledger. */
 
 /* The producer always echoes the request SERIAL and identity. EVENT_SERIAL is
  * the native removal incarnation, not a received CD wire SenderHandle.

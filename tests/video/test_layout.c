@@ -137,6 +137,9 @@ struct hwve {
 static struct hwve fixture;
 
 static unsigned expected_speed;
+#if AID10_SPEED_LIMIT
+static unsigned expected_red;
+#endif
 enum { VE_INPUT_BYTES = CODED_W * VISIBLE_H * 3 / 2, VE_GUARD_BYTES = 16 };
 static uint8_t ve_buffer[VE_GUARD_BYTES + VE_INPUT_BYTES + VE_GUARD_BYTES];
 static uint8_t *const ve_input = ve_buffer + VE_GUARD_BYTES;
@@ -159,7 +162,7 @@ static void check_nv12(unsigned speed)
         .stride = {VISIBLE_W, VISIBLE_W / 2, VISIBLE_W / 2},
     };
     struct speed_sign sign = {0};
-    speed_sign_apply(&sign, &planar, speed);
+    speed_sign_apply_state(&sign, &planar, speed, expected_red);
 #else
     assert(!speed);
 #endif
@@ -268,11 +271,24 @@ int main(void)
     assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
     assert(worker->codec.au.idr);
 #if AID10_SPEED_LIMIT
-    /* Compose the same input again while the speed sample is live, then
-     * cross its expiry and verify the underlying map pixels are restored. */
-    fixture_time_ms += 1000;
+    /* A palette change carries a new coherent sample even when the limit
+     * stays the same. Exercise the ring-to-NV12 production consumer. */
+    fixture_time_ms += 500;
+    expected_red = 1;
+    aa_ring_speed_sign_publish(speed_source, source_generation, fixture_time_ms,
+                                expected_speed, expected_red);
     assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
-    fixture_time_ms += 1000;
+    fixture_time_ms += 500;
+    assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
+    fixture_time_ms += 500;
+    expected_red = 0;
+    aa_ring_speed_sign_publish(speed_source, source_generation, fixture_time_ms,
+                                expected_speed, expected_red);
+    assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
+    /* Preserve the original timestamp and clear at the two-second expiry. */
+    fixture_time_ms += 1999;
+    assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
+    fixture_time_ms += 1;
     expected_speed = 0;
     assert(encode_picture(worker, worker->epoch, picture, &stage, &scope, &timing, 0) == 1);
 #endif

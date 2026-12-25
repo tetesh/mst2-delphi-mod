@@ -21,33 +21,150 @@ final class MenuService {
         return PROJECTION.equals(id) || FAILURE.equals(id);
     }
 
-    static Hashtable read(String id) {
-        return read(id, SHM, PERSISTENCE);
+    static final class ProjectionSnapshot {
+        private final MenuInformation.FileRead identity, controller, media;
+        private final long wallClockMs;
+
+        ProjectionSnapshot(MenuInformation.FileRead identity, MenuInformation.FileRead controller,
+                           MenuInformation.FileRead media, long wallClockMs) {
+            this.identity = identity;
+            this.controller = controller;
+            this.media = media;
+            this.wallClockMs = wallClockMs;
+        }
+
+        Hashtable values(Hashtable observation) {
+            return projection(identity, controller, media, wallClockMs, observation);
+        }
     }
 
-    static Hashtable read(String id, File shm, File persistence) {
-        String identity = readText(shm, "aa-permanent-boot.identity", 18);
-        String boot = identity != null && identity.length() == 17 && identity.charAt(16) == '\n'
-                && hex(identity.substring(0, 16), 16) ? identity.substring(0, 16) : null;
-        if ("0000000000000000".equals(boot)) boot = null;
-        return FAILURE.equals(id) ? readFailure(persistence, boot) : readProjection(shm, boot);
+    static ProjectionSnapshot readProjection() {
+        return readProjection(SHM);
     }
 
-    private static Hashtable readProjection(File shm, String boot) {
+    static ProjectionSnapshot readProjection(File shm) {
+        return new ProjectionSnapshot(readSnapshot(shm, "aa-permanent-boot.identity", 18),
+                readSnapshot(shm, "aa-permanent-native-controller.status", 2049),
+                readSnapshot(shm, "aa-permanent-native-media.status", 2049), System.currentTimeMillis());
+    }
+
+    static Hashtable readFailure() {
+        return readFailure(PERSISTENCE, bootId(readSnapshot(SHM, "aa-permanent-boot.identity", 18).text));
+    }
+
+    private static String bootId(String identity) {
+        return identity != null && identity.length() == 17 && identity.charAt(16) == '\n'
+                && hex(identity.substring(0, 16), 16) && !"0000000000000000\n".equals(identity)
+                ? identity.substring(0, 16) : null;
+    }
+
+    static Hashtable checkingProjection() {
         Hashtable values = new Hashtable();
-        if (boot == null) return values;
-        Hashtable controller = status(shm, "controller.status", boot, CONTROLLER_MAX_AGE_MS);
-        if (controller == null) return values;
+        values.put("service.projection.process", "checking");
+        values.put("service.projection.process_pid", "!process/not_checked");
+        values.put("service.projection.process_match", "unknown");
+        return values;
+    }
+
+    /** Interpret one captured snapshot against the subsequent process observation. */
+    static Hashtable projection(MenuInformation.FileRead identity, MenuInformation.FileRead controllerFile,
+                                MenuInformation.FileRead mediaFile, long wallClockMs, Hashtable observation) {
+        Hashtable values = observation == null ? checkingProjection() : (Hashtable)observation.clone();
+        if (!values.containsKey("service.projection.process_pid") && observation != null)
+            values.put("service.projection.process_pid", "!process/no_pid");
+        String boot = bootId(identity.text);
+        put(values, "_boot", boot);
+
+        String failure = boot == null ? problem("boot", identity, null) : null;
+        if (boot == null && failure == null) failure = "!boot/malformed";
+        Hashtable controller = parseStatus(controllerFile.text);
+        if (failure == null) failure = problem("controller", controllerFile, controller);
+        if (failure == null && !boot.equals(controller.get("boot"))) failure = "!controller/other_boot";
+        if (failure == null && (word(controller, "state") == null || decimal(controller, "generation") == null
+                || decimal(controller, "blocks") == null)) failure = "!controller/malformed";
+
+        String sample = controller == null ? null : (String)controller.get("sample_ms");
+        String sequence = controller == null ? null : (String)controller.get("loop_seq");
+        boolean legacy = sample == null && sequence == null;
+        if (failure == null && !legacy && (!MenuProcessProbe.decimalUint32(sample) ||
+                !MenuProcessProbe.decimalUint32(sequence) || "0".equals(sequence)))
+            failure = "!controller/malformed";
+
+        // A stale but well-formed current-boot record can identify its former owner for the probe.
+        if (failure == null) {
+            String pid = decimal(controller, "parent"), start = (String)controller.get("start");
+            if (pid != null && Long.parseLong(pid) > 0 && Long.parseLong(pid) <= 2147483647L
+                    && pid.equals(Long.toString(Long.parseLong(pid)))
+                    && hex(start, 16) && !"0000000000000000".equals(start)) {
+                values.put("_process_pid", pid);
+                values.put("_process_start", start);
+            }
+            long age = 0;
+            if (legacy) {
+                values.put("_legacy_age", "1");
+                if (controllerFile.modified <= 0) failure = "!controller/age_unknown";
+                else if (wallClockMs < controllerFile.modified) failure = "!controller/future";
+                else age = wallClockMs - controllerFile.modified;
+            } else if (observation == null) {
+                failure = "!controller/clock_checking";
+            } else {
+                String clock = (String)observation.get(MenuProcessProbe.CLOCK_MS);
+                if (!MenuProcessProbe.decimalUint32(clock)) {
+                    failure = "!controller/clock_unavailable";
+                } else {
+                    age = (Long.parseLong(clock) - Long.parseLong(sample)) & 0xFFFFFFFFL;
+                    // Half-range ordering supports one wrap and rejects future or ambiguous samples.
+                    if (age >= 0x80000000L) failure = "!controller/future";
+                }
+            }
+            if (failure == null) {
+                values.put("service.projection.age", Long.toString(age));
+                if (age > CONTROLLER_MAX_AGE_MS) failure = "!controller/stale";
+            }
+        }
+        if (!values.containsKey("service.projection.age")) values.put("service.projection.age", failure);
+        if (failure != null) {
+            values.put("service.projection.health", failure);
+            String[] names = {"phase", "source", "generation", "blocks"};
+            for (int i = 0; i < names.length; ++i) values.put("service.projection." + names[i], failure);
+            // Preserve a structurally valid LAST snapshot when its only fault is age.
+            // The health/age rows explicitly mark it stale; this is not current readiness.
+            if (!"!controller/stale".equals(failure)) return values;
+        } else {
+            values.put("service.projection.health", legacy ? "legacy_file_recent" : "fresh");
+        }
         String generation = decimal(controller, "generation");
         put(values, "service.projection.phase", word(controller, "state"));
         put(values, "service.projection.generation", generation);
         put(values, "service.projection.blocks", decimal(controller, "blocks"));
 
-        Hashtable media = status(shm, "media.status", boot, 0);
-        if (generation != null && media != null && generation.equals(decimal(media, "leg"))) {
-            put(values, "service.projection.source", word(media, "source"));
-        }
+        Hashtable media = parseStatus(mediaFile.text);
+        String mediaFailure = problem("media", mediaFile, media);
+        if (mediaFailure == null && !boot.equals(media.get("boot"))) mediaFailure = "!media/other_boot";
+        if (mediaFailure == null && !generation.equals(decimal(media, "leg"))) mediaFailure = "!media/other_session";
+        String source = media == null ? null : word(media, "source");
+        if (mediaFailure == null && source == null) mediaFailure = "!media/malformed";
+        values.put("service.projection.source", mediaFailure == null ? source : mediaFailure);
         return values;
+    }
+
+    private static MenuInformation.FileRead readSnapshot(File directory, String name, int maximum) {
+        File file = new File(directory, name);
+        MenuInformation.FileRead result = MenuInformation.readFile(file, maximum);
+        // A writer may have replaced a short RAM record while it was being read. Retry once only.
+        return "changed-file".equals(result.status) ? MenuInformation.readFile(file, maximum) : result;
+    }
+
+    private static Hashtable parseStatus(String text) {
+        return text != null && text.endsWith(" end=1\n") ? fields(text) : null;
+    }
+
+    private static String problem(String file, MenuInformation.FileRead read, Hashtable parsed) {
+        if (read.status != null) return "!" + file + "/" + read.status.replace('-', '_');
+        if (read.text == null) return "!" + file + "/unreadable_file";
+        if ("boot".equals(file)) return null;
+        if (!read.text.endsWith(" end=1\n")) return "!" + file + "/incomplete";
+        return parsed == null ? "!" + file + "/malformed" : null;
     }
 
     private static Hashtable readFailure(File directory, String boot) {
@@ -64,18 +181,6 @@ final class MenuService {
         put(values, "service.failure.generation", decimal(newest, "origin_leg"));
         if (boot != null) values.put("service.failure.boot", boot.equals(newest.get("boot")) ? "current" : "previous");
         return values;
-    }
-
-    private static Hashtable status(File shm, String name, String boot, long maxAge) {
-        MenuInformation.FileRead snapshot = MenuInformation.readFile(new File(shm, "aa-permanent-native-" + name), 2049);
-        String text = snapshot.text;
-        if (text == null || !text.endsWith(" end=1\n")) return null;
-        if (maxAge > 0 && snapshot.modified > 0) {
-            long age = System.currentTimeMillis() - snapshot.modified;
-            if (age < 0 || age > maxAge) return null;
-        }
-        Hashtable fields = fields(text);
-        return fields != null && boot.equals(fields.get("boot")) ? fields : null;
     }
 
     private static Hashtable fault(String text) {

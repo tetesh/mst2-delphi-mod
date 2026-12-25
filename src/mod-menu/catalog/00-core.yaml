@@ -110,6 +110,11 @@
         "identity.skin_id",
         "value",
         "identity.skin_id"
+      ],
+      [
+        "identity.alps_part_number",
+        "value",
+        "identity.alps_part_number"
       ]
     ]
   },
@@ -143,6 +148,11 @@
   "service-projection": {
     "title": "page.service_projection",
     "items": [
+      ["service.projection.health", "value", "service.projection.health"],
+      ["service.projection.age", "value", "service.projection.age"],
+      ["service.projection.process", "value", "service.projection.process"],
+      ["service.projection.process_pid", "value", "service.projection.process_pid"],
+      ["service.projection.process_match", "value", "service.projection.process_match"],
       ["service.projection.phase", "value", "service.projection.phase"],
       ["service.projection.source", "value", "service.projection.source"],
       ["service.projection.generation", "value", "service.projection.generation"],

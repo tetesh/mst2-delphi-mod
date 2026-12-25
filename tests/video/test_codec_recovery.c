@@ -32,9 +32,11 @@ static uint64_t monotonic_ns(void)
 #if AID10_SPEED_LIMIT
 static unsigned speed_reads;
 
-unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
-                                  uint64_t now_ms, struct aa_ring_speed_cache *cache)
+unsigned aa_ring_speed_sign_read(const struct aa_ring *ring, uint32_t generation,
+                                 uint64_t now_ms, struct aa_ring_speed_cache *cache,
+                                 unsigned *red)
 {
+    *red = 0;
     if (lease_scenario)
         return 0;
     assert(ring == (const struct aa_ring *)&speed_reads && generation == 7 && now_ms && cache);

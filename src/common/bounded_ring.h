@@ -94,7 +94,10 @@ uint64_t aa_ring_recovery_read(const struct aa_ring *ring, uint32_t *phone_gener
 
 #if AID10_SPEED_LIMIT
 /* Optional input-ring metadata. One recognition worker publishes only fresh
- * positive readings. Two missing one-second samples expire the last reading. */
+ * positive readings. Two missing one-second samples expire the last reading.
+ * Red is the observed warning face (0 or 1). */
+void aa_ring_speed_sign_publish(struct aa_ring *ring, uint32_t generation,
+                                uint64_t captured_ms, unsigned kmh, unsigned red);
 void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
                                  uint64_t captured_ms, unsigned kmh);
 /* Private to one consumer. A busy read may reuse the last coherent sample
@@ -104,7 +107,12 @@ struct aa_ring_speed_cache {
     uint64_t captured_ms;
     uint32_t generation;
     unsigned kmh;
+    unsigned red;
 };
+/* Clear *red on missing, stale or revoked samples. */
+unsigned aa_ring_speed_sign_read(const struct aa_ring *ring, uint32_t generation,
+                                 uint64_t now_ms, struct aa_ring_speed_cache *cache,
+                                 unsigned *red);
 unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
                                   uint64_t now_ms, struct aa_ring_speed_cache *cache);
 #endif

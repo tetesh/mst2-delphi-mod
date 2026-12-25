@@ -58,11 +58,12 @@ public final class MenuInformationTest {
         eq("leftAligned", snapshot.value("settings.carplay.aid-12.maneuver_layout"), "CP12 custom layout");
         eq("true", snapshot.value("settings.carplay.aid-12.show_speed_limit"), "CP12 enabled speed limit");
         String[] keys = MenuInformation.keys();
-        eq(43, keys.length, "complete catalog");
+        eq(44, keys.length, "complete catalog");
         eq(keys.length, new HashSet<String>(Arrays.asList(keys)).size(), "unique catalog IDs");
         for (String key : keys) {
             chk(snapshot.detail(key) != null, "detail for " + key);
-            if (!key.equals("identity.factory_variant_id")) chk(snapshot.value(key) != null, "value for " + key);
+            if (!key.equals("identity.factory_variant_id") && !key.equals("identity.alps_part_number"))
+                chk(snapshot.value(key) != null, "value for " + key);
             if (key.startsWith("settings.")) chk(snapshot.detail(key).endsWith(" [configured]"), "configured status");
         }
         keys[0] = "changed";
@@ -81,6 +82,32 @@ public final class MenuInformationTest {
         eq(APPS, readText(apps), "apps bytes unchanged");
         eq(new HashSet<String>(Arrays.asList(before)), new HashSet<String>(Arrays.asList(root.list())),
                 "no files created or removed");
+
+        File alps = new File(root, "ALPS_PartNo");
+        String[][] modules = {{"4138", "0x102A"}, {"6682", "0x1A1A"}, {"65535", "0xFFFF"}, {"0", "0x0000"},
+                {"1", "0x0001"}, {" 4138\n", "0x102A"}};
+        for (String[] module : modules) {
+            write(alps, module[0]);
+            long modified = alps.lastModified();
+            MenuInformation.Snapshot moduleInfo = MenuInformation.read(settings, marker, apps, identity, alps);
+            eq(module[1], moduleInfo.value("identity.alps_part_number"), "decimal module PartNo");
+            eq("/persistence/phone/ALPS_PartNo [recorded-by-phoneserver]",
+                    moduleInfo.detail("identity.alps_part_number"), "module identifier source");
+            eq(module[0], readText(alps), "module identity is read-only");
+            eq(modified, alps.lastModified(), "module identity mtime unchanged");
+        }
+        String[] invalidModules = {"", "65536", "-1", "+4138", "0x102A", "4138 2", "1\0", "9999999999999999999999999999999999"};
+        for (String invalid : invalidModules) {
+            write(alps, invalid);
+            eq(null, MenuInformation.read(settings, marker, apps, identity, alps)
+                    .value("identity.alps_part_number"), "reject invalid module identifier");
+        }
+        eq(null, MenuInformation.read(settings, marker, apps, identity, absent)
+                .value("identity.alps_part_number"), "missing module identifier stays absent");
+        File alpsLink = new File(root, "alps-link");
+        Files.createSymbolicLink(alpsLink.toPath(), alps.toPath());
+        chk(MenuInformation.read(settings, marker, apps, identity, alpsLink)
+                .detail("identity.alps_part_number").endsWith(" [unsafe-file]"), "no module symlink traversal");
 
         File next = new File(root, "next");
         write(next, canonical.replace("active_video_profile=aid-12", "active_video_profile=aid-10")

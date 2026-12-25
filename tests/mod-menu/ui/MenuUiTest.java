@@ -88,6 +88,7 @@ import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Arrays;
+import java.util.zip.CRC32;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
 
@@ -336,7 +337,7 @@ public final class MenuUiTest {
                 substitute(FrameworkEventDispatcher.class, new InvocationHandler() {
                     public Object invoke(Object proxy, Method method, Object[] args) {
                         if ("invoke".equals(method.getName())) {
-                            pending.add((Runnable) args[0]);
+                            synchronized (pending) { pending.add((Runnable) args[0]); }
                         }
                         return null;
                     }
@@ -461,8 +462,13 @@ public final class MenuUiTest {
     }
 
     private static void flush() {
-        while (!pending.isEmpty()) {
-            ((Runnable) pending.remove(0)).run();
+        while (true) {
+            Runnable next;
+            synchronized (pending) {
+                if (pending.isEmpty()) return;
+                next = (Runnable) pending.remove(0);
+            }
+            next.run();
         }
     }
 
@@ -767,13 +773,33 @@ public final class MenuUiTest {
         }
     }
 
+    private static void awaitService(View root) throws IOException {
+        for (int attempt = 0; attempt < 250; ++attempt) {
+            flush();
+            if (named(root, "RefreshService").is_enabled()) return;
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException interrupted) {
+                throw new IOException("service observation interrupted");
+            }
+        }
+        throw new IOException("service observation did not finish");
+    }
+
+    private static void refreshService(View root) throws IOException {
+        awaitService(root);
+        click(root, "RefreshService");
+        awaitService(root);
+    }
+
     private static void serviceExercise(View root, boolean russian) throws IOException {
         click(root, "service");
         label(root, "ModMenuTitle", russian ? "Сервис" : "Service");
         click(root, MenuService.PROJECTION);
+        awaitService(root);
         String fixture = System.getProperty("menu.test.service");
         if (fixture == null) {
-            click(root, "RefreshService");
+            refreshService(root);
             click(root, "Back");
             click(root, MenuService.FAILURE);
             click(root, "Back");
@@ -792,7 +818,7 @@ public final class MenuUiTest {
         File[] targets = {boot, controller, media, earlyFault, laterFault};
         for (int i = 0; i < targets.length; ++i)
             verify(!targets[i].exists(), "service test requires an isolated guest: " + targets[i]);
-        label(root, "service.projection.phase", missing);
+        label(root, "service.projection.phase", russian ? "Загрузка ГУ: файл отсутствует" : "HU boot identity: file missing");
         verify(persistent.isDirectory() || persistent.mkdirs(), "isolated guest can stage persistent records");
         try {
             String[] sources = {"boot", "controller", "media", "recovery-0.txt", "recovery-1.txt"};
@@ -802,18 +828,36 @@ public final class MenuUiTest {
                 verify(records[i] != null, "stored fixture input " + sources[i]);
                 write(targets[i], records[i]);
             }
-            click(root, "RefreshService");
+            refreshService(root);
             label(root, "service.projection.phase", russian ? "Передача видео" : "Sending video");
             label(root, "service.projection.source", "CarPlay");
             label(root, "service.projection.generation", "2");
             label(root, "service.projection.blocks", "442");
+            label(root, "service.projection.health", russian ? "Недавнее время изменения файла статуса"
+                    : "Recent status file timestamp");
+
+            String current = (String)MenuProcessProbe.observe(null, null).get(MenuProcessProbe.CLOCK_MS);
+            verify(MenuProcessProbe.decimalUint32(current), "fixture requires the V2 helper clock");
+            int end = records[1].lastIndexOf(" end=1\n");
+            verify(end >= 0, "controller fixture has a complete record");
+            long oldSample = (Long.parseLong(current) - 10000) & 0xFFFFFFFFL;
+            write(controller, records[1].substring(0, end) + " sample_ms=" + oldSample
+                    + " loop_seq=1 end=1\n");
+            refreshService(root);
+            label(root, "service.projection.phase", russian ? "Передача видео" : "Sending video");
+            label(root, "service.projection.health", russian ? "Статус MOST: нет свежего обновления более 5 с"
+                    : "MOST status: no fresh update for over 5 s");
+            System.out.println("SERVICE_HMI_MONOTONIC_STALE_PASS locale=" + locale);
+            write(controller, records[1]);
+
             long now = System.currentTimeMillis();
             if (now > 20000 && controller.setLastModified(now - 15000)) {
                 long recorded = controller.lastModified();
                 // QNX can report a successful utime without changing SHM metadata.
                 if (recorded > 0 && now - recorded >= 10000) {
-                    click(root, "RefreshService");
-                    label(root, "service.projection.phase", missing);
+                    refreshService(root);
+                    label(root, "service.projection.phase", russian ? "Передача видео" : "Sending video");
+                    label(root, "service.projection.health", russian ? "Статус MOST: нет свежего обновления более 5 с" : "MOST status: no fresh update for over 5 s");
                     System.out.println("SERVICE_HMI_STALE_PASS");
                 }
                 verify(controller.setLastModified(System.currentTimeMillis()), "restore fixture timestamp");
@@ -823,16 +867,16 @@ public final class MenuUiTest {
             int leg = records[2].indexOf(" leg=2 ");
             verify(leg >= 0, "media fixture exposes the correlated leg");
             write(media, records[2].substring(0, leg + 5) + "3" + records[2].substring(leg + 6));
-            click(root, "RefreshService");
+            refreshService(root);
             label(root, "service.projection.phase", russian ? "Передача видео" : "Sending video");
-            label(root, "service.projection.source", missing);
+            label(root, "service.projection.source", russian ? "Источник видео: данные другого видеосеанса" : "Video source: record belongs to another video session");
             write(boot, "1234567890123456\n");
-            click(root, "RefreshService");
-            label(root, "service.projection.phase", missing);
+            refreshService(root);
+            label(root, "service.projection.phase", russian ? "Статус MOST: данные другой загрузки" : "MOST status: record belongs to another boot");
             write(boot, records[0]);
             write(controller, records[1].substring(0, records[1].length() - 3));
-            click(root, "RefreshService");
-            label(root, "service.projection.phase", missing);
+            refreshService(root);
+            label(root, "service.projection.phase", russian ? "Статус MOST: запись не завершена" : "MOST status: record incomplete");
             click(root, "Back");
 
             click(root, MenuService.FAILURE);
@@ -841,12 +885,27 @@ public final class MenuUiTest {
             label(root, "service.failure.boot", russian ? "Текущая загрузка" : "Current boot");
             String invalid = records[4].substring(0, records[4].length() - 2) + "1\n";
             write(laterFault, invalid);
-            click(root, "RefreshService");
+            refreshService(root);
             label(root, "service.failure.stage", russian ? "Открытие нового видеосеанса" : "Opening a new video session");
             label(root, "service.failure.boot", russian ? "Более ранняя загрузка" : "Earlier boot");
             write(earlyFault, "broken\n");
-            click(root, "RefreshService");
+            refreshService(root);
             label(root, "service.failure.reason", missing);
+            String startup = "MST2_RECOVERY_1\nseq=00000000000000ff\ncomponent=most-recovery boot="
+                    + records[0].trim() + " origin_leg=0 leg=0 origin_ms=1000 sampled_ms=1010\n"
+                    + "reason=startup_spawn origin_media=0 origin_control=20 last_media=0 last_control=20\n"
+                    + "stage=startup_retry tx_done=0 cleanup=0 disconnect_state=4294967295 disconnect_result=0\n";
+            CRC32 startupCrc = new CRC32();
+            for (int i = 0; i < startup.length(); ++i) startupCrc.update(startup.charAt(i));
+            String checksum = Long.toHexString(startupCrc.getValue());
+            while (checksum.length() < 8) checksum = "0" + checksum;
+            write(laterFault, startup + "crc32=" + checksum + "\n");
+            refreshService(root);
+            label(root, "service.failure.reason", russian ? "Не запущен видеоклиент" : "Could not launch video client");
+            label(root, "service.failure.stage", russian ? "Повторная попытка запуска" : "Retrying controller startup");
+            label(root, "service.failure.generation", "0");
+            label(root, "service.failure.boot", russian ? "Текущая загрузка" : "Current boot");
+            System.out.println("SERVICE_HMI_STARTUP_FAULT_PASS locale=" + locale);
             System.out.println("SERVICE_HMI_READ_PASS locale=" + locale);
         } finally {
             for (int i = 0; i < targets.length; ++i) targets[i].delete();
@@ -1224,12 +1283,16 @@ public final class MenuUiTest {
         click(root, "identity");
         label(root, "ModMenuTitle", russian ? "О головном устройстве" : "About the head unit");
         WidgetList identity = (WidgetList) named(root, "ModMenuRows");
-        verify(identity.get_itemCount() == 9 && identity.getItemHeight(8) == 71,
-                "long identification catalog has nine stock-height rows");
-        scrollToEnd(root, 8);
+        verify(identity.get_itemCount() == 10 && identity.getItemHeight(9) == 71,
+                "long identification catalog has ten stock-height rows");
+        scrollToEnd(root, 9);
         verifyRowSpacing(identity, "identity.hmi_version", "identity.skin_id");
         label(root, "identity.hmi_version", actualHmi != null ? actualHmi : russian ? "Нет данных" : "No data");
         label(root, "identity.skin_id", Integer.toString(TEST_SKIN));
+        verifyRowSpacing(identity, "identity.skin_id", "identity.alps_part_number");
+        String alpsPartNo = System.getProperty("menu.test.alps");
+        label(root, "identity.alps_part_number", alpsPartNo == null
+                ? (russian ? "Нет данных" : "No data") : alpsPartNo);
         for (int i = 0; i < 3 && identity.getFirstFullyVisibleIndex() > 0; i++) swipe(identity, false);
         verify(identity.getFirstFullyVisibleIndex() == 0, "long identification catalog scrolls back to the first row");
         click(root, "Back");

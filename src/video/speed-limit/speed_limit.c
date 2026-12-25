@@ -407,10 +407,12 @@ static int read_number(const struct speed_limit_nv12 *f, struct circle c, bool d
     return number;
 }
 
-static bool has_speed_widget(const struct speed_limit_nv12 *f, struct circle sign)
+static bool has_speed_widget(const struct speed_limit_nv12 *f, struct circle sign, bool *warning)
 {
     int red = 0;
     int center_light = 0;
+    int center_red = 0;
+    int outside_glyph_red = 0;
     int red_run_gap = 0;
     for (int i = 0; i < POINTS; ++i) {
         bool red_here = is_red(ring_pixel(f, sign, 0.74, i)) ||
@@ -419,11 +421,21 @@ static bool has_speed_widget(const struct speed_limit_nv12 *f, struct circle sig
         red += red_here;
         if (!red_here)
             red_run_gap |= 1 << i;
-        center_light += is_light(ring_pixel(f, sign, 0.63, i));
+        struct rgb center = ring_pixel(f, sign, 0.63, i);
+        center_light += is_light(center);
+        center_red += is_red(center);
+        /* These ten upper/lower sectors are at |dy| >= .545R, outside
+         * the number's .52R reading box. They distinguish red fill when
+         * wide white digits intersect the remaining palette samples. */
+        if ((i >= 4 && i <= 8) || (i >= 16 && i <= 20))
+            outside_glyph_red += is_red(center);
     }
     /* Reject two adjacent missing sectors, including across angle zero. */
     int next_gap = (red_run_gap >> 1) | ((red_run_gap & 1) << (POINTS - 1));
-    if (red < 21 || center_light < 16 || (red_run_gap & next_gap))
+    bool normal_face = center_light >= 16;
+    bool warning_face = center_red >= 16 ||
+        (center_red >= 12 && outside_glyph_red >= 9);
+    if (red < 21 || normal_face == warning_face || (red_run_gap & next_gap))
         return false;
 
     static const double offsets[] = {1.73, 1.90, 2.08};
@@ -440,15 +452,17 @@ static bool has_speed_widget(const struct speed_limit_nv12 *f, struct circle sig
             dark += is_dark(shade);
         }
         if ((light >= 19 || dark >= 19) &&
-            read_number(f, sibling, light > dark, 0, 299, 320) >= 0)
+            read_number(f, sibling, light > dark, 0, 299, 320) >= 0) {
+            *warning = warning_face;
             return true;
+        }
     }
     return false;
 }
 
-bool speed_limit_detect(const struct speed_limit_nv12 *f, int *kmh)
+bool speed_limit_detect_sign(const struct speed_limit_nv12 *f, int *kmh, bool *red)
 {
-    if (!kmh || !valid_frame(f))
+    if (!kmh || !red || !valid_frame(f))
         return false;
 
     int width = (int)(f->width / 2);
@@ -457,6 +471,7 @@ bool speed_limit_detect(const struct speed_limit_nv12 *f, int *kmh)
     uint8_t *mask = malloc(cells);
     uint32_t *queue = malloc((size_t)cells * sizeof(*queue));
     bool paired = false;
+    bool reading_red = false;
     int reading = -1;
     if (!mask || !queue)
         goto exit;
@@ -477,14 +492,16 @@ bool speed_limit_detect(const struct speed_limit_nv12 *f, int *kmh)
             continue;
 
         struct circle c = {b.left + b.right + 0.5, b.top + b.bottom + 0.5, shorter};
-        if (!has_speed_widget(f, c))
+        bool warning;
+        if (!has_speed_widget(f, c, &warning))
             continue;
         if (paired) {
             reading = -1;
             break;
         }
         paired = true;
-        reading = read_number(f, c, true, 5, 160, 280);
+        reading = read_number(f, c, !warning, 5, 160, 280);
+        reading_red = warning;
     }
 
 exit:
@@ -493,7 +510,14 @@ exit:
     if (reading < 0)
         return false;
     *kmh = reading;
+    *red = reading_red;
     return true;
+}
+
+bool speed_limit_detect(const struct speed_limit_nv12 *f, int *kmh)
+{
+    bool red;
+    return speed_limit_detect_sign(f, kmh, &red);
 }
 
 static void publish(struct speed_limit_reader *reader, int kmh)

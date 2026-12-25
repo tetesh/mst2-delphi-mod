@@ -9,6 +9,7 @@ int r14_direct_start(const char *bootstrap, const char *tables, const char *stat
 int r14_direct_accepting(void);
 #if AID10_SPEED_LIMIT
 uint32_t r14_direct_speed_generation(void);
+void r14_direct_speed_sign(unsigned kmh, unsigned red, uint64_t captured_ms, uint32_t generation);
 void r14_direct_speed_limit(unsigned kmh, uint64_t captured_ms, uint32_t generation);
 #endif
 /* Stable after successful initialization. Same validated epoch as the ring. */

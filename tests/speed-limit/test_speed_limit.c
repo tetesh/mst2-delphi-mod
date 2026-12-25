@@ -97,6 +97,39 @@ static void widget(struct fixture *f, int x, int y, int current, int limit, bool
     number(f, x, y, limit, 24);
 }
 
+static void warning_disc(struct fixture *f, int x, int y, int limit)
+{
+    disc(f, x, y, RADIUS, 0, 82);
+    if (limit >= 0)
+        number(f, x, y, limit, 231);
+
+    /* Average red and neutral chroma over each NV12 cell, including glyph edges. */
+    for (int cy = (y - RADIUS) & ~1; cy <= y + RADIUS; cy += 2) {
+        for (int cx = (x - RADIUS) & ~1; cx <= x + RADIUS; cx += 2) {
+            unsigned red = 0;
+            for (int dy = 0; dy < 2; ++dy) {
+                for (int dx = 0; dx < 2; ++dx) {
+                    int sx = cx + dx - x;
+                    int sy = cy + dy - y;
+                    if (sx * sx + sy * sy <= RADIUS * RADIUS &&
+                        f->y[(cy + dy) * STRIDE + cx + dx] == 82)
+                        ++red;
+                }
+            }
+            f->uv[cy / 2 * STRIDE + cx] = (uint8_t)((90 * red + 128 * (4 - red)) / 4);
+            f->uv[cy / 2 * STRIDE + cx + 1] = (uint8_t)((240 * red + 128 * (4 - red)) / 4);
+        }
+    }
+}
+
+static void warning_widget(struct fixture *f, int x, int y, int current, int limit, bool day)
+{
+    int sibling = x - 58;
+    disc(f, sibling, y, RADIUS, 0, day ? 232 : 29);
+    number(f, sibling, y, current, day ? 24 : 231);
+    warning_disc(f, x, y, limit);
+}
+
 static void expect_read(const struct fixture *f, int expected)
 {
     struct speed_limit_nv12 input = frame(f);
@@ -112,6 +145,10 @@ static void expect_read(const struct fixture *f, int expected)
 static void test_recognition(void)
 {
     struct fixture f;
+
+    reset_fixture(&f);
+    warning_widget(&f, 282, 91, 83, 80, false);
+    expect_read(&f, 80);
 
     reset_fixture(&f);
     widget(&f, 104, 35, 11, 80, false);
@@ -153,6 +190,86 @@ static void test_recognition(void)
     input = frame(&f);
     input.width -= 1;
     assert(!speed_limit_detect(&input, &value));
+}
+
+static void expect_sign(const struct fixture *f, int expected, bool expected_red)
+{
+    struct speed_limit_nv12 input = frame(f);
+    int reading = -1;
+    bool red = !expected_red;
+    expect_read(f, expected);
+    if (expected) {
+        assert(speed_limit_detect_sign(&input, &reading, &red));
+        assert(reading == expected && red == expected_red);
+    } else {
+        assert(!speed_limit_detect_sign(&input, &reading, &red));
+        assert(reading == -1 && red == !expected_red);
+    }
+}
+
+static void test_warning(void)
+{
+    struct fixture f;
+
+    /* Color follows the app's sign even when the adjacent number suggests
+     * otherwise. Exercise all three states for the same limit and location. */
+    reset_fixture(&f);
+    widget(&f, 282, 91, 83, 80, false);
+    expect_sign(&f, 80, false);
+    reset_fixture(&f);
+    warning_widget(&f, 282, 91, 73, 80, false);
+    expect_sign(&f, 80, true);
+    reset_fixture(&f);
+    widget(&f, 282, 91, 84, 80, false);
+    expect_sign(&f, 80, false);
+
+    reset_fixture(&f);
+    warning_widget(&f, 360, 221, 35, 60, true);
+    expect_sign(&f, 60, true);
+    reset_fixture(&f);
+    warning_widget(&f, 215, 136, 8, 110, false);
+    expect_sign(&f, 110, true);
+
+    /* A three-digit glyph can cross the palette sample circle. NV12
+     * chroma and circle-center parity must not turn it into a missing sign. */
+    static const int wide_limits[] = {100, 120, 130, 150, 160};
+    for (unsigned i = 0; i < sizeof(wide_limits) / sizeof(*wide_limits); ++i) {
+        for (int y = 90; y <= 91; ++y) {
+            for (int day = 0; day <= 1; ++day) {
+                reset_fixture(&f);
+                warning_widget(&f, 283, y, 11, wide_limits[i], day != 0);
+                expect_sign(&f, wide_limits[i], true);
+            }
+        }
+    }
+
+    /* A red disc without the adjacent current-speed widget is irrelevant. */
+    reset_fixture(&f);
+    warning_disc(&f, 282, 91, 80);
+    expect_sign(&f, 0, false);
+
+    /* A paired red disc still needs legible white digits in range. */
+    reset_fixture(&f);
+    warning_widget(&f, 282, 91, 11, -1, false);
+    expect_sign(&f, 0, false);
+    number(&f, 282, 91, 80, 24);
+    expect_sign(&f, 0, false);
+    reset_fixture(&f);
+    warning_widget(&f, 282, 91, 11, 170, false);
+    expect_sign(&f, 0, false);
+
+    /* Two paired widgets are ambiguous even if both show the same number. */
+    reset_fixture(&f);
+    warning_widget(&f, 360, 221, 35, 80, true);
+    widget(&f, 105, 37, 11, 80, false);
+    expect_sign(&f, 0, false);
+
+    /* Preserve the red-sector continuity check for the filled face. */
+    reset_fixture(&f);
+    warning_widget(&f, 282, 91, 11, 80, false);
+    for (int y = 30; y <= 36; ++y)
+        memset(&f.uv[y * STRIDE + 270], 128, 24);
+    expect_sign(&f, 0, false);
 }
 
 static void record(void *context, int kmh)
@@ -299,6 +416,7 @@ static void test_raw_frame(const char *arg_width, const char *arg_height,
 int main(int argc, char **argv)
 {
     test_recognition();
+    test_warning();
     test_reader();
     assert((argc - 1) % 4 == 0);
     for (int i = 1; i < argc; i += 4)

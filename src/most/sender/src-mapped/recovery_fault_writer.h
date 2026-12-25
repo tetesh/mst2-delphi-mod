@@ -12,7 +12,25 @@ enum recovery_fault_stage {
     REC_FAULT_NEGOTIATING,
     REC_FAULT_WAIT_SOURCE,
     REC_FAULT_SLATE,
-    REC_FAULT_MAP
+    REC_FAULT_MAP,
+    REC_FAULT_STARTUP_RETRY,
+    REC_FAULT_STARTUP_READY,
+    REC_FAULT_STARTUP_BLOCKED
+};
+
+/* Distinct from existing client-side control reasons (1..12). */
+enum recovery_startup_reason {
+    REC_CONTROL_IO_UNAVAILABLE = 13,
+    REC_STARTUP_CONTROL_PAGE,
+    REC_STARTUP_FOCUS_PAGE,
+    REC_STARTUP_TX_EXECUTOR,
+    REC_STARTUP_SESSION,
+    REC_STARTUP_CM_SETUP,
+    REC_STARTUP_SPAWN_INTENT,
+    REC_STARTUP_SPAWN,
+    REC_STARTUP_CLOCK,
+    REC_STARTUP_AUTHORITY,
+    REC_STARTUP_CM_REFUSED,
 };
 
 enum recovery_clean_result {

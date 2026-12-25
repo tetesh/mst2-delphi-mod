@@ -461,6 +461,17 @@ static int perm_cleanup_route(void) {
            command.generation == perm_generation &&
            (command.state & AA_PERM_ROUTE) && aa_perm_drain_proven(command.state);
 }
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+static int perm_cancel_route(void) {
+    struct aa_perm_value command;
+    return perm_enabled && !perm_orphan && perm_drained &&
+           perm_command(&command) == AA_PERM_ALLOW &&
+           command.generation == perm_generation &&
+           (command.state & ~AA_PERM_SHUTDOWN) ==
+               (AA_PERM_ROUTE | AA_PERM_REVOKE | AA_PERM_TXDONE | AA_PERM_CANCEL_OWN) &&
+           aa_perm_get(&perm_control.page->tx_drained_generation) == perm_generation;
+}
+#endif
 static int tx_is_done(void) {
     if (!perm_enabled) return file_exists(F_TXDONE);
     struct aa_perm_value command;
@@ -1863,6 +1874,9 @@ static void release_connection(void) {
          * same single cleanup step and its reachability gate. */
         if (!d6_parked[D6_CONNECT].active && !d6_parked[D6_DISCONNECT].active) {
             d6_close_required = perm_d6_unsettled = 1;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+            if (perm_cancel_route()) return;
+#endif
             d6_cleanup_close_step();
         }
         return;

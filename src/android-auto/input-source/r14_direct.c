@@ -921,12 +921,17 @@ uint32_t r14_direct_speed_generation(void)
     return r14_focus_load(&core.generation);
 }
 
-void r14_direct_speed_limit(unsigned kmh, uint64_t captured_ms, uint32_t generation)
+void r14_direct_speed_sign(unsigned kmh, unsigned red, uint64_t captured_ms, uint32_t generation)
 {
     if (generation && r14_direct_speed_generation() == generation) {
         struct aa_ring *ring = __atomic_load_n(&speed_ring, __ATOMIC_ACQUIRE);
-        aa_ring_speed_limit_publish(ring, generation, captured_ms, kmh);
+        aa_ring_speed_sign_publish(ring, generation, captured_ms, kmh, red);
     }
+}
+
+void r14_direct_speed_limit(unsigned kmh, uint64_t captured_ms, uint32_t generation)
+{
+    r14_direct_speed_sign(kmh, 0, captured_ms, generation);
 }
 #endif
 

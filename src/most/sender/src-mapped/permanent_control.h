@@ -25,7 +25,8 @@
 #define AA_PERM_TICK_MS 100u
 #define AA_PERM_DETAIL_OPT_OUT UINT32_C(0x80000000)
 #define AA_PERM_DETAIL_RETIRE_OK UINT32_C(0x40000000)
-#define AA_PERM_DETAIL_FLAGS (AA_PERM_DETAIL_OPT_OUT | AA_PERM_DETAIL_RETIRE_OK)
+#define AA_PERM_DETAIL_CANCELLED UINT32_C(0x20000000)
+#define AA_PERM_DETAIL_FLAGS (AA_PERM_DETAIL_OPT_OUT | AA_PERM_DETAIL_RETIRE_OK | AA_PERM_DETAIL_CANCELLED)
 
 /* Parent is the sole writer of command. Child is the sole writer of reply.
  * Both halves use aligned 32-bit atomic words and independently validated
@@ -37,7 +38,10 @@ enum aa_perm_flags {
     AA_PERM_TXDONE = 1u << 2,
     AA_PERM_SHUTDOWN = 1u << 3,
     AA_PERM_TX_UNKNOWN = 1u << 4,
-    AA_PERM_RETIRE = 1u << 5
+    AA_PERM_RETIRE = 1u << 5,
+    /* Release-only request after cancellation and confirmed local TX drain.
+     * This never acknowledges an old remote method or authorizes video. */
+    AA_PERM_CANCEL_OWN = 1u << 6
 };
 enum aa_perm_phase {
     AA_PERM_WAIT = 0,
@@ -199,6 +203,12 @@ int aa_perm_create(struct aa_perm_mapping *, const char *, uint64_t, uint32_t);
 int aa_perm_join(struct aa_perm_mapping *, const char *, uint64_t, uint32_t);
 void aa_perm_close(struct aa_perm_mapping *, const char *);
 int aa_perm_release_name(struct aa_perm_mapping *, const char *);
+enum aa_perm_disable_state {
+    AA_PERM_DISABLE_UNKNOWN = -1,
+    AA_PERM_DISABLE_ABSENT = 0,
+    AA_PERM_DISABLE_PRESENT = 1,
+};
+enum aa_perm_disable_state aa_perm_disable_check(const char *, int *error);
 int aa_perm_disable_requested(const char *);
 int aa_perm_arm_ready(const char *);
 int aa_perm_publish_started(const char *path, const void *bytes, size_t length);

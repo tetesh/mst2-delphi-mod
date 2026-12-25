@@ -17,7 +17,8 @@ struct aa_ring {
     uint32_t recovery_sequence, recovery_output, recovery_phone;
     uint32_t recovery_lo, recovery_hi;
 #if AID10_SPEED_LIMIT
-    /* Fits the existing producer cache line. Other builds keep the same ABI. */
+    /* Fits the existing producer cache line. speed_kmh uses low 8 bits for
+     * km/h, bit 8 for red, remaining bits reserved. Other builds keep the ABI. */
     uint32_t speed_sequence, speed_generation, speed_kmh, speed_time_lo, speed_time_hi;
 #else
     uint32_t speed_reserved[5];
@@ -45,7 +46,8 @@ _Static_assert(offsetof(struct aa_ring, connection) == 68, "connection belongs i
 _Static_assert(offsetof(struct aa_ring, recovery_sequence) == 72,
                "keep the output recovery mailbox at its original offset");
 #if AID10_SPEED_LIMIT
-_Static_assert(offsetof(struct aa_ring, speed_sequence) == 92,
+_Static_assert(offsetof(struct aa_ring, speed_sequence) == 92 &&
+               offsetof(struct aa_ring, speed_kmh) == 100,
                "speed metadata must not overlap the recovery mailbox");
 #endif
 _Static_assert(offsetof(struct aa_ring, connection_witness) == 112 &&
@@ -153,10 +155,10 @@ static int speed_generation_active(const struct aa_ring *ring, uint32_t generati
            __atomic_load_n(&ring->cancelled_generation, __ATOMIC_SEQ_CST) < generation;
 }
 
-void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
-                                 uint64_t captured_ms, unsigned kmh)
+void aa_ring_speed_sign_publish(struct aa_ring *ring, uint32_t generation,
+                                uint64_t captured_ms, unsigned kmh, unsigned red)
 {
-    if (kmh < 5u || kmh > 160u || !speed_generation_active(ring, generation))
+    if (kmh < 5u || kmh > 160u || red > 1u || !speed_generation_active(ring, generation))
         return;
     uint32_t sequence = __atomic_load_n(&ring->speed_sequence, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->speed_sequence, sequence + 1u, __ATOMIC_SEQ_CST);
@@ -164,13 +166,21 @@ void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
     __atomic_store_n(&ring->speed_generation, generation, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->speed_time_lo, (uint32_t)captured_ms, __ATOMIC_RELAXED);
     __atomic_store_n(&ring->speed_time_hi, (uint32_t)(captured_ms >> 32), __ATOMIC_RELAXED);
-    __atomic_store_n(&ring->speed_kmh, kmh, __ATOMIC_RELAXED);
+    __atomic_store_n(&ring->speed_kmh, kmh | (red << 8), __ATOMIC_RELAXED);
     __atomic_store_n(&ring->speed_sequence, sequence + 2u, __ATOMIC_RELEASE);
 }
 
-unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
-                                  uint64_t now_ms, struct aa_ring_speed_cache *cache)
+void aa_ring_speed_limit_publish(struct aa_ring *ring, uint32_t generation,
+                                 uint64_t captured_ms, unsigned kmh)
 {
+    aa_ring_speed_sign_publish(ring, generation, captured_ms, kmh, 0);
+}
+
+unsigned aa_ring_speed_sign_read(const struct aa_ring *ring, uint32_t generation,
+                                 uint64_t now_ms, struct aa_ring_speed_cache *cache,
+                                 unsigned *red)
+{
+    *red = 0;
     if (!ring || !generation)
         goto clear;
     uint32_t sequence = __atomic_load_n(&ring->speed_sequence, __ATOMIC_ACQUIRE);
@@ -179,25 +189,35 @@ unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generatio
     uint32_t owner = __atomic_load_n(&ring->speed_generation, __ATOMIC_RELAXED);
     uint32_t lo = __atomic_load_n(&ring->speed_time_lo, __ATOMIC_RELAXED);
     uint32_t hi = __atomic_load_n(&ring->speed_time_hi, __ATOMIC_RELAXED);
-    unsigned kmh = __atomic_load_n(&ring->speed_kmh, __ATOMIC_RELAXED);
+    unsigned sign = __atomic_load_n(&ring->speed_kmh, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (sequence != __atomic_load_n(&ring->speed_sequence, __ATOMIC_ACQUIRE))
         goto cached;
     uint64_t captured_ms = ((uint64_t)hi << 32) | lo;
-    if (owner != generation || kmh < 5u || kmh > 160u)
+    unsigned kmh = sign & 0xffu;
+    if (owner != generation || (sign & ~0x1ffu) || kmh < 5u || kmh > 160u)
         goto clear;
     /* Publication may have happened after the consumer sampled its clock. */
     if (captured_ms > now_ms)
         goto cached;
-    *cache = (struct aa_ring_speed_cache){ring, captured_ms, generation, kmh};
+    *cache = (struct aa_ring_speed_cache){ring, captured_ms, generation, kmh, sign >> 8};
 cached:
     if (cache->ring == ring && cache->generation == generation &&
         cache->captured_ms <= now_ms && now_ms - cache->captured_ms < 2000u &&
-        speed_generation_active(ring, generation))
+        speed_generation_active(ring, generation)) {
+        *red = cache->red;
         return cache->kmh;
+    }
 clear:
     *cache = (struct aa_ring_speed_cache){0};
     return 0;
+}
+
+unsigned aa_ring_speed_limit_read(const struct aa_ring *ring, uint32_t generation,
+                                  uint64_t now_ms, struct aa_ring_speed_cache *cache)
+{
+    unsigned red;
+    return aa_ring_speed_sign_read(ring, generation, now_ms, cache, &red);
 }
 #endif
 

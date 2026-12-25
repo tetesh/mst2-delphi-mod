@@ -5,6 +5,8 @@
 
 /* TX_ENTERED means the worker owns the job. Its final fence can still
  * withhold the lower call. Only a result establishes actual submission. */
+#define AA_TX_RESOURCES 1
+enum tx_operation { TX_MEDIA, TX_OPEN, TX_CLOSE };
 enum tx_job_state { TX_IDLE, TX_QUEUED, TX_ENTERED, TX_COMPLETE };
 
 struct tx_timing {
@@ -23,6 +25,7 @@ struct tx_priority {
 int tx_priority_raise(int delta, struct tx_priority *out);
 
 struct tx_job {
+    enum tx_operation operation;
     uint32_t generation, id, view_epoch;
     int fd;
     int result;
@@ -30,6 +33,9 @@ struct tx_job {
     struct aa_perm_tx_fence fence;
     struct tx_timing timing;
 };
+/* For TX_OPEN, bytes=NULL: return 1 only when the resource entry fence
+ * permits open now; otherwise return AA_PERM_TX_CANCELLED (no lower entry).
+ * TX_CLOSE never invokes the forward-admission callback. */
 typedef int (*tx_driver_call)(struct tx_job *, const void *);
 typedef uint64_t (*tx_timing_clock)(void);
 
@@ -38,6 +44,11 @@ struct tx_executor *tx_executor_start(tx_driver_call driver, tx_timing_clock clo
 int tx_executor_submit(struct tx_executor *, uint32_t generation, uint32_t id,
                        uint32_t view_epoch, int fd, const void *bytes, unsigned short size,
                        const struct aa_perm_tx_fence *, uint32_t timing_epoch);
+/* Resource calls share the one executor and its ownership fence. OPEN results
+ * transfer one FD to the controller; CLOSE returns fd=-1 only on success. */
+int tx_executor_submit_resource(struct tx_executor *, enum tx_operation operation,
+                                uint32_t generation, uint32_t id, int fd,
+                                const struct aa_perm_tx_fence *entry);
 int tx_executor_collect(struct tx_executor *, struct tx_job *);
 /* Controller only. Return zero on completion or timeout; the result is collected separately. */
 int tx_executor_wait(struct tx_executor *, unsigned timeout_ms);

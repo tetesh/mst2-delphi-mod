@@ -4,6 +4,8 @@
 #endif
 #include "tx_executor.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
@@ -82,12 +84,25 @@ static void *tx_loop(void *context)
         pthread_mutex_unlock(&executor->lock);
         if (job.timing.epoch)
             job.timing.entered_ns = executor->clock();
-        int result = executor->driver(&job, executor->bytes);
+        int result;
+        if (job.operation==TX_OPEN) {
+            /* OPEN can block too. Recheck its current control generation
+             * at actual worker entry; CLOSE retains teardown authority. */
+            result=executor->driver(&job,NULL);
+            if (result==1) {
+                job.fd=open("/dev/transport_server/spawn/isoTX",O_WRONLY|O_NONBLOCK);
+                result=job.fd<0?-errno:0;
+            } else job.fd=-1;
+        } else if (job.operation==TX_CLOSE) {
+            int rc=close(job.fd);
+            result=rc<0?-errno:0;
+            if (!rc) job.fd=-1;
+        } else result = executor->driver(&job, executor->bytes);
         if (executor->clock && (job.timing.epoch || (result == 1 && job.fence.record_accepted_aa)))
             job.timing.returned_ns = executor->clock();
         pthread_mutex_lock(&executor->lock);
+        executor->job=job;
         executor->job.result = result;
-        executor->job.timing = job.timing;
         executor->state = TX_COMPLETE;
         pthread_cond_signal(&executor->ready);
     }
@@ -159,6 +174,22 @@ int tx_executor_submit(struct tx_executor *executor, uint32_t generation,
     return queued;
 }
 
+int tx_executor_submit_resource(struct tx_executor *executor,enum tx_operation operation,
+                                uint32_t generation,uint32_t id,int fd,const struct aa_perm_tx_fence *entry)
+{
+    if (!executor || !generation || !id ||
+        (operation!=TX_OPEN && operation!=TX_CLOSE) || (operation==TX_CLOSE && fd<0)) return 0;
+    if (pthread_mutex_trylock(&executor->lock)!=0) return 0;
+    int queued=!executor->stopping && executor->state==TX_IDLE;
+    if (queued) {
+        executor->job=(struct tx_job){.operation=operation,.generation=generation,.id=id,.fd=fd};
+        if (entry) executor->job.fence=*entry;
+        executor->state=TX_QUEUED;
+        pthread_cond_signal(&executor->ready);
+    }
+    pthread_mutex_unlock(&executor->lock);return queued;
+}
+
 int tx_executor_collect(struct tx_executor *executor, struct tx_job *output)
 {
     if (!executor) return 0;
@@ -212,7 +243,7 @@ void tx_executor_cancel_queued(struct tx_executor *executor)
 {
     if (!executor) return;
     pthread_mutex_lock(&executor->lock);
-    if (executor->state == TX_QUEUED) {
+    if (executor->state == TX_QUEUED && executor->job.operation!=TX_CLOSE) {
         executor->job.result = AA_PERM_TX_CANCELLED;
         executor->state = TX_COMPLETE;
         pthread_cond_signal(&executor->ready);

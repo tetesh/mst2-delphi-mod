@@ -26,8 +26,11 @@ struct speed_limit_nv12 {
  * Search the whole visible NV12 frame for one recognizable widget.
  * Recognize the Yandex Maps layout from the red limit sign and the adjacent
  * current-speed display. The caller supplies the primary AA frame in metric
- * mode. kmh is written on success.
+ * mode. Write kmh and red on success. Red denotes the app's filled warning
+ * sign, not an overspeed value calculated from the adjacent display.
  */
+bool speed_limit_detect_sign(const struct speed_limit_nv12 *frame, int *kmh, bool *red);
+/* Number-only compatibility entry point. */
 bool speed_limit_detect(const struct speed_limit_nv12 *frame, int *kmh);
 
 enum speed_limit_source {

@@ -26,6 +26,7 @@ struct speed_sign {
     struct speed_sign_span spans[2][SPEED_SIGN_SIZE];
     struct speed_sign_surface surface;
     unsigned cached_kmh;
+    unsigned cached_red;
     int applied;
 };
 
@@ -33,9 +34,15 @@ struct speed_sign {
  * the first U and V samples in the interleaved plane. Restore before reuse. */
 void speed_sign_apply(struct speed_sign *sign, const struct speed_sign_surface *surface,
                       unsigned kmh);
+/* red=1 mirrors a recognized red app sign with white digits. It is not
+ * calculated from vehicle speed. Other values are rejected. */
+void speed_sign_apply_state(struct speed_sign *sign, const struct speed_sign_surface *surface,
+                            unsigned kmh, unsigned red);
 void speed_sign_restore(struct speed_sign *sign);
 /* Draw on an input buffer that will be fully overwritten before reuse. */
 void speed_sign_bake(struct speed_sign *sign, const struct speed_sign_surface *surface,
                      unsigned kmh);
+void speed_sign_bake_state(struct speed_sign *sign, const struct speed_sign_surface *surface,
+                           unsigned kmh, unsigned red);
 
 #endif

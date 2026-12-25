@@ -121,6 +121,15 @@ static unsigned ns_cm_seen,ns_cm_err,ns_cm03_sent,ns_hmi_ready;
  * for a real socket, the Deallocate Ack waits for an actual release. */
 static struct source_ctrl ns_ctrl;
 static unsigned ns_ctrl_init_done;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+static int ns_owner_cancel_pending(void);
+static int ns_owner_cancel_lease_reply(unsigned,const U8 *,unsigned);
+#endif
+static unsigned ns_bridge_retired;
+static void ns_retire_bridge(void){
+ if(navram_retire())ns_bridge_retired=1;
+}
+
 static unsigned ns_send_burst(U8*outs,size_t lens[SOURCE_REPLY_MAX],unsigned k,unsigned cd_completion){
  size_t off=0;unsigned sent=0;
  for(unsigned i=0;i<k;i++){
@@ -143,6 +152,9 @@ static unsigned ns_send_burst(U8*outs,size_t lens[SOURCE_REPLY_MAX],unsigned k,u
  * — the pending record never outlives the session, never fabricates a
  * socket. A late grant still resolves + releases via the cleanup leg. */
 static void ns_source_tick(void){
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ if(ns_owner_cancel_pending())return;
+#endif
  if(perm_enabled&&((uint32_t)getppid()!=perm_parent ||
                    (perm_cleanup_only&&!perm_cleanup_route())))return;
  if(!ns_ctrl_init_done){source_ctrl_init(&ns_ctrl);ns_ctrl_init_done=1;}
@@ -171,7 +183,7 @@ static void ns_source_tick(void){
 }
 static void ns_serve(const U8*packet,unsigned n){
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
- if(ns_owner_raw_deallocate(packet,n))return;
+ if(ns_owner_cancel_pending()||ns_owner_raw_deallocate(packet,n))return;
 #endif
  if(perm_enabled&&(uint32_t)getppid()!=perm_parent)return;
  if(!ns_ctrl_init_done){source_ctrl_init(&ns_ctrl);ns_ctrl_init_done=1;}
@@ -253,6 +265,7 @@ static enum nav_event ns_lease_recv(unsigned src,const U8*p,unsigned n){
  }
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
  if(!ns_owner_allocator_reply(p,n))return NAV_IGNORE;
+ if(ns_owner_cancel_lease_reply(src,p,n))return NAV_IGNORE;
 #endif
  enum nav_event e=nav_lease_receive(&ns_lease,src,p,n);
  if(ns_lease.state==NAV_OWNED)ns_ever_owned=1;
@@ -291,7 +304,7 @@ static unsigned navsd_leg_remaining_ms(void){
 static void navsd_cleanup_mode(void){
  ns_d6_cleanup=1;
  if(perm_enabled)perm_cleanup_only=1;
- navram_retire();
+ ns_retire_bridge();
 }
 static void navsd_cleanup_begin(void){
  navsd_cleanup_mode();
@@ -330,6 +343,9 @@ static int navsd_map_wait_allowed(void){
 }
 static void navsd_service_message(unsigned source,const U8*p,unsigned n){
  if(source!=34)return;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ if(ns_owner.cancelled)return;
+#endif
  ns_trace(ns_trace_bnd(p),TRC_IN,p,n,0);
  if(perm_cleanup_only){
   ns_lease_recv(source,p,n);
@@ -429,6 +445,9 @@ static int ns_send(unsigned fn,unsigned op,const U8*payload,unsigned n){
  * tracker so late completions are never dropped (R1-2/R1-5a). */
 static void ns_poll(unsigned slice,struct ns_ev*o){
  o->reg_fb=0;o->reg_status=0;o->lease=NAV_IGNORE;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ if(ns_owner.cancelled){g.sal_recv(slice);return;}
+#endif
  if(!perm_cleanup_only)navram_poll();
 #if defined(NAV_FULL_IMAGE)
  else if(perm_enabled)d6_recheck_old_map();
@@ -532,6 +551,9 @@ static enum nav_event ns_wait_lease_ms(unsigned ms,int abortable){
  unsigned start=now_ms();
  for(;;){struct ns_ev e;ns_poll(100,&e);
   if(e.lease!=NAV_IGNORE)return e.lease;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if(ns_owner.epoch&&perm_cancel_route())return NAV_IGNORE;
+#endif
   if(g_clock_bad||now_ms()-start>=ms)return NAV_IGNORE;
   if(ns_abort_seen()){
    if((int32_t)(now_ms()-ns_cleanup_end)>=0)return NAV_IGNORE;
@@ -638,8 +660,11 @@ static int ns_send_release(void){
 /* release-if-owned, bounded; returns final lease state */
 static enum nav_lease_state ns_release(unsigned wait_ms,unsigned late_ms){
  if(perm_enabled)perm_cleanup_only=1;
- navram_retire();
+ ns_retire_bridge();
  if(perm_enabled)perm_wait_tx();
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ if(ns_owner.epoch&&perm_cancel_route())return ns_lease.state;
+#endif
  if(!ns_send_release()&&ns_lease.state!=NAV_RELEASING&&ns_lease.state!=NAV_RELEASE_UNCERTAIN)
   return ns_lease.state;
  /* an inbound Deallocate may already have the release in flight —
@@ -723,6 +748,7 @@ static void ns_reset_session(void){
  /* A new session is entered only after cleanup_pending is false. */
  if(nav_cm_quiet(&ns_cm_lifecycle))ns_cm_lifecycle=(struct nav_cm_lifecycle){0};
  ns_pending_registration=0;
+ ns_bridge_retired=0;
  ns_cd_sent=ns_f0_sent=ns_cm_sent=0;
  ns_ever_owned=ns_released=0;ns_cm_accepted=0;
  ns_source_replies=ns_source_failures=ns_source_unknown=0;
@@ -1260,6 +1286,103 @@ static int navsd_parked_exit(enum aa_perm_phase phase, unsigned generation){
               (nr_selection_withdrawn ? AA_PERM_DETAIL_OPT_OUT : 0));
  return 1;
 }
+
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+/* The old graph is still the CM owner. A normal stock Remove can start
+ * under its exact cancellation permission even with D6 still awaiting a
+ * terminal. The immutable CM request stays in the cancellation lane. */
+static void navsd_cancel_remove(void){
+ if(ns_owner.cancelled||!ns_owner_cancel_pending()||
+    ns_owner.cancel_request.field[CMOC_F_CM_PHASE]!=NAV_CM_LIVE||!perm_cancel_route())return;
+ U8 frame[29];
+ size_t n=nav_cm_remove(&ns_cm_lifecycle,frame,sizeof frame);
+ if(!n)return;
+ int rc=ns_mutating_send(34,7,1435,frame,(U)n);
+ ns_trace(TRC_BND_CM,TRC_OUT,frame,(unsigned)n,rc==1?0:1);
+ slog("CM_CANCEL_REMOVE_SUBMITTED",ns_cm_lifecycle.remove_tag,"rc",rc);
+}
+
+/* Only the current CM cancellation permission can bypass the old D6
+ * reply gate. An uncertain F0B submission still consumes the one attempt. */
+static void navsd_cancel_release(void){
+ if(ns_owner.cancelled||!ns_owner_cancel_pending()||!perm_cancel_route()||
+    !ns_owner_no_submission(MUT_RELEASE))return;
+ struct nav_lease *lease=ns_owner.cancel_lease.width ? &ns_owner.cancel_lease : &ns_lease;
+ U8 frame[40];
+ size_t n=nav_release_frame(lease,frame,sizeof frame);
+ if(!n)return;
+ int rc=ns_mutating_send(34,7,1435,frame,(U)n);
+ ns_trace(ns_trace_bnd(frame),TRC_OUT,frame,(unsigned)n,rc==1?0:1);
+ slog("CM_CANCEL_RELEASE_SUBMITTED",lease->handle,"rc",rc);
+}
+
+/* F01 is ordered on the retained SAL context. An uncertain submission
+ * cannot be replayed. A route gap before a submission permits its first
+ * attempt when the exact old route returns. */
+static int navsd_cancel_unregister(unsigned slot,const U8 *payload){
+ if(!perm_cleanup_route())return 0;
+ const struct release_lane *lane=&perm_control.page->mutation[slot];
+ struct release_record old;
+ if(aa_perm_get(&lane->sequence)){
+  if(!release_read(lane,&old)||old.generation>perm_generation)return 0;
+  if(old.generation==perm_generation){
+   unsigned tag=(unsigned)payload[0]<<16|(unsigned)payload[1]<<8|payload[2];
+   if(old.context!=g_ctx||old.function!=0xf01||old.tag!=tag)return 0;
+   if(old.state!=NOT_SUBMITTED)return old.state==SUBMITTED&&old.result==1;
+  }
+ }
+ if(slot==MUT_UNREG_D6)return ctrl_send(GFX_UNREGISTER,0)==0;
+ return ns_send(0xf01,0,payload,3);
+}
+
+static int navsd_cancel_cleanup(void){
+ if(!ns_owner.cancelled||!perm_cleanup_route())return 0;
+ ns_retire_bridge();
+ if(nr_configured&&!ns_bridge_retired)return 0;
+ static const U8 d6[]={3,0xd6,1},f0[]={3,0xf0,255},cm[]={3,0x03,1},cd[]={0,0xcd,1};
+ if((g_registered||ns_owner.d6_registered)&&!navsd_cancel_unregister(MUT_UNREG_D6,d6))return 0;
+ if(ns_f0_sent&&!navsd_cancel_unregister(MUT_UNREG_F0,f0))return 0;
+ if(ns_cm_sent&&!navsd_cancel_unregister(MUT_UNREG_CM,cm))return 0;
+ if(ns_cd_sent&&!navsd_cancel_unregister(MUT_UNREG_CD,cd))return 0;
+ if(!perm_cleanup_route())return 0;
+
+ /* CM closed the old allocator/graph. Drop queued local work without
+  * generating a CD method completion or modifying D6/F0A/F0B receipts. */
+ ns_lease.state=NAV_IDLE;
+ ns_cm_lifecycle.phase=NAV_CM_RETIRED;
+ source_ctrl_init(&ns_ctrl);
+ for(unsigned slot=0;slot<D6_PENDING_COUNT;++slot)d6_drop_parked(slot);
+ gfx_pending_end(&d6_close_probe);
+ gfx_pending_end(&d6_map_retry_probe);
+ d6_close_required=d6_close_needs_presence=perm_d6_unsettled=0;
+ d6_notice_valid=g_registered=g_admitted=g_tx_active=0;
+ clear_own_go();
+ slog("PERMANENT_OWN_SESSION_CANCELLED",ns_owner.cancelled,"generation",perm_generation);
+ return 1;
+}
+
+static void navsd_publish_cancelled(void){
+ struct aa_perm_value command;
+ if(!ns_owner.cancelled||ns_owner.cancel_request.field[CMOC_F_GENERATION]!=perm_generation ||
+    perm_orphan||perm_command(&command)!=AA_PERM_ALLOW||command.generation!=perm_generation ||
+    !(command.state&AA_PERM_ROUTE)||!aa_perm_drain_proven(command.state))return;
+ unsigned detail=command.state&AA_PERM_CANCEL_OWN ? AA_PERM_DETAIL_CANCELLED : 0;
+ perm_publish(AA_PERM_CLEAN,detail |
+              (nr_selection_withdrawn ? AA_PERM_DETAIL_OPT_OUT : 0));
+}
+#endif
+
+static int navsd_shutdown_ready(const struct aa_perm_value *command,int closing,int cm_closed){
+ if(!(command->state&AA_PERM_SHUTDOWN)||closing||!cm_closed)return 0;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+ /* Keep the child's receipt live until the same parent consumes it.
+  * TERMINAL would replace the only publication proving this cleanup. */
+ if((command->state&AA_PERM_CANCEL_OWN)&&ns_owner_cancel_pending()&&
+    ns_owner.cancel_request.field[CMOC_F_GENERATION]==command->generation)return 0;
+#endif
+ return 1;
+}
+
 /* A staged manual return can be revoked before the client begins it.
  * Preserve the explicit opt-out from the old cleaned leg. The new leg
  * owns no resources and cannot establish a cross-child retirement proof. */
@@ -1310,18 +1433,52 @@ static int navsd_permanent(void){
     navram_retire();
     slog("PARENT_HEARTBEAT_LOST",perm_generation,"parent",perm_parent);
    }
-   if(closing)ns_cleanup_step(&last,0);
+   if(closing
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+      && !ns_owner_cancel_pending()
+#endif
+     )ns_cleanup_step(&last,0);
    else g.sal_recv(100);
    continue;
   }
   lifetime_lost_at=now_ms();
   heartbeat_lost=0;
-  if((command.state&AA_PERM_SHUTDOWN)&&
-     !closing){
+  int cm_closed=1;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if(!closing)cm_closed=ns_owner_close_ready();
+#endif
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if((closing||quarantine)&&command.generation==last_generation&&
+     ((command.state&AA_PERM_CANCEL_OWN)||ns_owner_cancel_pending())){
+   unsigned cancellation=ns_owner_cancel();
+   if(cancellation==CMOC_STATE_CANCEL_REMOVE)navsd_cancel_remove();
+   if(cancellation==CMOC_STATE_CANCEL_RELEASE)navsd_cancel_release();
+   if(ns_owner.cancelled){
+    if(!navsd_cancel_cleanup()){g.sal_recv(100);continue;}
+    closing=quarantine=retire_ready=0;
+    navsd_publish_cancelled();
+    continue;
+   }
+   if(ns_owner_cancel_pending()){
+    struct ns_ev old;
+    ns_poll(100,&old); /* Genuine tagged replies can still settle while CM waits. */
+    continue;
+   }
+  }
+#endif
+  if(navsd_shutdown_ready(&command,closing,cm_closed)){
    parent_shutdown=1;
-   if(!closing&&command.generation>=perm_generation)perm_generation=command.generation;
+   if(command.generation>=perm_generation)perm_generation=command.generation;
    break;
   }
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if(!closing&&!quarantine&&ns_owner.cancelled&&command.generation==last_generation&&
+     ns_owner.cancel_request.field[CMOC_F_GENERATION]==command.generation){
+   navsd_publish_cancelled();
+   g.sal_recv(100);
+   continue;
+  }
+#endif
   if(closing){
    /* Keep draining old envelopes while this parent still names the same
     * leg. Progress is release-only and requires the owned route. */
@@ -1412,7 +1569,7 @@ static int navsd_permanent(void){
     * correlation floors and an explicit withdrawal may cross a process boundary. */
    navram_poll();
    if(ns_abort||g_clock_bad)retire_ready=0;
-   else if(command.generation==last_generation&&
+   else if(cm_closed&&command.generation==last_generation&&
            (command.state&~AA_PERM_ROUTE)==(AA_PERM_REVOKE|AA_PERM_TXDONE|AA_PERM_RETIRE)){
     if(navsd_parked_exit(AA_PERM_RETIRED,last_generation))return GFXC_DONE;
     quarantine=1;retire_ready=0;
@@ -1421,6 +1578,11 @@ static int navsd_permanent(void){
     perm_publish(quarantine ? AA_PERM_QUARANTINED : AA_PERM_CLEAN,(unsigned)last |
       (retire_ready && navsd_cross_child_retire() ? AA_PERM_DETAIL_RETIRE_OK : 0) |
       (nr_selection_withdrawn ? AA_PERM_DETAIL_OPT_OUT : 0));
+  }
+  if(!cm_closed){
+   if(!retire_ready)navram_poll();
+   g.sal_recv(100);
+   continue;
   }
   if(!quarantine&&aa_perm_drain_proven(command.state)&&command.generation>last_generation){
    /* Phone bounced before this client ever began a control leg. */
@@ -1464,7 +1626,7 @@ static int navsd_permanent(void){
   perm_publish(AA_PERM_NEGOTIATING,0);
   last=navsd_session();
   if(!perm_drained)perm_wait_tx();
-  navram_retire();
+  ns_retire_bridge();
   perm_cleanup_only=1;
   closing=1;
   if(ns_cleanup_pending()){
@@ -1474,9 +1636,15 @@ static int navsd_permanent(void){
  }
  if(closing){
   quarantine=1;
-  if(ns_cleanup_pending())last=ns_lease.state==NAV_WAIT_LATE||
-     ns_lease.state==NAV_ALLOCATING?28:24;
-  if(closing==1&&!ns_cleanup_pending())navsd_finish_session(last);
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  if(!ns_owner_cancel_pending()){
+#endif
+   if(ns_cleanup_pending())last=ns_lease.state==NAV_WAIT_LATE||
+      ns_lease.state==NAV_ALLOCATING?28:24;
+   if(closing==1&&!ns_cleanup_pending())navsd_finish_session(last);
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+  }
+#endif
  }
  if(!parent_shutdown&&retire_ready&&!ns_abort&&!g_clock_bad&&
     (uint32_t)getppid()==perm_parent&&navsd_parked_exit(AA_PERM_TERMINAL,last_generation))

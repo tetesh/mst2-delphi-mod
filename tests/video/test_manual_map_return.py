@@ -18,8 +18,10 @@ def build(probe, compiler, extra):
     begin = runtime.index("static int permanent_parked_reply(")
     forget = runtime[runtime.index("static void permanent_carplay_forget("):
                      runtime.index("static int permanent_carplay_first(")]
+    identities = runtime[runtime.index("static enum process_identity_result permanent_identity_check("):
+                         runtime.index("static int permanent_disable_fresh(")]
     (probe.parent / "park_runtime_test.inc").write_text(
-        forget + runtime[begin:runtime.index("/* This records an actual process exit", begin)])
+        identities + forget + runtime[begin:runtime.index("static void permanent_observe_exit(", begin)])
     bridge = (CLIENT / "nav_ram_binding.inc").read_text()
     begin = bridge.index("static int navram_manual_current(")
     begin_withdraw = bridge.index("  else if(type==0||type==255){")

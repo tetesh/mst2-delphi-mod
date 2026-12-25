@@ -413,7 +413,7 @@ const unsigned layout[] __attribute__((section(".wirelayout"), used)) = {
         older = [SENDER / f"{name}.c" for name in ("live_posix", "live_map_posix", "permanent_control_posix", "permanent_media")]
         older += [SHARED / "bounded_ring.c", MOST_COMMON / "ring_posix.c"]
         newer = (TS / "r16_ts.c", TS / "r14_focus_posix.c", SENDER / "tx_executor.c",
-                 SENDER / "recovery_fault_writer.c",
+                 SENDER / "recovery_fault_writer.c", SENDER / "status_writer.c", SENDER / "control_probe.c",
                  MOST_COMMON / "process_identity.c", MOST_COMMON / "owner_lease.c")
         if self.cm_owner_recovery:
             newer += (*CM_OWNER_COMMON, SENDER / "cm_owner_native.c", SENDER / "cm_owner_proc.c")

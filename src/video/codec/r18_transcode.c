@@ -586,8 +586,9 @@ static void apply_speed_sign(struct r18_transcode *worker, uint32_t generation,
     if (!source || !generation || clock_gettime(CLOCK_MONOTONIC, &time) != 0)
         return;
     uint64_t now_ms = (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
-    unsigned kmh = aa_ring_speed_limit_read(source, generation, now_ms,
-                                            &worker->codec.speed_cache);
+    unsigned red = 0;
+    unsigned kmh = aa_ring_speed_sign_read(source, generation, now_ms,
+                                           &worker->codec.speed_cache, &red);
     if (!kmh)
         return;
     const struct speed_sign_surface surface = {
@@ -596,7 +597,7 @@ static void apply_speed_sign(struct r18_transcode *worker, uint32_t generation,
         .stride = {stride, stride, stride},
         .interleaved_chroma = 1,
     };
-    speed_sign_bake(&worker->codec.speed_sign, &surface, kmh);
+    speed_sign_bake_state(&worker->codec.speed_sign, &surface, kmh, red);
 }
 
 void r18_transcode_set_speed_limit_source(struct r18_transcode *worker, const struct aa_ring *source)

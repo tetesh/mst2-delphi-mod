@@ -22,11 +22,17 @@ mkdir "$output/classes"
     src/mod-menu/java/de/vw/mib/modmenu/MenuDiagnostics.java \
     src/mod-menu/java/de/vw/mib/modmenu/MenuSettings.java \
     src/mod-menu/java/de/vw/mib/modmenu/MenuReboot.java \
-    src/mod-menu/java/de/vw/mib/modmenu/MenuBootReboot.java
+    src/mod-menu/java/de/vw/mib/modmenu/MenuBootReboot.java \
+    src/mod-menu/java/de/vw/mib/modmenu/MenuService.java \
+    src/mod-menu/java/de/vw/mib/modmenu/MenuProcessProbe.java
 "$1/bin/javac" -classpath "$output/classes:$3" -sourcepath '' -d "$output/classes" \
     "$tests/MenuInformationTest.java"
 "$1/bin/javac" -Xlint:-options -source 1.3 -target 1.3 -bootclasspath "$2" \
     -classpath "$output/classes:$3" -sourcepath '' -d "$output/classes" \
-    "$tests/MenuBootRebootTest.java"
+    "$tests/MenuBootRebootTest.java" \
+    "$tests/MenuServiceTest.java" \
+    "$tests/MenuProcessProbeTest.java"
 "$1/bin/java" -classpath "$output/classes:$3" de.vw.mib.modmenu.MenuInformationTest "$output"
 "$1/bin/java" -classpath "$output/classes:$3" de.vw.mib.modmenu.MenuBootRebootTest "$output"
+"$1/bin/java" -classpath "$output/classes:$3" de.vw.mib.modmenu.MenuServiceTest
+"$1/bin/java" -classpath "$output/classes:$3" de.vw.mib.modmenu.MenuProcessProbeTest

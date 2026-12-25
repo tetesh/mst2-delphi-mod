@@ -22,7 +22,8 @@ unsigned recovery_fault_stage_for_status(const char *status)
 {
     if (!strcmp(status, "CLEANUP")) return REC_FAULT_REVOKED;
     if (!strcmp(status, "WAIT_TX_DRAIN")) return REC_FAULT_WAIT_TX;
-    if (!strcmp(status, "WAIT_CLEANUP")) return REC_FAULT_WAIT_CLEANUP;
+    if (!strcmp(status, "WAIT_CLEANUP") || !strcmp(status, "RECOVERY_CANCELLING"))
+        return REC_FAULT_WAIT_CLEANUP;
     if (!strcmp(status, "QUARANTINED") || !strcmp(status, "RECOVERY_FAILED") ||
         !strcmp(status, "SHUTDOWN_QUARANTINED")) return REC_FAULT_QUARANTINED;
     if (!strcmp(status, "IDLE_CLEAN")) return REC_FAULT_CLEAN;
@@ -35,7 +36,8 @@ unsigned recovery_fault_stage_for_status(const char *status)
 static const char *stage_name(uint32_t stage)
 {
     static const char *const names[] = {"unknown", "revoked", "wait_tx", "wait_cleanup",
-        "quarantined", "clean", "negotiating", "wait_source", "slate_submitted", "map_submitted"};
+        "quarantined", "clean", "negotiating", "wait_source", "slate_submitted", "map_submitted",
+        "startup_retry", "startup_ready", "startup_blocked"};
     return stage < sizeof(names) / sizeof(*names) ? names[stage] : names[0];
 }
 
@@ -52,6 +54,7 @@ static const char *origin_name(const struct recovery_fault_record *record)
     if (record->origin_media) return "media_fault";
     switch (record->origin_control) {
     case 2: return "initial_rate_silent";
+    case 4: return "video_session_revoked";
     case 5: return "rate_error";
     case 6: return "authority_or_control_lost";
     case 7: return "lease_lost";
@@ -59,6 +62,17 @@ static const char *origin_name(const struct recovery_fault_record *record)
     case 9: return "admission_denied";
     case 11: return "rate_three_silent_replies";
     case 12: return "rate_observation_stale";
+    case REC_CONTROL_IO_UNAVAILABLE: return "control_io_unavailable";
+    case REC_STARTUP_CONTROL_PAGE: return "startup_control_page";
+    case REC_STARTUP_FOCUS_PAGE: return "startup_focus_page";
+    case REC_STARTUP_TX_EXECUTOR: return "startup_tx_executor";
+    case REC_STARTUP_SESSION: return "startup_session";
+    case REC_STARTUP_CM_SETUP: return "startup_cm_setup";
+    case REC_STARTUP_SPAWN_INTENT: return "startup_spawn_intent";
+    case REC_STARTUP_SPAWN: return "startup_spawn";
+    case REC_STARTUP_CLOCK: return "startup_clock";
+    case REC_STARTUP_AUTHORITY: return "startup_authority";
+    case REC_STARTUP_CM_REFUSED: return "startup_cm_refused";
     default: return "unresolved_cleanup";
     }
 }

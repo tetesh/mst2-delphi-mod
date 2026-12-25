@@ -11,6 +11,11 @@
 
 static uint64_t g_perm_parent_start;
 static unsigned g_perm_owner_epoch = 1;
+static struct recovery_fault_record g_startup_fault;
+static unsigned g_startup_retries, g_startup_errno;
+static unsigned g_startup_authorized, g_status_writer_started, g_journal_started;
+static unsigned g_diagnostic_retry_at, g_diagnostic_retry_set;
+enum { PERMANENT_STARTUP_RETRY_MS = 1000 };
 int aa_perm_menu_hold_read(struct aa_menu_reboot_hold *, uint64_t);
 int aa_perm_menu_held_publish(const struct aa_menu_reboot_hold *, uint32_t, uint64_t,
                               uint32_t, uint32_t);
@@ -34,18 +39,7 @@ static void permanent_cm_freeze(void)
 }
 static int permanent_cm_write(const char *path, const void *data, unsigned bytes)
 {
-    int fd = open(path, Q_WRONLY | Q_CREAT | Q_EXCL, 0600);
-    if (fd < 0) return 0;
-    unsigned at = 0;
-    while (at < bytes) {
-        int written = write(fd, (const unsigned char *)data + at, bytes - at);
-        if (written <= 0) break;
-        at += (unsigned)written;
-    }
-    int closed = close(fd);
-    if (at == bytes && closed == 0) return 1;
-    unlink(path); /* Only the file just created by this call is owned. */
-    return 0;
+    return status_writer_first(path,data,bytes);
 }
 static void permanent_cm_save(void)
 {
@@ -60,7 +54,7 @@ static void permanent_cm_save(void)
         g_cm_history_saved = 1;
 }
 
-enum { PERM_RESET_IDLE, PERM_RESET_RETIRING, PERM_RESET_STARTING };
+enum { PERM_RESET_IDLE, PERM_RESET_RETIRING, PERM_RESET_STARTING, PERM_RESET_PREPARING };
 enum { PES_RESUME_IDLE, PES_RESUME_INPUT, PES_RESUME_SLATE, PES_RESUME_AA, PES_RESUME_FAST };
 enum { PES_RESUME_TIMEOUT_MS = 10000u, PES_TIMING_DEPTH = 8u };
 enum { TX_TIME_QUEUE, TX_TIME_GATE, TX_TIME_CALL, TX_TIME_COLLECT, TX_TIME_TOTAL, TX_TIME_COUNT };
@@ -121,30 +115,37 @@ struct permanent_runtime {
     unsigned blocks, busy, tx_last_ms, tx_gap_ms, media_reason;
     unsigned iso_writes, callback_accepts;
     unsigned control_reason, first_media_reason, first_control_reason, first_failure_leg;
-    unsigned first_raw_leg, first_trace_saved;
+    unsigned first_raw_leg, first_trace_queued;
     uint32_t first_raw_fault;
     uint64_t first_raw_sample_ns;
     struct tx_route tx;
     struct tx_executor *executor;
     unsigned tx_id, tx_started_at;
+    unsigned tx_io_pending, tx_io_id, tx_io_generation, tx_open_known;
     unsigned tx_first_stall_id, media_submitted_event;
     const char *disable_path;
     const char *status_state;
-    unsigned status_at;
+    unsigned status_at, loop_seq;
     unsigned requested_at, cleanup_at, last_status, source_seen_at, playing_stamp;
     unsigned client_loop_checked_at, client_loop_seen, client_loop_watch_at;
     uint32_t client_loop_generation;
     unsigned route_lost, quarantined, waiting_clean, stopping, terminal;
-    unsigned child_reaped, tx_attempted, tx_error, tx_close_errno;
+    unsigned cancel_idle_at, cancel_requested_at, cancelled_leg;
+    unsigned child_reaped, child_exit_unproven, tx_attempted, tx_error, tx_close_errno;
     int menu_hold;
     struct aa_menu_reboot_hold menu_ticket, menu_held;
-    unsigned reset_stage, reset_at, reset_attempted;
+    unsigned reset_stage, reset_at, reset_attempted, reset_failed;
     unsigned reset_ready, opted_out, closed_for_recovery;
     uint32_t parked_since, park_write_at, last_manual_revision;
     uint64_t park_nonce;
     char park_path[80], park_intent_path[80];
     struct permanent_manual_source manual_source;
     unsigned recovery_old_leg, recovery_baseline, recovery_binding, recovery_replug_at;
+    unsigned disable_sample, disable_known;
+    unsigned disable_waiting, disable_wait_started;
+    unsigned probe_retry_at, probe_retry_set;
+    int disable_error;
+    unsigned carplay_identity_wait_at;
     unsigned last_recovery_note, last_recovery_owner, last_recovery_token;
     unsigned last_recovery_alive, last_recovery_route;
     unsigned initial_slate_at, initial_slate_pending, start_capture_state;
@@ -167,11 +168,86 @@ struct permanent_runtime {
     struct tx_priority most_priority, worker_priority;
 };
 
+static enum control_probe_state permanent_disable_at(unsigned now)
+{
+    const struct control_probe_key key={.boot=g_perm_boot,.parent_start=g_perm_parent_start,
+        .generation=g_perm_owner_epoch,.parent_pid=g_perm_pid,.kind=CP_DISABLE};
+    return control_probe_disable(&key,AA_PERM_DISABLE_PATH,now);
+}
+
+static enum control_probe_state permanent_disable_probe(void)
+{
+    return permanent_disable_at(now_ms());
+}
+
+static enum process_identity_result permanent_identity_check(const struct permanent_runtime *runtime,
+                                                               enum control_probe_kind kind,
+                                                               uint32_t pid,uint64_t start)
+{
+    if (!pid || !start) return PROCESS_UNKNOWN;
+    if (aa_ring_producer_alive(pid)==0) return PROCESS_DEAD;
+    const struct control_probe_key key={.boot=g_perm_boot,.parent_start=g_perm_parent_start,
+        .generation=runtime->command.generation?runtime->command.generation:1u,
+        .parent_pid=g_perm_pid,.pid=pid,.start=start,.kind=kind};
+    enum control_probe_state state=control_probe_identity(&key,now_ms(),0);
+    return state==CP_VALID?PROCESS_LIVE_SAME:state==CP_INVALID?PROCESS_REUSED:PROCESS_UNKNOWN;
+}
+
+static uint64_t permanent_identity_start(const struct permanent_runtime *runtime,
+                                        enum control_probe_kind kind,uint32_t pid,uint32_t source)
+{
+    const struct control_probe_key key={.boot=g_perm_boot,.parent_start=g_perm_parent_start,
+        .generation=runtime->command.generation?runtime->command.generation:1u,
+        .parent_pid=g_perm_pid,.pid=pid,.kind=kind,.source=source};
+    uint64_t start=0;
+    return control_probe_identity(&key,now_ms(),&start)==CP_VALID?start:0;
+}
+
+static int permanent_disable_fresh(struct permanent_runtime *runtime,
+                                   enum control_probe_state state,unsigned age,unsigned now)
+{
+    if (state==CP_VALID) {
+        runtime->disable_sample=now-age;
+        runtime->disable_known=1;
+    } else if (state==CP_INVALID || state==CP_UNAVAILABLE) {
+        runtime->disable_known=0;
+    }
+    return runtime->disable_known &&
+        now-runtime->disable_sample<=CONTROL_PROBE_DISABLE_MAX_AGE_MS;
+}
+
+static int permanent_disable_admit(struct permanent_runtime *runtime)
+{
+    const struct control_probe_key key={.boot=g_perm_boot,.parent_start=g_perm_parent_start,
+        .generation=g_perm_owner_epoch,.parent_pid=g_perm_pid,.kind=CP_DISABLE};
+    unsigned now=now_ms(),age=UINT32_MAX;
+    enum control_probe_state state=control_probe_disable_sample(&key,AA_PERM_DISABLE_PATH,now,&age);
+    (void)permanent_disable_fresh(runtime,state,age,now);
+    return state==CP_VALID;
+}
+
 static int permanent_route_owned(void)
 {
-    return direct_binding.owned && direct_coid >= 0 &&
+    return !direct_retry_route_conflict && direct_binding.owned && direct_coid >= 0 &&
            rb_worker_read(0) == direct_binding.new_coid;
 }
+
+/* The child can attach with its PID while the read-only procfs worker is
+ * pending. No new control leg is admitted until its real start is pinned. */
+static int permanent_child_identity(struct permanent_runtime *runtime)
+{
+    if (runtime->stopping || runtime->child_reaped || endpoint_client_pid<=0 ||
+        aa_perm_get(&g_perm_map.page->child_pid)!=(unsigned)endpoint_client_pid) return 0;
+    if (aa_perm_get(&g_perm_map.page->child_start_lo) ||
+        aa_perm_get(&g_perm_map.page->child_start_hi)) return 1;
+    uint64_t start=permanent_identity_start(runtime,CP_ID_CLIENT,(unsigned)endpoint_client_pid,0);
+    if (!start) return 0;
+    aa_perm_put(&g_perm_map.page->child_start_lo,(uint32_t)start);
+    aa_perm_put(&g_perm_map.page->child_start_hi,(uint32_t)(start>>32));
+    return 1;
+}
+/* Child identity discovery ends here. */
+
 
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
 #include "cm_owner_runtime.inc"
@@ -243,6 +319,8 @@ static int permanent_client_loop_sample(struct permanent_runtime *runtime, unsig
     return now - runtime->client_loop_watch_at >= STALL_MS && now - progress >= STALL_MS;
 }
 
+static void permanent_diagnostic_start(struct permanent_runtime *runtime, unsigned now);
+
 static void permanent_fault_status(struct permanent_runtime *runtime, const char *state)
 {
     if (!runtime->command.generation) return;
@@ -253,7 +331,10 @@ static void permanent_fault_status(struct permanent_runtime *runtime, const char
         (runtime->control_reason && runtime->control_reason != 10u);
     /* A routine tab pause or explicit selection does not start a report. A
      * stuck drain or cleanup is still a fault even when revocation was normal. */
-    if (!record->origin_leg || record->stage == REC_FAULT_MAP) {
+    if (!record->stage || record->stage == REC_FAULT_MAP ||
+        (!record->origin_leg &&
+         (stage == REC_FAULT_REVOKED || stage == REC_FAULT_WAIT_TX ||
+          stage == REC_FAULT_WAIT_CLEANUP || stage == REC_FAULT_QUARANTINED))) {
         if (stage == REC_FAULT_REVOKED ? (!severe || runtime->stopping) :
             stage != REC_FAULT_WAIT_TX && stage != REC_FAULT_WAIT_CLEANUP &&
             stage != REC_FAULT_QUARANTINED)
@@ -311,10 +392,12 @@ static void permanent_fault_status(struct permanent_runtime *runtime, const char
 
 static void permanent_status(struct permanent_runtime *runtime, const char *state)
 {
-    char report[480];
+    char report[768];
     runtime->status_state = state;
     runtime->status_at = now_ms();
+    if (!runtime->loop_seq) runtime->loop_seq=1;
     permanent_fault_status(runtime, state);
+    permanent_diagnostic_start(runtime, runtime->status_at);
     unsigned n = 0;
     n += scpy(report + n, "state="); n += scpy(report + n, state);
     n += scpy(report + n, " boot="); n += scpy(report + n, g_perm_boot_hex);
@@ -340,16 +423,99 @@ static void permanent_status(struct permanent_runtime *runtime, const char *stat
         n += u2s(report + n, runtime->status_at - runtime->client_loop_seen);
     else
         n += scpy(report + n, "unknown");
+    n += scpy(report + n, " sample_ms="); n += u2s(report + n, runtime->status_at);
+    n += scpy(report + n, " loop_seq="); n += u2s(report + n, runtime->loop_seq);
+    n += scpy(report + n, " status_errno="); n += u2s(report + n, (unsigned)status_writer_error());
+    n += scpy(report + n, " status_dropped="); n += u2s(report + n, status_writer_dropped());
     n += scpy(report + n, " journal_errno=");
     n += u2s(report + n, (unsigned)recovery_fault_writer_error());
+    n += scpy(report + n, " startup_reason="); n += u2s(report + n, g_startup_fault.origin_control);
+    n += scpy(report + n, " startup_retries="); n += u2s(report + n, g_startup_retries);
+    n += scpy(report + n, " startup_errno="); n += u2s(report + n, g_startup_errno);
+    n += scpy(report + n, " disable_errno="); n += u2s(report + n, (unsigned)runtime->disable_error);
     n += scpy(report + n, " end=1\n");
     /* QNX /dev/shmem has no rename. A complete one-write snapshot has a
      * closing marker. Restore checks that marker and the boot identity. */
-    int fd = open(ppath(AA_PERM_STATUS_FILE), Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
-    if (fd >= 0) {
-        write(fd, report, n);
-        close(fd);
+    (void)status_writer_offer(ppath(AA_PERM_STATUS_FILE), report, n);
+}
+
+/* These diagnostic workers have independent lifecycles and are not an
+ * admission prerequisite. Retry creation at a bounded rate and replay the
+ * newest coherent fault if the persistent writer was initially unavailable. */
+static void permanent_diagnostic_start(struct permanent_runtime *runtime, unsigned now)
+{
+    if (g_diagnostic_retry_set && now - g_diagnostic_retry_at < PERMANENT_STARTUP_RETRY_MS)
+        return;
+    if (g_status_writer_started && (!g_startup_authorized || g_journal_started)) return;
+    g_diagnostic_retry_set = 1;
+    g_diagnostic_retry_at = now;
+    if (!g_status_writer_started) g_status_writer_started = status_writer_start();
+    if (g_startup_authorized && !g_journal_started) {
+        g_journal_started = recovery_fault_writer_start();
+        if (g_journal_started && runtime->fault_record.stage)
+            recovery_fault_report(&runtime->fault_record);
     }
+}
+
+/* A startup failure can precede the first admitted video generation.
+ * recovery.leg survives ending a leg and replacing the endpoint, even
+ * while the new command page has generation zero.
+ * Write one journal entry per cause/stage, not one flash write per retry. */
+static void permanent_startup_note(struct permanent_runtime *runtime, unsigned reason,
+                                   unsigned error, unsigned stage, unsigned now)
+{
+    if (runtime->command.generation || runtime->recovery.leg) return;
+    g_startup_errno = error;
+    if (g_startup_fault.stage != stage || g_startup_fault.origin_control != reason) {
+        if (g_startup_fault.origin_control != reason || g_startup_fault.stage == REC_FAULT_STARTUP_READY)
+            g_startup_fault = (struct recovery_fault_record){
+                .boot_hi = (uint32_t)(g_perm_boot >> 32), .boot_lo = (uint32_t)g_perm_boot,
+                .origin_ms = now, .origin_control = reason, .disconnect_state = UINT32_MAX
+            };
+        g_startup_fault.stage = stage;
+        g_startup_fault.sampled_ms = now;
+        g_startup_fault.last_control = reason;
+        recovery_fault_report(&g_startup_fault);
+    }
+    runtime->fault_record = g_startup_fault;
+}
+
+static void permanent_startup_ready(struct permanent_runtime *runtime, unsigned now)
+{
+    if (!runtime->command.generation && !runtime->recovery.leg &&
+        g_startup_fault.stage == REC_FAULT_STARTUP_RETRY)
+        permanent_startup_note(runtime, g_startup_fault.origin_control, g_startup_errno,
+                               REC_FAULT_STARTUP_READY, now);
+}
+
+/* This function is called by the controller worker only. Other threads
+ * consume observations but cannot start an observer. */
+static enum control_probe_state permanent_disable_sample_runtime(struct permanent_runtime *runtime,
+                                                                  unsigned now, unsigned *age)
+{
+    const struct control_probe_key key={.boot=g_perm_boot,.parent_start=g_perm_parent_start,
+        .generation=g_perm_owner_epoch,.parent_pid=g_perm_pid,.kind=CP_DISABLE};
+    int error = 0;
+    enum control_probe_state state = control_probe_disable_result(&key, AA_PERM_DISABLE_PATH,
+                                                                   now, age, &error);
+    runtime->disable_error = error;
+    if (state == CP_UNAVAILABLE) {
+        int due = !runtime->probe_retry_set || now - runtime->probe_retry_at >= PERMANENT_STARTUP_RETRY_MS;
+        if (due) {
+            runtime->probe_retry_set = 1;
+            runtime->probe_retry_at = now;
+            (void)control_probe_ensure_running();
+            if (!runtime->command.generation && !runtime->recovery.leg) {
+                if (g_startup_retries != UINT32_MAX) ++g_startup_retries;
+                permanent_startup_note(runtime, REC_CONTROL_IO_UNAVAILABLE, (unsigned)error,
+                                      REC_FAULT_STARTUP_RETRY, now);
+                permanent_status(runtime, "WAIT_CONTROL_IO");
+            }
+        }
+    } else if (state == CP_VALID) {
+        runtime->probe_retry_set = 0;
+    }
+    return state;
 }
 
 static void permanent_status_refresh(struct permanent_runtime *runtime, unsigned now)
@@ -670,12 +836,8 @@ static void permanent_pes_report(struct permanent_runtime *runtime, unsigned now
     n += permanent_aa_timing_report(report + n, sizeof(report) - n - (sizeof("end=1\n") - 1u),
                                     &runtime->aa_timing);
     n += scpy(report + n, "end=1\n");
-    int fd = open(ppath("pes-timing.status"), Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
-    if (fd >= 0) {
-        long written = write(fd, report, n);
-        if (close(fd) == 0 && written == (long)n)
-            runtime->pes_event_dirty = 0;
-    }
+    if (status_writer_offer(ppath("pes-timing.status"), report, n))
+        runtime->pes_event_dirty = 0; /* Accepted by the diagnostic mailbox, not an I/O receipt. */
 }
 
 static void permanent_write_media_status(struct permanent_runtime *runtime, const char *state,
@@ -743,11 +905,7 @@ static void permanent_write_media_status(struct permanent_runtime *runtime, cons
         n += permanent_hex64(report + n, fault->last_observed_ns);
     }
     n += scpy(report + n, " end=1\n");
-    int fd = open(ppath(name), Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
-    if (fd >= 0) {
-        write(fd, report, n);
-        close(fd);
-    }
+    (void)status_writer_offer(ppath(name), report, n);
 }
 
 static void permanent_media_status(struct permanent_runtime *runtime, const char *state)
@@ -757,6 +915,7 @@ static void permanent_media_status(struct permanent_runtime *runtime, const char
 
 static int permanent_prepare(void)
 {
+    g_status_writer_started = status_writer_start();
     struct permanent_runtime runtime = {.tx = {.fd = -1}};
     g_perm_pid = (unsigned)getpid();
     const char *disable = getenv(AA_PERM_DISABLE_ENV);
@@ -768,6 +927,10 @@ static int permanent_prepare(void)
         permanent_status(&runtime, "CONFIG_ERROR");
         return 0;
     }
+    struct tx_priority probe_priority;
+    if (tx_priority_raise(TX_PRIORITY_DELTA,&probe_priority))
+        log_line("control I/O priority unavailable",(unsigned)probe_priority.error,0,0);
+    (void)control_probe_start();
     char receipt[104];
     unsigned n = scpy(receipt, "boot=");
     n += scpy(receipt + n, g_perm_boot_hex);
@@ -777,7 +940,23 @@ static int permanent_prepare(void)
     n += permanent_hex(receipt + n, (uint32_t)(g_perm_parent_start >> 32), 8);
     n += permanent_hex(receipt + n, (uint32_t)g_perm_parent_start, 8);
     n += scpy(receipt + n, " epoch=1 end=1\n");
-    if (aa_perm_disable_requested(AA_PERM_DISABLE_PATH)) return 0;
+    for (;;) {
+        unsigned now = now_ms();
+        enum control_probe_state disabled = permanent_disable_sample_runtime(&runtime, now, 0);
+        if (disabled == CP_INVALID) {
+            permanent_status(&runtime, "DISABLED");
+            return 0;
+        }
+        if (g_clock_bad || (disabled != CP_VALID && ms_sleep(CONTROL_PROBE_POLL_MS) != 0)) {
+            permanent_startup_note(&runtime, REC_STARTUP_CLOCK, (unsigned)errno_get(),
+                                   REC_FAULT_STARTUP_BLOCKED, now);
+            permanent_status(&runtime, "STARTUP_BLOCKED");
+            return 0;
+        }
+        if (disabled == CP_VALID) break;
+        if (!runtime.status_at || now_ms()-runtime.status_at>=500u)
+            permanent_status(&runtime,"WAIT_CONTROL_IO");
+    }
     if (!aa_perm_publish_started(ppath(AA_PERM_STARTED_FILE), receipt, n)) {
         struct aa_owner_lease old;
         if (!aa_owner_read(ppath(AA_PERM_AUTHORITY_FILE), g_perm_boot, &old) ||
@@ -806,10 +985,16 @@ static int permanent_wait_arm(unsigned budget, char *why, unsigned capacity)
 {
     struct permanent_runtime runtime = {.tx = {.fd = -1}};
     unsigned start = now_ms();
-    for (unsigned i = 0; i <= budget / ARM_POLL_MS + 1u; ++i) {
-        if (aa_perm_disable_requested(AA_PERM_DISABLE_PATH)) {
+    for (unsigned i = 0; i <= budget / CONTROL_PROBE_POLL_MS + 1u; ++i) {
+        unsigned now = now_ms();
+        enum control_probe_state disabled = permanent_disable_sample_runtime(&runtime, now, 0);
+        if (disabled == CP_INVALID) {
             permanent_status(&runtime, "DISABLED");
             return ARM_WAIT_EXPIRED;
+        }
+        if (disabled != CP_VALID) {
+            if (g_clock_bad || now - start >= budget || ms_sleep(CONTROL_PROBE_POLL_MS) != 0) break;
+            continue;
         }
         int ready = aa_perm_arm_ready(ppath(AA_PERM_ARM_READY_FILE));
         if (ready < 0) {
@@ -856,6 +1041,8 @@ static int permanent_control_owned(const struct permanent_runtime *runtime, uint
 static enum aa_perm_gate permanent_permit(void *context, uint32_t generation)
 {
     struct permanent_runtime *runtime = context;
+    enum control_probe_state disabled=permanent_disable_probe();
+    if (disabled!=CP_VALID) return disabled==CP_INVALID?AA_PERM_DENY:AA_PERM_RETRY;
     if (!permanent_control_owned(runtime, generation) || !live_owner_running(endpoint_client_pid))
         return AA_PERM_DENY;
     enum aa_perm_gate gate = aa_perm_may_tx(g_perm_map.page, g_perm_boot, g_perm_pid,
@@ -869,6 +1056,8 @@ static enum aa_perm_gate permanent_permit(void *context, uint32_t generation)
 static enum aa_perm_gate permanent_permit_final(void *context, uint32_t generation, uint32_t now)
 {
     struct permanent_runtime *runtime = context;
+    enum control_probe_state disabled=permanent_disable_probe();
+    if (disabled!=CP_VALID) return disabled==CP_INVALID?AA_PERM_DENY:AA_PERM_RETRY;
     struct aa_perm_page *page = g_perm_map.page;
     uint32_t child = (unsigned)endpoint_client_pid;
     struct aa_perm_value command, reply;
@@ -971,13 +1160,7 @@ static void permanent_capture_start(struct permanent_runtime *runtime, const voi
     r16_put32(capture + 4, end + TRAILER);
     r16_put32(capture + 28, now);
     memcpy(capture + end, "TSE1", TRAILER);
-    int fd = open(ppath("tx-start.bin"), Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
-    if (fd >= 0) {
-        long written = write(fd, capture, end + TRAILER);
-        int close_rc = close(fd);
-        if (written != (long)(end + TRAILER) || close_rc != 0)
-            unlink(ppath("tx-start.bin"));
-    }
+    (void)status_writer_blob(ppath("tx-start.bin"), capture, end + TRAILER, 0, 0);
 }
 
 /* The executor owns only the bounded block and lower call. It must not
@@ -1001,12 +1184,7 @@ static void permanent_publish_keyframe(const struct aa_perm_stream *stream)
     if (!size || capture->epoch != aa_perm_pes_timing_epoch(g_perm_boot_hex, permanent_tx_clock_ns()))
         return;
     const char *path = ppath(aa ? TX_KEYFRAME_AA_NAME : TX_KEYFRAME_CARPLAY_NAME);
-    int fd = open(path, Q_WRONLY | Q_CREAT | Q_TRUNC | Q_NONBLOCK, 0600);
-    if (fd < 0) return;
-    long written = write(fd, capture->bytes, size);
-    int close_rc = close(fd);
-    if (written != (long)size || close_rc != 0)
-        unlink(path);
+    (void)status_writer_blob(path, capture->bytes, size, 0, 0);
 }
 
 static unsigned permanent_tx_now(void)
@@ -1021,6 +1199,27 @@ static uint64_t permanent_tx_expired_ns;
 
 static int permanent_tx_driver(struct tx_job *job, const void *bytes)
 {
+    uint64_t checked_ns=permanent_tx_clock_ns();
+    if (!checked_ns) return AA_PERM_TX_CLOCK_FAULT;
+    /* This worker uses its own clock sample; it must not write the
+     * controller's g_clock_bad/g_clock_errno. Pending means no lower entry. */
+    if (permanent_disable_at((unsigned)(checked_ns/1000000u))!=CP_VALID)
+        return AA_PERM_TX_CANCELLED;
+    if (job->operation==TX_OPEN) {
+        struct aa_perm_value command,reply;
+        struct aa_perm_page *page=(struct aa_perm_page *)job->fence.control;
+        /* The immutable entry key and APC1 storage are retained until this
+         * job is collected. Do not read mutable controller route globals. */
+        if (!page || !aa_perm_matches(page,job->fence.boot,job->fence.parent) ||
+            aa_perm_get(&page->child_pid)!=job->fence.child ||
+            !aa_perm_read(&page->command,&command) || !aa_perm_read(&page->reply,&reply) ||
+            command.generation!=job->generation || command.state!=AA_PERM_ROUTE ||
+            reply.generation!=job->generation || reply.state!=AA_PERM_PLAYING ||
+            !aa_perm_fresh((unsigned)(checked_ns/1000000u),reply.stamp_ms,AA_PERM_TTL_MS) ||
+            rd32(A_READY_ST)!=7u || !job->fence.coid ||
+            rb_worker_read(0)!=job->fence.coid) return AA_PERM_TX_CANCELLED;
+        return 1;
+    }
     if (!aa_perm_tx_entry_allowed(&job->fence, job->generation,
                                   job->view_epoch, permanent_tx_now) ||
         rd32(A_READY_ST) != 7u || rb_worker_read(0) != job->fence.coid)
@@ -1049,6 +1248,7 @@ static int permanent_tx_driver(struct tx_job *job, const void *bytes)
 static int permanent_tx(void *context, const void *bytes, unsigned short size)
 {
     struct permanent_runtime *runtime = context;
+    if (runtime->tx_io_pending || !runtime->tx_open_known) return 0;
     unsigned id = runtime->tx_id + 1u;
     if (!id) {
         g_tx_keyframe.used = 0;
@@ -1118,10 +1318,58 @@ static void permanent_tx_note(const char *name, unsigned generation, unsigned jo
     (void)permanent_cm_write(ppath(name), note, n);
 }
 
+static int permanent_resource_submit(struct permanent_runtime *runtime,
+                                     enum tx_operation operation, unsigned now)
+{
+    if (runtime->tx_io_pending) return 0;
+    unsigned id=runtime->tx_id+1u;
+    if (!id) {runtime->tx_error=1;return 0;}
+    const struct aa_perm_tx_fence entry={.control=g_perm_map.page,.boot=g_perm_boot,
+        .parent=g_perm_pid,.child=(unsigned)endpoint_client_pid,.coid=(unsigned)direct_coid};
+    if (!tx_executor_submit_resource(runtime->executor,operation,
+            runtime->command.generation,id,runtime->tx.fd,&entry)) return 0;
+    runtime->tx_id=runtime->tx_io_id=id;
+    runtime->tx_io_generation=runtime->command.generation;
+    runtime->tx_io_pending=(unsigned)operation;
+    runtime->tx_started_at=now;
+    return 1;
+}
+
+static int permanent_resource_collect(struct permanent_runtime *runtime,const struct tx_job *job)
+{
+    if (job->operation==TX_MEDIA) return 0;
+    if (!runtime->tx_io_pending || job->operation!=(enum tx_operation)runtime->tx_io_pending ||
+        job->id!=runtime->tx_io_id || job->generation!=runtime->tx_io_generation) {
+        runtime->tx_error=1;permanent_status(runtime,"RESOURCE_IDENTITY_ERROR");return 1;
+    }
+    runtime->tx_io_pending=0;
+    if (job->operation==TX_OPEN) {
+        runtime->tx.fd=job->fd;
+        runtime->tx_open_known=job->result<=0;
+        if (job->result>0 && job->result!=AA_PERM_TX_CANCELLED) {
+            runtime->tx_error=1;permanent_status(runtime,"RESOURCE_ENTRY_ERROR");
+        }
+        if (job->result<0)
+            log_line("permanent isoTX fallback",(unsigned)-job->result,"leg",job->generation);
+    } else if (job->result==0 && job->fd==-1) {
+        runtime->tx.fd=-1;runtime->tx_open_known=0;
+    } else {
+        /* A failed close has an uncertain FD state. Never retry by its raw
+         * number, or declare TXDONE, while that uncertainty remains. */
+        runtime->tx_close_errno=job->result<0?(unsigned)-job->result:5u;
+        runtime->tx_error=1;permanent_status(runtime,"WAIT_TX_DRAIN");
+    }
+    if (job->generation!=runtime->command.generation) {
+        runtime->tx_error=1;permanent_status(runtime,"RESOURCE_STALE");
+    }
+    return 1;
+}
+
 static void permanent_tx_collect(struct permanent_runtime *runtime, unsigned now)
 {
     struct tx_job job;
     if (!tx_executor_collect(runtime->executor, &job)) return;
+    if (permanent_resource_collect(runtime,&job)) return;
     if (job.generation != runtime->command.generation || job.id != runtime->tx_id ||
         job.fd != runtime->tx.fd || job.fence.output != runtime->output.ring ||
         job.fence.media_epoch != runtime->stream.media_epoch || !runtime->stream.prepared.active) {
@@ -1326,6 +1574,7 @@ static void permanent_carplay_hint(struct permanent_runtime *runtime, uint32_t g
 static void permanent_carplay_forget(struct permanent_runtime *runtime, uint32_t pid,
                                        uint32_t generation)
 {
+    runtime->carplay_identity_wait_at=0;
     aa_ring_detach(&runtime->carplay_output);
     runtime->carplay_pid = runtime->carplay_bad_generation = 0;
     runtime->carplay_hint_generation = runtime->carplay_after_generation = 0;
@@ -1347,14 +1596,14 @@ static int permanent_carplay_first(struct permanent_runtime *runtime,
         return 0;
     }
     if (!runtime->carplay_pid) {
-        uint64_t start = process_identity_start(ready->producer_pid);
+        uint64_t start = permanent_identity_start(runtime,CP_ID_READY,ready->producer_pid,ready->generation);
         if (start) {
             runtime->carplay_pid = ready->producer_pid;
             runtime->carplay_start = start;
         }
     }
     enum process_identity_result owner = runtime->carplay_start ?
-        process_identity_check(ready->producer_pid, runtime->carplay_start) :
+        permanent_identity_check(runtime,CP_ID_READY,ready->producer_pid,runtime->carplay_start) :
         aa_ring_producer_alive(ready->producer_pid) == 0 ? PROCESS_DEAD : PROCESS_UNKNOWN;
     if (owner == PROCESS_DEAD || owner == PROCESS_REUSED) {
         if (runtime->output.ring != ring)
@@ -1457,19 +1706,23 @@ static int permanent_first(struct permanent_runtime *runtime,
 static void permanent_rotate_log(const struct permanent_runtime *runtime)
 {
     if (runtime->command.generation) {
-        aa_perm_retire_snapshot(F_LOG, F_LOGPREV, MAX_LOG_LINES * 160u);
-        g_log_broken = g_log_lines = 0;
+        if (status_writer_rotate(F_LOG,F_LOGPREV,MAX_LOG_LINES*160u))
+            g_log_broken=g_log_lines=0;
     }
 }
 
 static void permanent_start_leg(struct permanent_runtime *runtime, uint32_t leg, unsigned now)
 {
+    runtime->cancel_idle_at = runtime->cancel_requested_at = 0;
+    runtime->carplay_identity_wait_at=0;
     runtime->command.generation = leg;
     runtime->command.detail = 0;
     runtime->requested_at = runtime->source_seen_at = now;
     runtime->clean_check = (struct recovery_clean_check){0};
     runtime->cleanup_at = runtime->playing_stamp = runtime->client_loop_watch_at = 0;
     runtime->tx_attempted = runtime->tx_error = runtime->tx_close_errno = 0;
+    runtime->tx_open_known=0;
+    runtime->tx_io_id=runtime->tx_io_generation=0;
     runtime->media_submitted_event = 0;
     runtime->pes_resume_state = PES_RESUME_IDLE;
     runtime->pes_retry = (struct aa_perm_pes_retry){0};
@@ -1539,13 +1792,58 @@ static void permanent_revoke(struct permanent_runtime *runtime, unsigned now)
     permanent_media_status(runtime, "CLEANUP");
 }
 
+/* A pending observation withholds new lower entries, but is not evidence
+ * that an already negotiated MOST route was revoked. Keep its heartbeat
+ * alive; fresh admission and the TX worker still require CP_VALID. */
+static int permanent_disable_active(struct permanent_runtime *runtime,
+                                    enum control_probe_state state, unsigned age,
+                                    unsigned now, int in_leg)
+{
+    int fresh = permanent_disable_fresh(runtime, state, age, now);
+    if (state == CP_INVALID) runtime->stopping = 1;
+    if (in_leg && (state == CP_INVALID || state == CP_UNAVAILABLE)) {
+        if (!(runtime->command.state & AA_PERM_REVOKE)) {
+            log_line("CONTROL_CHECK_REJECTED", runtime->command.generation, "state", (unsigned)state);
+            if (state == CP_UNAVAILABLE) runtime->control_reason = REC_CONTROL_IO_UNAVAILABLE;
+            permanent_revoke(runtime, now);
+        }
+    } else if (in_leg && !fresh) {
+        if (!runtime->disable_waiting) {
+            runtime->disable_waiting = 1;
+            runtime->disable_wait_started = now;
+            log_line("CONTROL_CHECK_WAIT", runtime->command.generation, "age_ms",
+                     runtime->disable_known ? now - runtime->disable_sample : UINT32_MAX);
+        }
+    }
+    if (runtime->disable_waiting && (!in_leg || fresh || state == CP_INVALID || state == CP_UNAVAILABLE)) {
+        log_line(fresh ? "CONTROL_CHECK_RESUMED" : "CONTROL_CHECK_ENDED",
+                 runtime->command.generation, "wait_ms",
+                 now - runtime->disable_wait_started);
+        runtime->disable_waiting = 0;
+    }
+    return state != CP_INVALID && state != CP_UNAVAILABLE && (in_leg || fresh);
+}
+
+static unsigned permanent_route_flags(const struct permanent_runtime *runtime,
+                                      int disable_allowed, int route_owned)
+{
+    unsigned flags = runtime->command.state;
+    if (runtime->stopping) flags |= AA_PERM_SHUTDOWN;
+    /* A confirmed stop denies media, not the old generation's Disconnect
+     * and CLEAN. Those still need the owned route until teardown completes. */
+    int cleanup = runtime->command.generation && (flags & AA_PERM_REVOKE);
+    if (route_owned && (disable_allowed || cleanup)) flags |= AA_PERM_ROUTE;
+    else flags &= ~AA_PERM_ROUTE;
+    return flags;
+}
+
 static void permanent_finish_tx(struct permanent_runtime *runtime, unsigned now)
 {
     unsigned flags = runtime->command.state;
     if (aa_perm_drain_proven(flags)) return;
     /* The old live owner must observe both return and lower idle. Never
      * invalidate the fd or mapping while an old call could still use it. */
-    int work_pending = runtime->stream.prepared.active;
+    int work_pending = runtime->stream.prepared.active || runtime->tx_io_pending;
     int driver_busy = runtime->tx_attempted && (rd32(A_BUSY) & 1u);
     if (work_pending || driver_busy || runtime->tx_error || g_clock_bad) {
         if (now - runtime->cleanup_at >= 1500u || runtime->tx_error || g_clock_bad) {
@@ -1557,14 +1855,8 @@ static void permanent_finish_tx(struct permanent_runtime *runtime, unsigned now)
         return;
     }
     if (runtime->tx.fd >= 0) {
-        if (close(runtime->tx.fd) != 0) {
-            runtime->tx_close_errno = (unsigned)errno_get();
-            runtime->tx_error = 1;
-            permanent_publish(runtime, flags | AA_PERM_TX_UNKNOWN);
-            permanent_status(runtime, "WAIT_TX_DRAIN");
-            return;
-        }
-        runtime->tx.fd = -1;
+        (void)permanent_resource_submit(runtime,TX_CLOSE,now);
+        return;
     }
     aa_perm_put(&g_perm_map.page->tx_drained_id, runtime->tx_id);
     aa_perm_put(&g_perm_map.page->tx_drained_generation, runtime->command.generation);
@@ -1572,9 +1864,14 @@ static void permanent_finish_tx(struct permanent_runtime *runtime, unsigned now)
     permanent_cm_save();
 }
 
+struct permanent_trace_capture { uint8_t bytes[TRC_DUMP_MAX]; unsigned used; };
+static struct permanent_trace_capture permanent_trace_snapshot;
 static long permanent_trace_write(void *context, const void *bytes, unsigned count)
 {
-    return av_tio_write(*(int *)context, bytes, count);
+    struct permanent_trace_capture *capture=context;
+    if (count > sizeof(capture->bytes)-capture->used) return -1;
+    memcpy(capture->bytes+capture->used,bytes,count);capture->used+=count;
+    return (long)count;
 }
 
 static void permanent_record_leg(struct permanent_runtime *runtime, int clean)
@@ -1588,26 +1885,49 @@ static void permanent_record_leg(struct permanent_runtime *runtime, int clean)
     meta.fb = TRC_TXK_ENDED;
     meta.result = clean ? 0u : 1u;
     trace_terminal(&meta, 0, 0);
-    aa_perm_retire_snapshot(ppath("txtrace.bin"), ppath("txtrace.previous.bin"), TRC_DUMP_MAX);
-    int fd = av_tio_open(ppath("txtrace.bin"));
-    int complete = 0;
-    if (fd >= 0) {
-        int dump = trace_dump(&fd, permanent_trace_write);
-        complete = av_tio_close(fd) == 0 && dump == 0;
-    }
-    if (complete && !runtime->first_trace_saved &&
-        (!clean || runtime->first_raw_leg == runtime->recovery.leg)) {
-        if (aa_perm_preserve_snapshot(ppath("txtrace.bin"), ppath("txtrace.first-failure.bin"), TRC_DUMP_MAX))
-            runtime->first_trace_saved = 1;
-    }
-    if (!clean) {
-        aa_perm_preserve_snapshot(F_LOG, ppath("log.first-failure.txt"), MAX_LOG_LINES * 160u);
-    }
+    struct permanent_trace_capture *capture=&permanent_trace_snapshot;
+    capture->used=0;
+    const char *first=(!runtime->first_trace_queued &&
+        (!clean || runtime->first_raw_leg==runtime->recovery.leg))
+        ? ppath("txtrace.first-failure.bin") : 0;
+    /* ppath uses a bounded rotating path pool. The mailbox copies every name. */
+    if (trace_dump(capture,permanent_trace_write)==0 &&
+        status_writer_blob(ppath("txtrace.bin"),capture->bytes,capture->used,
+                           ppath("txtrace.previous.bin"),first) && first)
+        runtime->first_trace_queued=1; /* First capture queued; status_errno records later I/O failures. */
+    if (!clean)
+        (void)status_writer_copy(F_LOG,ppath("log.first-failure.txt"),MAX_LOG_LINES*160u);
 }
 
 static int permanent_cleanup_confirmed(const struct permanent_runtime *runtime)
 {
     return aa_perm_drain_proven(runtime->command.state) && runtime->tx.fd < 0;
+}
+
+/* A missing remote completion is not an unlimited veto after our actual
+ * transmitter drained. Ask the same client/CM owner to cancel this exact
+ * old context; only its independently checked terminal admits a successor. */
+static void permanent_cancel_after_drain(struct permanent_runtime *runtime, unsigned now)
+{
+    if (!runtime->recovery.active || !runtime->command.generation ||
+        !(runtime->command.state & AA_PERM_REVOKE) ||
+        !permanent_cleanup_confirmed(runtime) || runtime->tx_io_pending || runtime->tx_error ||
+        tx_executor_state(runtime->executor) != TX_IDLE || g_clock_bad) {
+        runtime->cancel_idle_at = 0;
+        return;
+    }
+    if (runtime->command.state & AA_PERM_CANCEL_OWN) return;
+    if (!runtime->cancel_idle_at) {
+        runtime->cancel_idle_at = now;
+        return;
+    }
+    if (now - runtime->cancel_idle_at < 3000u || runtime->child_reaped ||
+        !live_owner_running(endpoint_client_pid) || !permanent_route_owned()) return;
+    runtime->cancel_requested_at = now;
+    permanent_publish(runtime, runtime->command.state | AA_PERM_CANCEL_OWN);
+    log_line("CANCEL_OWN_REQUEST", runtime->command.generation, "idle_ms",
+             now - runtime->cancel_idle_at);
+    permanent_status(runtime, "RECOVERY_CANCELLING");
 }
 
 /* A receive receipt settles one old Disconnect. The client still checks the
@@ -1635,7 +1955,7 @@ static int permanent_match_disconnect_receipt(const struct permanent_runtime *ru
     return expected && aa_perm_matches(page, g_perm_boot, g_perm_pid) &&
         aa_perm_get(&page->child_pid) == (unsigned)endpoint_client_pid &&
         live_owner_running(endpoint_client_pid) &&
-        process_identity_start((unsigned)endpoint_client_pid) == expected;
+        permanent_identity_check(runtime,CP_ID_CLIENT,(unsigned)endpoint_client_pid,expected) == PROCESS_LIVE_SAME;
 }
 
 static void permanent_publish_disconnect_receipt(const struct release_record *ack)
@@ -1677,6 +1997,16 @@ static int permanent_restore_disconnect_route(struct permanent_runtime *runtime)
 static void permanent_finish_clean(struct permanent_runtime *runtime, const struct aa_perm_value *reply,
                                    unsigned now)
 {
+    if (reply->state == AA_PERM_CLEAN && (reply->detail & AA_PERM_DETAIL_CANCELLED)) {
+        runtime->cancelled_leg = runtime->command.generation;
+        runtime->quarantined = runtime->waiting_clean = 0;
+        log_line("CANCEL_OWN_COMPLETE", runtime->command.generation, "wait_ms",
+                 runtime->cancel_requested_at ? now - runtime->cancel_requested_at : 0u);
+    }
+    /* A normal cleanup can win the race with cancellation. Consume the
+     * command after either verified terminal, including shutdown, once. */
+    if (runtime->command.state & AA_PERM_CANCEL_OWN)
+        permanent_publish(runtime, runtime->command.state & ~AA_PERM_CANCEL_OWN);
     if (reply->state == AA_PERM_CLEAN && (reply->detail & AA_PERM_DETAIL_OPT_OUT)) {
         runtime->opted_out = 1;
         runtime->parked_since = now;
@@ -1723,7 +2053,14 @@ static unsigned permanent_live_clean(struct permanent_runtime *runtime,
                                      struct aa_perm_value *reply, unsigned loop_ms)
 {
     unsigned result;
-    if (runtime->quarantined)
+    int cancelled = 0;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    cancelled = (reply->detail & AA_PERM_DETAIL_CANCELLED) &&
+        (runtime->command.state & AA_PERM_CANCEL_OWN) &&
+        cm_runtime_cancel_confirmed(runtime->command.generation);
+#endif
+    if ((runtime->quarantined && !cancelled) ||
+        ((reply->detail & AA_PERM_DETAIL_CANCELLED) && !cancelled))
         result = REC_CLEAN_GUARDED;
     else if (!permanent_cleanup_confirmed(runtime))
         result = REC_CLEAN_TX_UNPROVEN;
@@ -1738,7 +2075,14 @@ static unsigned permanent_live_clean(struct permanent_runtime *runtime,
         int stable = aa_perm_read(&g_perm_map.page->reply, &latest);
         unsigned checked = now_ms();
         *reply = latest;
-        result = g_clock_bad ? REC_CLEAN_CLOCK_INVALID :
+        int cancel_proven = !(latest.detail & AA_PERM_DETAIL_CANCELLED);
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+        if (!cancel_proven)
+            cancel_proven = (runtime->command.state & AA_PERM_CANCEL_OWN) &&
+                cm_runtime_cancel_confirmed(runtime->command.generation);
+#endif
+        result = g_clock_bad ? REC_CLEAN_CLOCK_INVALID : !cancel_proven ||
+            (runtime->quarantined && !(latest.detail & AA_PERM_DETAIL_CANCELLED)) ? REC_CLEAN_GUARDED :
             !stable || latest.generation != runtime->command.generation ||
             latest.state != AA_PERM_CLEAN ? REC_CLEAN_REPLY_CHANGED :
             permanent_clean_freshness(&latest, checked);
@@ -1753,6 +2097,11 @@ static int permanent_complete_leg(struct permanent_runtime *runtime,
                                  const struct aa_perm_value *reply, int own_reply, unsigned now)
 {
     if (!(runtime->command.state & AA_PERM_TXDONE)) return 0;
+    if (runtime->child_exit_unproven) {
+        permanent_record_leg(runtime, 0);
+        permanent_status(runtime, "WAIT_CLEANUP");
+        return 1;
+    }
     int timed_out = now - runtime->cleanup_at >= 60000u ||
                     (runtime->child_reaped && !runtime->terminal);
     int final_reply = own_reply && (reply->state == AA_PERM_CLEAN ||
@@ -1778,7 +2127,8 @@ static int permanent_complete_leg(struct permanent_runtime *runtime,
     if (authoritative && confirmed.state != AA_PERM_CLEAN &&
         (confirmed.detail & AA_PERM_DETAIL_OPT_OUT)) {
         runtime->opted_out = 1;
-        if (!runtime->recovery.connection_token) runtime->stopping = 1;
+        if (confirmed.state == AA_PERM_TERMINAL && !runtime->recovery.connection_token)
+            runtime->stopping = 1;
     }
     /* Missing or unusable evidence cannot admit new work. The same live
      * endpoint can still establish clean teardown for the revoked leg. */
@@ -1800,7 +2150,8 @@ static int permanent_confirm_delayed_cleanup(struct permanent_runtime *runtime,
                                             const struct aa_perm_value *reply, int own_reply,
                                             unsigned now)
 {
-    if (!runtime->waiting_clean || !own_reply) return 0;
+    if (runtime->child_exit_unproven || !own_reply ||
+        (!runtime->waiting_clean && !(runtime->command.state & AA_PERM_CANCEL_OWN))) return 0;
     if (reply->state == AA_PERM_TERMINAL && runtime->stopping && !reply->detail &&
         !runtime->quarantined && permanent_cleanup_confirmed(runtime)) {
         unsigned checked = now_ms();
@@ -1818,12 +2169,14 @@ static int permanent_confirm_delayed_cleanup(struct permanent_runtime *runtime,
         runtime->command.detail = reply->detail & ~AA_PERM_DETAIL_FLAGS;
         if (reply->detail & AA_PERM_DETAIL_OPT_OUT) {
             runtime->opted_out = 1;
-            if (!runtime->recovery.connection_token) runtime->stopping = 1;
+            if (reply->state == AA_PERM_TERMINAL && !runtime->recovery.connection_token)
+                runtime->stopping = 1;
         }
         permanent_status(runtime, "QUARANTINED");
         return 0;
     }
-    if (reply->state != AA_PERM_CLEAN || runtime->stopping) return 0;
+    if (reply->state != AA_PERM_CLEAN ||
+        (runtime->stopping && !(reply->detail & AA_PERM_DETAIL_CANCELLED))) return 0;
     struct aa_perm_value confirmed = *reply;
     if (permanent_live_clean(runtime, &confirmed, now) != REC_CLEAN_ACCEPTED)
         return 0;
@@ -1892,10 +2245,7 @@ static void permanent_recovery_note(struct permanent_runtime *runtime,
                 runtime->recovery_old_leg : runtime->command.generation);
     n += scpy(record + n, " leg="); n += u2s(record + n, runtime->command.generation);
     n += scpy(record + n, " end=1\n");
-    int fd = open(ppath("recovery.status"), Q_WRONLY | Q_CREAT | Q_TRUNC, 0600);
-    if (fd < 0) return;
-    int written = write(fd, record, n);
-    if (close(fd) != 0 || written != (int)n) return;
+    if (!status_writer_offer(ppath("recovery.status"),record,n)) return;
     runtime->last_recovery_note = reason;
     runtime->last_recovery_owner = owner;
     runtime->last_recovery_token = token;
@@ -1907,10 +2257,13 @@ static void permanent_reset_fail(struct permanent_runtime *runtime, unsigned rea
                                  enum permanent_recovery_note note)
 {
     runtime->reset_stage = PERM_RESET_IDLE;
-    runtime->stopping = 1;
+    runtime->reset_failed = runtime->quarantined = 1;
+    runtime->reset_ready = 0;
+    if (note == PERM_REC_REAP_FAILED && runtime->child_reaped)
+        runtime->child_exit_unproven = runtime->waiting_clean = 1;
     runtime->command.detail = reason;
     permanent_recovery_note(runtime, note, runtime->recovery.connection_pid, runtime->recovery_binding);
-    permanent_status(runtime, "RECOVERY_FAILED");
+    permanent_status(runtime, runtime->child_exit_unproven ? "WAIT_CLEANUP" : "RECOVERY_FAILED");
     log_line("recovery failed", reason, "leg", runtime->recovery.leg);
 }
 
@@ -1939,7 +2292,7 @@ static int permanent_replug_source(const struct permanent_runtime *runtime,
         !r14_recovery_new_connection(&runtime->recovery, input.producer_pid, binding) ||
         !aa_perm_fresh(now, input.heartbeat_ms, AA_PERM_TTL_MS) ||
         !aa_perm_fresh(now, begin_ms, 120000u) ||
-        process_identity_check(input.producer_pid, runtime->recovery_connection_start) != PROCESS_LIVE_SAME)
+        permanent_identity_check(runtime,CP_ID_CONNECTION,input.producer_pid,runtime->recovery_connection_start) != PROCESS_LIVE_SAME)
         return 0;
     uint32_t current_binding, current_begin;
     struct aa_ring_snapshot current;
@@ -1980,7 +2333,7 @@ static int permanent_same_child_replug(const struct permanent_runtime *runtime,
 
     uint64_t child_start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
                            aa_perm_get(&page->child_start_lo);
-    if (!child_start || process_identity_check(child, child_start) != PROCESS_LIVE_SAME)
+    if (!child_start || permanent_identity_check(runtime,CP_ID_CLIENT,child,child_start) != PROCESS_LIVE_SAME)
         return 0;
     /* The child identity lookup may block. Sample the live phone witness
      * only afterwards so a revoke during that lookup cannot authorize APR1. */
@@ -2027,7 +2380,7 @@ static int permanent_parked_current(const struct permanent_runtime *runtime)
         return 0;
     uint64_t start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
                      aa_perm_get(&page->child_start_lo);
-    return start && process_identity_check(child, start) == PROCESS_LIVE_SAME &&
+    return start && permanent_identity_check(runtime,CP_ID_CLIENT,child,start) == PROCESS_LIVE_SAME &&
            permanent_parked_reply(runtime);
 }
 
@@ -2082,7 +2435,7 @@ static enum aa_perm_gate permanent_manual_carplay(struct permanent_runtime *runt
     if (parked && runtime->carplay_pid && runtime->carplay_start && runtime->carplay_output.ring &&
         runtime->output.ring != runtime->carplay_output.ring) {
         enum process_identity_result owner =
-            process_identity_check(runtime->carplay_pid, runtime->carplay_start);
+            permanent_identity_check(runtime,CP_ID_READY,runtime->carplay_pid,runtime->carplay_start);
         if (owner == PROCESS_UNKNOWN) return AA_PERM_RETRY;
         if (owner == PROCESS_DEAD || owner == PROCESS_REUSED) {
             unsigned now = now_ms();
@@ -2138,7 +2491,7 @@ static enum aa_perm_gate permanent_manual_source(struct permanent_runtime *runti
         return AA_PERM_DENY;
 #endif
     }
-    uint64_t start = process_identity_start(source.producer_pid);
+    uint64_t start = permanent_identity_start(runtime,CP_ID_PHONE,source.producer_pid,source.generation);
     if (!start) return aa_ring_producer_alive(source.producer_pid)==0 ? AA_PERM_DENY : AA_PERM_RETRY;
     enum aa_perm_gate current = aa_perm_media_current(ring, g_perm_boot, source.producer_pid,
                                                       source.generation, now_ms, aa_ring_producer_alive);
@@ -2187,68 +2540,98 @@ static enum aa_perm_gate permanent_manual_continuity(struct permanent_runtime *r
     return gate;
 }
 
-/* This records an actual process exit after client evidence of checked
- * cleanup and Java-bridge retirement. An unannounced exit remains fatal. */
+/* A reap only proves that the old child exited. Only a current retirement
+ * receipt can certify completion of its old context and Java bridge. */
 static void permanent_observe_exit(struct permanent_runtime *runtime, unsigned now)
 {
     if (runtime->child_reaped || live_owner_running(endpoint_client_pid)) return;
     int reaped = aa_perm_reap_retired(endpoint_client_pid);
     if (!reaped) return;
     runtime->child_reaped = 1;
-    struct aa_perm_value reply;
-    if (aa_perm_read(&g_perm_map.page->reply, &reply) &&
-        reply.generation == runtime->command.generation && reply.state == AA_PERM_TERMINAL) {
-        runtime->terminal = 1;
-        if (runtime->stopping) {
-            if (reply.detail) runtime->quarantined = 1;
-            return;
-        }
-        int retire_proven = reaped == 1 && permanent_cleanup_confirmed(runtime) &&
-            (reply.detail & ~AA_PERM_DETAIL_OPT_OUT) == AA_PERM_DETAIL_RETIRE_OK;
-        unsigned checked = now_ms();
-        unsigned result = retire_proven ? permanent_clean_freshness(&reply, checked) :
-            REC_CLEAN_RETIRE_UNPROVEN;
-        permanent_note_clean_check(runtime, result, &reply, now, checked);
-        if (result == REC_CLEAN_ACCEPTED) {
-            runtime->closed_for_recovery = 1;
-            runtime->quarantined = 1;
-            return;
-        }
+    struct aa_perm_page *page = g_perm_map.page;
+    struct aa_perm_value reply = {0};
+    int terminal = aa_perm_read(&page->reply, &reply) &&
+        reply.generation == runtime->command.generation && reply.state == AA_PERM_TERMINAL;
+    if (runtime->stopping) {
+        if (terminal) runtime->terminal = 1;
+        if (!terminal || reply.detail) runtime->quarantined = 1;
+        return;
     }
-    runtime->quarantined = runtime->stopping = 1;
+    uint64_t parent_start = (uint64_t)aa_perm_get(&page->parent_start_hi) << 32 |
+                            aa_perm_get(&page->parent_start_lo);
+    uint64_t child_start = (uint64_t)aa_perm_get(&page->child_start_hi) << 32 |
+                           aa_perm_get(&page->child_start_lo);
+    int retire_proven = terminal && reaped == 1 && runtime->command.generation &&
+        permanent_cleanup_confirmed(runtime) && (reply.detail & ~AA_PERM_DETAIL_OPT_OUT) == AA_PERM_DETAIL_RETIRE_OK &&
+        aa_perm_matches(page, g_perm_boot, g_perm_pid) && parent_start == g_perm_parent_start &&
+        aa_perm_get(&page->child_pid) == (unsigned)endpoint_client_pid && child_start &&
+        aa_perm_get(&page->bridge_status_floor) &&
+        aa_perm_get(&page->bridge_selection_withdrawn) == !!(reply.detail & AA_PERM_DETAIL_OPT_OUT);
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (cm_runtime.failed || cm_runtime_close_pending()) retire_proven = 0;
+#endif
+    unsigned checked = now_ms();
+    unsigned result = retire_proven ? permanent_clean_freshness(&reply, checked) :
+        terminal ? REC_CLEAN_RETIRE_UNPROVEN : REC_CLEAN_CHILD_GONE;
+    permanent_note_clean_check(runtime, result, &reply, now, checked);
+    if (result == REC_CLEAN_ACCEPTED) {
+        runtime->terminal = runtime->closed_for_recovery = runtime->quarantined = 1;
+        if (reply.detail & AA_PERM_DETAIL_OPT_OUT) runtime->opted_out = 1;
+        return;
+    }
+    runtime->child_exit_unproven = runtime->quarantined = runtime->waiting_clean = 1;
+    if (runtime->command.generation) permanent_revoke(runtime, now);
+    permanent_status(runtime, "WAIT_CLEANUP");
 }
 
 static int permanent_recovery_spawn(struct permanent_runtime *runtime, unsigned now)
 {
-    if (g_clock_bad || !direct_retire_for_retry()) {
-        permanent_reset_fail(runtime, 31u, PERM_REC_ROUTE_CONFLICT);
-        return 0;
+    if (permanent_disable_probe()!=CP_VALID || runtime->menu_hold) {
+        runtime->reset_stage=PERM_RESET_PREPARING;
+        permanent_status(runtime,"RECOVERY_WAIT_CONTROL_IO");return 1;
     }
-    if (!permanent_replace_page()) {
-        permanent_reset_fail(runtime, 32u, PERM_REC_SPAWN_FAILED);
-        return 0;
+    if (g_clock_bad) {
+        permanent_reset_fail(runtime,31u,PERM_REC_ROUTE_CONFLICT);return 0;
     }
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
-    aa_perm_put(&g_perm_map.page->parent_start_lo, (uint32_t)g_perm_parent_start);
-    aa_perm_put(&g_perm_map.page->parent_start_hi, (uint32_t)(g_perm_parent_start >> 32));
-    if (!cm_runtime_next_child(runtime->child_reaped)) {
-        permanent_reset_fail(runtime, 32u, PERM_REC_SPAWN_FAILED);
-        return 0;
+    enum cmown_result ready=cm_runtime_next_child_prepare(runtime->child_reaped);
+    if (ready==CMOWN_BUSY) {
+        runtime->reset_stage=PERM_RESET_PREPARING;
+        permanent_status(runtime,"RECOVERY_WAIT_CM");return 1;
     }
+    if (ready!=CMOWN_DONE) {
+        permanent_reset_fail(runtime,32u,PERM_REC_SPAWN_FAILED);return 0;
+    }
+#endif
+    int route=direct_retire_for_retry();
+    if (!route) {
+        runtime->reset_stage=PERM_RESET_PREPARING;
+        permanent_status(runtime,"RECOVERY_WAIT_ROUTE");return 1;
+    }
+    if (route<0) {
+        permanent_reset_fail(runtime,31u,PERM_REC_ROUTE_CONFLICT);return 0;
+    }
+    if (!permanent_replace_page()) {
+        permanent_reset_fail(runtime,32u,PERM_REC_SPAWN_FAILED);return 0;
+    }
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    aa_perm_put(&g_perm_map.page->parent_start_lo,(uint32_t)g_perm_parent_start);
+    aa_perm_put(&g_perm_map.page->parent_start_hi,(uint32_t)(g_perm_parent_start>>32));
+    cm_runtime_next_child_commit();
 #endif
     aa_perm_put(&g_perm_map.page->recovery_baseline, runtime->recovery_baseline);
     aa_perm_put(&g_perm_map.page->recovery_binding, runtime->recovery_binding);
     aa_perm_put(&g_perm_map.page->recovery_replug_ms, runtime->recovery_replug_at);
     aa_perm_put(&g_perm_map.page->recovery_generation, runtime->recovery_old_leg + 1u);
+    /* The fresh page has no TX completion belonging to the former child. */
+    runtime->command = (struct aa_perm_value){0};
     if (!session_mint_endpoint('r') || ctrl_spawn() <= 0) {
         permanent_reset_fail(runtime, 32u, PERM_REC_SPAWN_FAILED);
         return 0;
     }
     runtime->child_reaped = runtime->terminal = runtime->closed_for_recovery = 0;
-    runtime->command = (struct aa_perm_value){0};
-    uint64_t child_start = process_identity_start((unsigned)endpoint_client_pid);
-    aa_perm_put(&g_perm_map.page->child_start_lo, (uint32_t)child_start);
-    aa_perm_put(&g_perm_map.page->child_start_hi, (uint32_t)(child_start >> 32));
+    aa_perm_put(&g_perm_map.page->child_start_lo, 0);
+    aa_perm_put(&g_perm_map.page->child_start_hi, 0);
     aa_perm_put(&g_perm_map.page->child_pid, (unsigned)endpoint_client_pid);
     permanent_publish(runtime, 0);
     runtime->reset_at = now;
@@ -2265,7 +2648,9 @@ static int permanent_recovery_tick(struct permanent_runtime *runtime,
                                    const struct aa_perm_value *reply,
                                    int own_reply, int in_leg, unsigned now)
 {
-    if (runtime->stopping) return 0;
+    if (runtime->stopping || runtime->child_exit_unproven || runtime->reset_failed) return 0;
+    if (runtime->reset_stage==PERM_RESET_PREPARING)
+        return permanent_recovery_spawn(runtime,now);
     if (runtime->reset_stage == PERM_RESET_STARTING) {
         if (!live_owner_running(endpoint_client_pid) || now - runtime->reset_at >= 15000u) {
             permanent_reset_fail(runtime, 33u, PERM_REC_BIND_FAILED);
@@ -2277,7 +2662,7 @@ static int permanent_recovery_tick(struct permanent_runtime *runtime,
             permanent_reset_fail(runtime, 34u, PERM_REC_ROUTE_CONFLICT);
             return 0;
         }
-        if (!permanent_route_owned()) {
+        if (!permanent_child_identity(runtime) || !permanent_route_owned()) {
             permanent_publish(runtime, 0);
             return 1;
         }
@@ -2310,7 +2695,11 @@ static int permanent_recovery_tick(struct permanent_runtime *runtime,
         }
         return permanent_recovery_spawn(runtime, now);
     }
-    if (in_leg || !runtime->recovery.connection_token || runtime->reset_attempted) return 0;
+    if (in_leg || !runtime->recovery.connection_token || runtime->reset_attempted ||
+        (runtime->closed_for_recovery && runtime->opted_out)) return 0;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (cm_runtime_close_pending()) return 0;
+#endif
 
     uint32_t owner = 0, token = permanent_connection(runtime, &owner);
     if (!r14_recovery_new_connection(&runtime->recovery, owner, token)) {
@@ -2335,8 +2724,12 @@ static int permanent_recovery_tick(struct permanent_runtime *runtime,
         return 0;
     }
     struct permanent_replug_witness witness;
-    unsigned begin_ms = permanent_replug_source(runtime, &witness, now) && witness.binding == token
-        ? witness.begin_ms : 0;
+    /* An async identity lookup may still be pending. Do not spend the finite
+     * replacement budget or publish a zero APR1 witness in that case. */
+    if (!permanent_replug_source(runtime,&witness,now) || witness.binding!=token) return 0;
+    uint32_t checked_owner=0;
+    if (permanent_connection(runtime,&checked_owner)!=token || checked_owner!=owner) return 0;
+    unsigned begin_ms=witness.begin_ms;
     runtime->recovery_baseline = runtime->recovery.connection_token;
     if (!r14_recovery_replug(&runtime->recovery, owner, token)) return 0;
     runtime->recovery_old_leg = runtime->recovery.leg;
@@ -2775,6 +3168,7 @@ static int permanent_recovery_slate(struct permanent_runtime *runtime, unsigned 
 static int permanent_carplay_resume(struct permanent_runtime *runtime, uint32_t pid,
                                     uint32_t generation, unsigned now)
 {
+    runtime->carplay_identity_wait_at=0;
     if (!aa_perm_stream_carplay_resume(&runtime->stream, pid, generation,
                                        runtime->carplay_view_after_ns)) {
         permanent_revoke(runtime, now);
@@ -2814,7 +3208,7 @@ static enum aa_perm_gate permanent_carplay_recreate_ready(struct permanent_runti
     enum aa_perm_gate android = permanent_android_source(runtime);
     if (android != AA_PERM_DENY)
         return android == AA_PERM_ALLOW ? AA_PERM_DENY : AA_PERM_RETRY;
-    enum process_identity_result owner = process_identity_check(phone->pid, phone->start);
+    enum process_identity_result owner = permanent_identity_check(runtime,CP_ID_READY,phone->pid,phone->start);
     if (owner != PROCESS_LIVE_SAME)
         return owner == PROCESS_UNKNOWN ? AA_PERM_RETRY : AA_PERM_DENY;
     return aa_perm_media_current(runtime->carplay_output.ring, g_perm_boot, phone->pid,
@@ -2891,18 +3285,15 @@ static void permanent_media_turn(struct permanent_runtime *runtime, unsigned now
                 return;
             }
         }
-        runtime->tx.fd = open("/dev/transport_server/spawn/isoTX", Q_WRONLY | Q_NONBLOCK);
-        if (runtime->tx.fd < 0)
-            log_line("permanent isoTX fallback", (unsigned)errno_get(), "leg", runtime->command.generation);
+        if (runtime->tx_io_pending) return;
+        if (!runtime->tx_open_known) {
+            (void)permanent_resource_submit(runtime,TX_OPEN,now);
+            return;
+        }
         enum aa_perm_gate gate = permanent_permit(runtime, gen);
         if (gate == AA_PERM_RETRY) {
-            if (runtime->tx.fd < 0 || close(runtime->tx.fd) == 0) {
-                runtime->tx.fd = -1;
-                return;
-            }
-            runtime->tx.fd = -1;
-            runtime->tx_error = 1;
-            permanent_revoke(runtime, now);
+            if (runtime->tx.fd>=0) (void)permanent_resource_submit(runtime,TX_CLOSE,now);
+            else runtime->tx_open_known=0;
             return;
         }
         if (gate != AA_PERM_ALLOW || !r14_recovery_focused(&runtime->recovery, permanent_ns(runtime))) {
@@ -3022,6 +3413,7 @@ static int permanent_handoff_authorized(struct permanent_runtime *runtime,
 
 static int permanent_carplay_to_slate(struct permanent_runtime *runtime, unsigned now)
 {
+    runtime->carplay_identity_wait_at=0;
     struct aa_ring *ring = runtime->android_output.ring;
     struct aa_ring_snapshot next;
     if (!permanent_handoff_drained(runtime, now)) return 0;
@@ -3093,6 +3485,24 @@ static enum permanent_cp_end permanent_carplay_ended(struct permanent_runtime *r
     return CP_END_WAIT;
 }
 
+static int permanent_carplay_identity_ready(struct permanent_runtime *runtime,unsigned now)
+{
+    enum process_identity_result identity=permanent_identity_check(runtime,CP_ID_READY,
+        runtime->carplay_pid,runtime->carplay_start);
+    if (identity==PROCESS_UNKNOWN) {
+        if (!runtime->carplay_identity_wait_at) runtime->carplay_identity_wait_at=now;
+        if (now-runtime->carplay_identity_wait_at>=AA_PERM_TTL_MS)
+            permanent_media_fault(runtime,AA_RING_REASON_WRITER_LOST,AA_PERM_FAULT_OWNER,now);
+        return 0;
+    }
+    runtime->carplay_identity_wait_at=0;
+    if (identity!=PROCESS_LIVE_SAME) {
+        permanent_media_fault(runtime,AA_RING_REASON_WRITER_LOST,AA_PERM_FAULT_OWNER,now);
+        return 0;
+    }
+    return 1;
+}
+
 /* Return whether this turn may run the selected media. Keep the route
  * generation, view, lower fd and TX ledger through a source change. */
 static int permanent_carplay_turn(struct permanent_runtime *runtime,
@@ -3102,6 +3512,7 @@ static int permanent_carplay_turn(struct permanent_runtime *runtime,
     if (!runtime->recovery.admitted_at_ns)
         return *source == AA_PERM_ALLOW;
     if (permanent_is_carplay(runtime)) {
+        if (!permanent_carplay_identity_ready(runtime,now)) return 0;
         int missing = *source == AA_PERM_DENY ||
             (*source == AA_PERM_RETRY && now - runtime->source_seen_at > AA_PERM_TTL_MS);
         if (runtime->stream.offset && (runtime->carplay_view_after_ns || runtime->carplay_resync)) {
@@ -3200,6 +3611,7 @@ static int permanent_carplay_turn(struct permanent_runtime *runtime,
     runtime->last_status = 0;
     runtime->source_seen_at = now;
     permanent_focus_stop(runtime, now);
+    runtime->carplay_identity_wait_at=0;
     log_line("CP111_MEDIA_TO_PHONE", runtime->recovery.leg, "generation", next.generation);
     return 0;
 }
@@ -3384,6 +3796,9 @@ static int permanent_menu_hold_poll(struct permanent_runtime *runtime)
 
 static void permanent_menu_hold_ack(struct permanent_runtime *runtime, unsigned now)
 {
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    if (cm_runtime_close_pending()) return;
+#endif
     if (runtime->menu_hold != 1 || runtime->stopping || runtime->quarantined ||
         runtime->waiting_clean || runtime->reset_stage || runtime->recovery.active || g_clock_bad ||
         runtime->stream.prepared.active || runtime->tx.fd >= 0 ||
@@ -3414,7 +3829,7 @@ static void permanent_menu_hold_ack(struct permanent_runtime *runtime, unsigned 
             runtime->clean_check.reply_state != AA_PERM_CLEAN ||
             !aa_perm_matches(page, g_perm_boot, g_perm_pid) ||
             aa_perm_get(&page->child_pid) != child || !child || !start ||
-            process_identity_check(child, start) != PROCESS_LIVE_SAME)
+            permanent_identity_check(runtime,CP_ID_CLIENT,child,start) != PROCESS_LIVE_SAME)
             return;
         /* Recheck the still-live matching terminal proof after the identity
          * lookup. A torn read may be retried on the next held turn. */
@@ -3435,6 +3850,163 @@ static void permanent_menu_hold_ack(struct permanent_runtime *runtime, unsigned 
     }
 }
 
+/* Stay in the same authorized controller while a prerequisite is unavailable.
+ * Poll the explicit stop marker and honor menu hold between every attempt.
+ * No child or lower transfer exists during this stage of startup. */
+static int permanent_startup_gate(struct permanent_runtime *runtime)
+{
+    for (;;) {
+        unsigned now = now_ms();
+        enum control_probe_state disabled = permanent_disable_sample_runtime(runtime, now, 0);
+        if (disabled == CP_INVALID) return 0;
+        if (g_clock_bad) break;
+        if (permanent_menu_hold_poll(runtime)) {
+            permanent_menu_hold_ack(runtime, now);
+            permanent_status_refresh(runtime, now);
+        } else if (disabled == CP_VALID) {
+            return 1;
+        } else if (!runtime->status_at || now - runtime->status_at >= 500u) {
+            permanent_status(runtime, "WAIT_CONTROL_IO");
+        }
+        if (ms_sleep(CONTROL_PROBE_POLL_MS) != 0) break;
+    }
+    permanent_startup_note(runtime, REC_STARTUP_CLOCK, (unsigned)errno_get(),
+                           REC_FAULT_STARTUP_BLOCKED, now_ms());
+    permanent_status(runtime, "STARTUP_BLOCKED");
+    return 0;
+}
+
+static int permanent_startup_pause(struct permanent_runtime *runtime, unsigned reason,
+                                   unsigned error)
+{
+    if (g_startup_retries != UINT32_MAX) ++g_startup_retries;
+    int changed = g_startup_fault.origin_control != reason || g_startup_fault.stage != REC_FAULT_STARTUP_RETRY;
+    permanent_startup_note(runtime, reason, error, REC_FAULT_STARTUP_RETRY, now_ms());
+    permanent_status(runtime, "STARTUP_RETRY");
+    if (changed || g_startup_retries % 60u == 0)
+        log_line("STARTUP_RETRY", g_startup_retries, "reason", reason);
+    /* A fixed bounded-rate retry, including when clocks cannot advance.
+     * An intervening marker/hold is checked before any subsequent attempt. */
+    if (ms_sleep(PERMANENT_STARTUP_RETRY_MS) == 0)
+        return permanent_startup_gate(runtime);
+    permanent_startup_note(runtime, REC_STARTUP_CLOCK, (unsigned)errno_get(),
+                           REC_FAULT_STARTUP_BLOCKED, now_ms());
+    permanent_status(runtime, "STARTUP_BLOCKED");
+    return 0;
+}
+
+/* Each successful stage remains owned and idle. Each repeat is confined to
+ * a failed allocation/creation call which has returned; exclusive mappings
+ * and the existing process-lifetime observers remain in force. */
+static int permanent_startup_client(struct permanent_runtime *runtime)
+{
+    if (!permanent_startup_gate(runtime)) return 0;
+    while (!aa_perm_create(&g_perm_map, ppath(AA_PERM_PAGE_FILE), g_perm_boot, g_perm_pid)) {
+        if (!permanent_startup_pause(runtime, REC_STARTUP_CONTROL_PAGE, 0))
+            return 0;
+    }
+    aa_perm_put(&g_perm_map.page->parent_start_lo, (uint32_t)g_perm_parent_start);
+    aa_perm_put(&g_perm_map.page->parent_start_hi, (uint32_t)(g_perm_parent_start >> 32));
+    if (!permanent_startup_gate(runtime)) return 0;
+    while (!r14_focus_create(&runtime->focus, g_perm_boot, g_perm_pid, g_perm_parent_start)) {
+        if (!permanent_startup_pause(runtime, REC_STARTUP_FOCUS_PAGE, 0))
+            return 0;
+    }
+    if (!permanent_startup_gate(runtime)) return 0;
+    while (!(runtime->executor = tx_executor_start(permanent_tx_driver, permanent_tx_clock_ns))) {
+        if (!permanent_startup_pause(runtime, REC_STARTUP_TX_EXECUTOR, 0))
+            return 0;
+    }
+    runtime->worker_priority = tx_executor_priority(runtime->executor);
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    if (!cp_selection_start(g_perm_boot, g_perm_pid, g_perm_parent_start, now_ms()))
+        log_line("CP_ROUTE_SELECTION_UNAVAILABLE", 0, 0, 0);
+#endif
+    tx_priority_raise(TX_PRIORITY_DELTA, &runtime->most_priority);
+    if (!permanent_startup_gate(runtime)) return 0;
+    while (!session_mint_endpoint('w')) {
+        if (!permanent_startup_pause(runtime, REC_STARTUP_SESSION, 0))
+            return 0;
+    }
+    endpoint_start();
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    for (;;) {
+        if (!permanent_startup_gate(runtime)) return 0;
+        enum cmown_result cm_started = cm_runtime_start();
+        if (cm_started == CMOWN_DONE) break;
+        if (cm_started == CMOWN_WAITING) {
+            if (!permanent_startup_pause(runtime, REC_STARTUP_CM_SETUP, 0))
+                return 0;
+        } else if (cm_started == CMOWN_BUSY) {
+            permanent_status(runtime, "WAIT_CM_START");
+            if (ms_sleep(AA_PERM_TICK_MS) != 0) {
+                permanent_startup_note(runtime, REC_STARTUP_CLOCK, (unsigned)errno_get(),
+                                       REC_FAULT_STARTUP_BLOCKED, now_ms());
+                return 0;
+            }
+        } else {
+            /* An ambiguous native install failure has no restart proof. */
+            permanent_startup_note(runtime, REC_STARTUP_CM_REFUSED, 0,
+                                   REC_FAULT_STARTUP_BLOCKED, now_ms());
+            permanent_status(runtime, "CM_OWNER_ERROR");
+            return 0;
+        }
+    }
+#endif
+    if (!permanent_startup_gate(runtime)) return 0;
+    /* The existing exclusive receipt is published once. A failed publication
+     * may have left an ambiguous record, so it remains terminal. */
+    if (!aa_owner_publish(ppath(AA_PERM_SPAWN_INTENT_FILE), g_perm_boot, g_perm_pid,
+                          g_perm_parent_start, g_perm_owner_epoch)) {
+        permanent_startup_note(runtime, REC_STARTUP_SPAWN_INTENT, 0,
+                               REC_FAULT_STARTUP_BLOCKED, now_ms());
+        permanent_status(runtime, "SPAWN_ERROR");
+        return 0;
+    }
+    /* A failed P_NOWAIT spawn has returned without a child. Retry the single
+     * creation operation in this owner, never mint a second ownership record.
+     * Recheck installation readiness and any menu hold before spawning. */
+    do {
+        if (!permanent_startup_gate(runtime)) return 0;
+        if (ctrl_spawn() > 0) {
+            permanent_startup_ready(runtime, now_ms());
+            return 1;
+        }
+    } while (permanent_startup_pause(runtime, REC_STARTUP_SPAWN, (unsigned)errno_get()));
+    return 0;
+}
+
+/* No client or lower resource has been admitted on this path. Stop the
+ * independent observers before unmapping their inputs. A BUSY CM observer
+ * keeps its mapping and this controller alive until deactivation succeeds. */
+static int permanent_startup_cleanup(struct permanent_runtime *runtime)
+{
+    runtime->stopping=1;
+    control_probe_stop();
+#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
+    cp_selection_stop();
+#endif
+    if (!tx_executor_stop(runtime->executor)) {
+        permanent_status(runtime,"SHUTDOWN_PENDING");return 0;
+    }
+    runtime->executor=0;
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+    while (cm_runtime_stop()!=CMOWN_DONE) {
+        permanent_status(runtime,"SHUTDOWN_CM_WAIT");
+        if (ms_sleep(AA_PERM_TICK_MS)!=0) {
+            /* Retain the uncertain observer's storage on a failed OS wait. */
+            recovery_fault_writer_stop();return 0;
+        }
+    }
+#endif
+    session_end();
+    r14_focus_close(&runtime->focus);
+    aa_perm_close(&g_perm_map,ppath(AA_PERM_PAGE_FILE));
+    permanent_status(runtime, runtime->fault_record.stage == REC_FAULT_STARTUP_BLOCKED ?
+                     "STARTUP_BLOCKED" : "SHUTDOWN_CLEAN");
+    recovery_fault_writer_stop();return 0;
+}
+
 static int permanent_worker(void)
 {
     struct permanent_runtime runtime = {.tx = {.fd = -1}};
@@ -3444,83 +4016,30 @@ static int permanent_worker(void)
         aa_park_path(runtime.park_path, "/dev/shmem/aidnav-", runtime.park_nonce, "park.bin");
         aa_park_path(runtime.park_intent_path, "/dev/shmem/aidnav-", runtime.park_nonce, "park-intent.bin");
     }
-    if (aa_perm_disable_requested(runtime.disable_path)) {
+    runtime.fault_record = g_startup_fault;
+    if (permanent_disable_probe()==CP_INVALID) {
         permanent_status(&runtime, "DISABLED");
         return 0;
     }
-    /* Boot authority begins only after the genuine claim is retired.
-     * Successor 2 uses the existing authority; it never touches the arm. */
+    /* A single unchanged authorization for the entire controller lifetime. */
     if (g_perm_owner_epoch == 1 &&
         (!arm_retire(arm_table(), g_dir, "used") ||
          !aa_owner_publish(ppath(AA_PERM_AUTHORITY_FILE), g_perm_boot, g_perm_pid,
                            g_perm_parent_start, 1))) {
+        permanent_startup_note(&runtime, REC_STARTUP_AUTHORITY, 0,
+                               REC_FAULT_STARTUP_BLOCKED, now_ms());
         permanent_status(&runtime, "AUTHORITY_ERROR");
         return 0;
     }
-    if (!aa_perm_create(&g_perm_map, ppath(AA_PERM_PAGE_FILE), g_perm_boot, g_perm_pid)) {
-        permanent_status(&runtime, "CONTROL_ERROR");
-        return 0;
-    }
-    aa_perm_put(&g_perm_map.page->parent_start_lo, (uint32_t)g_perm_parent_start);
-    aa_perm_put(&g_perm_map.page->parent_start_hi, (uint32_t)(g_perm_parent_start >> 32));
-    if (!r14_focus_create(&runtime.focus, g_perm_boot, g_perm_pid, g_perm_parent_start)) {
-        permanent_status(&runtime, "CONTROL_ERROR");
-        aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));
-        return 0;
-    }
-    runtime.executor = tx_executor_start(permanent_tx_driver, permanent_tx_clock_ns);
-    if (!runtime.executor) {
-        permanent_status(&runtime, "TX_EXECUTOR_ERROR");
-        r14_focus_close(&runtime.focus);
-        aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));
-        return 0;
-    }
-    runtime.worker_priority = tx_executor_priority(runtime.executor);
-    (void)recovery_fault_writer_start();
-#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
-    if (!cp_selection_start(g_perm_boot, g_perm_pid, g_perm_parent_start, now_ms()))
-        log_line("CP_ROUTE_SELECTION_UNAVAILABLE", 0, 0, 0);
-#endif
-    tx_priority_raise(TX_PRIORITY_DELTA, &runtime.most_priority);
-    session_mint();                    /* endpoint nonce, fixed for this boot */
-    endpoint_start();
-#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
-    if (!cm_runtime_start()) {
-        permanent_status(&runtime, "CM_OWNER_ERROR");
-        recovery_fault_writer_stop();
-#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
-        cp_selection_stop();
-#endif
-        cm_runtime_stop();
-        session_end();
-        (void)tx_executor_stop(runtime.executor);
-        r14_focus_close(&runtime.focus);
-        aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));
-        return 0;
-    }
-#endif
-    /* Publish before any app107 child could exist. If publication tears,
-     * the retained name blocks takeover and this owner does not spawn. */
-    if (!aa_owner_publish(ppath(AA_PERM_SPAWN_INTENT_FILE), g_perm_boot, g_perm_pid,
-                          g_perm_parent_start, g_perm_owner_epoch) || ctrl_spawn() <= 0) {
-        permanent_status(&runtime, "SPAWN_ERROR");
-        recovery_fault_writer_stop();
-#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
-        cp_selection_stop();
-#endif
-#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
-        cm_runtime_stop();
-#endif
-        session_end();
-        (void)tx_executor_stop(runtime.executor);
-        r14_focus_close(&runtime.focus);
-        aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));
-        return 0;
-    }
+    /* Only the established unique controller can own the persistent journal.
+     * Startup diagnostics collected before this point were RAM-only. */
+    g_startup_authorized = 1;
+    g_diagnostic_retry_set = 0;
+    permanent_diagnostic_start(&runtime, now_ms());
+    if (!permanent_startup_client(&runtime)) return permanent_startup_cleanup(&runtime);
     send_install(1);
-    uint64_t child_start = process_identity_start((unsigned)endpoint_client_pid);
-    aa_perm_put(&g_perm_map.page->child_start_lo, (uint32_t)child_start);
-    aa_perm_put(&g_perm_map.page->child_start_hi, (uint32_t)(child_start >> 32));
+    aa_perm_put(&g_perm_map.page->child_start_lo, 0);
+    aa_perm_put(&g_perm_map.page->child_start_hi, 0);
     aa_perm_put(&g_perm_map.page->child_pid, (unsigned)endpoint_client_pid);
     permanent_publish(&runtime, 0);
     permanent_status(&runtime, "WAIT_ROUTE");
@@ -3532,12 +4051,21 @@ static int permanent_worker(void)
     enum aa_perm_gate source = AA_PERM_RETRY;
     for (;;) {
         unsigned now = now_ms();
+        if (!++runtime.loop_seq) ++runtime.loop_seq;
         if (now != last_clock) clock_iterations = 0;
         last_clock = now;
         if (++clock_iterations > 4096u) g_clock_bad = 1;
         if (g_clock_bad || failed_sleeps > SLEEP_FAIL_MAX) runtime.quarantined = runtime.stopping = 1;
 
+        unsigned disable_age=UINT32_MAX;
+        enum control_probe_state disable_state = permanent_disable_sample_runtime(&runtime, now, &disable_age);
+        int disable_route_allowed=permanent_disable_active(&runtime,disable_state,
+                                                          disable_age,now,in_leg);
         permanent_tx_collect(&runtime, now);
+        int child_identity_ready=permanent_child_identity(&runtime);
+        if (disable_state == CP_VALID && !runtime.command.generation && !runtime.recovery.leg &&
+            !runtime.stopping && !runtime.quarantined && !runtime.child_exit_unproven && !runtime.child_reaped && child_identity_ready)
+            permanent_startup_ready(&runtime, now);
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
         cm_runtime_tick(&runtime, now);
 #endif
@@ -3547,14 +4075,14 @@ static int permanent_worker(void)
             permanent_tx_note("tx.first-stall.status", runtime.command.generation,
                               runtime.tx_id, now - runtime.tx_started_at);
         }
-        if (in_leg && (runtime.tx_error || (runtime.stream.prepared.active &&
+        if (in_leg && (runtime.tx_error || ((runtime.stream.prepared.active || runtime.tx_io_pending) &&
             now - runtime.tx_started_at >= AA_PERM_BUSY_TIMEOUT_MS)))
             permanent_revoke(&runtime, now);
 
         struct aa_perm_value reply = {0};
         int has_reply = aa_perm_read(&g_perm_map.page->reply, &reply);
         int own_reply = has_reply && reply.generation == runtime.command.generation;
-        if (runtime.stopping && own_reply && reply.state == AA_PERM_TERMINAL) {
+        if (runtime.stopping && !runtime.child_exit_unproven && own_reply && reply.state == AA_PERM_TERMINAL) {
             runtime.terminal = 1;
             if (reply.detail) runtime.quarantined = 1;
         }
@@ -3566,7 +4094,7 @@ static int permanent_worker(void)
                        (runtime.stopping && !(runtime.command.state & AA_PERM_SHUTDOWN));
         if (periodic) {
             last_tick = now;
-            if (aa_perm_disable_requested(runtime.disable_path)) runtime.stopping = 1;
+            if (disable_state==CP_INVALID) runtime.stopping=1;
             if (permanent_menu_hold_poll(&runtime) && in_leg) permanent_revoke(&runtime, now);
             int reset_owns_turn = (!runtime.menu_hold || runtime.reset_stage) &&
                 permanent_recovery_tick(&runtime, &reply, own_reply, in_leg, now);
@@ -3575,7 +4103,9 @@ static int permanent_worker(void)
                 /* A route operation may wait for the original registry lock.
                  * While media can hold lower work, keep that lock outside control. */
                 if (!runtime.stopping && !runtime.quarantined &&
-                    !runtime.stream.prepared.active) direct_poll();
+                    !runtime.stream.prepared.active &&
+                    (disable_state != CP_UNAVAILABLE || in_leg || runtime.waiting_clean || runtime.reset_stage))
+                    direct_poll();
                 if (direct_binding.published && !permanent_route_owned()) {
                     if (runtime.stream.prepared.active) {
                         runtime.route_lost = 1;
@@ -3593,15 +4123,13 @@ static int permanent_worker(void)
                         }
                     }
                 }
-                if (!direct_binding.published && !runtime.stopping &&
+                if (!direct_binding.published && !runtime.stopping && !runtime.quarantined &&
                     now - runtime.last_status >= 1000u) {
                     permanent_status(&runtime, "WAIT_ROUTE");
                     runtime.last_status = now;
                 }
-                unsigned flags = runtime.command.state;
-                if (runtime.stopping) flags |= AA_PERM_SHUTDOWN;
-                if (permanent_route_owned()) flags |= AA_PERM_ROUTE;
-                else flags &= ~AA_PERM_ROUTE;
+                unsigned flags = permanent_route_flags(&runtime,disable_route_allowed,
+                                                       permanent_route_owned());
                 permanent_publish(&runtime, flags);
                 if (in_leg || runtime.waiting_clean)
                     permanent_recheck_disconnect_receipt(&runtime);
@@ -3610,18 +4138,27 @@ static int permanent_worker(void)
                 uint32_t owner = 0, token = permanent_connection(&runtime, &owner);
                 if (in_leg && own_reply && reply.state == AA_PERM_PLAYING &&
                     !(runtime.command.state & AA_PERM_REVOKE) && token) {
-                    if (runtime.connection_owner != owner || !runtime.connection_start)
-                        runtime.connection_start = process_identity_start(owner);
-                    runtime.connection_owner = owner;
-                    runtime.connection_token = token;
+                    if (runtime.connection_owner!=owner || runtime.connection_token!=token ||
+                        !runtime.connection_start) {
+                        uint64_t observed=permanent_identity_start(&runtime,CP_ID_CONNECTION,owner,token);
+                        if (observed) {
+                            runtime.connection_start=observed;
+                            runtime.connection_owner=owner;
+                            runtime.connection_token=token;
+                        }
+                    }
                 }
             }
         }
 
-        if (!in_leg && runtime.waiting_clean) {
+        if (!in_leg && (runtime.waiting_clean || runtime.quarantined ||
+                       (runtime.command.state & AA_PERM_CANCEL_OWN)) &&
+            !runtime.child_exit_unproven) {
+            permanent_cancel_after_drain(&runtime, now);
             int completed = permanent_confirm_delayed_cleanup(&runtime, &reply, own_reply, now);
             permanent_cleanup_timing(&runtime, now, &reply, own_reply,
-                                     completed ? runtime.status_state : "wait_clean_reply");
+                completed ? runtime.status_state :
+                (runtime.command.state & AA_PERM_CANCEL_OWN) ? "cancel_own" : "wait_clean_reply");
             /* Next admission must use a loop clock at or after the CLEAN
              * decision, even if a check blocked in this turn. */
             if (completed) continue;
@@ -3636,6 +4173,10 @@ static int permanent_worker(void)
             (void)permanent_park_ticket(&runtime, &manual);
         }
         if (!in_leg && !runtime.menu_hold && !runtime.stopping && !runtime.reset_stage &&
+#if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
+            !cm_runtime_close_pending() &&
+#endif
+            !runtime.tx_io_pending && child_identity_ready && permanent_disable_probe()==CP_VALID &&
             !runtime.quarantined && !runtime.waiting_clean && permanent_route_owned() &&
             (!runtime.opted_out || manual.revision ||
              permanent_same_child_replug(&runtime, &replug, now))) {
@@ -3675,7 +4216,7 @@ static int permanent_worker(void)
                 (!replug.binding || permanent_same_child_replug(&runtime, &replug, now_ms())) &&
                 (!manual.revision ||
                  (permanent_park_ticket(&runtime, &latest) && latest.revision == manual.revision)) &&
-                !permanent_menu_hold_poll(&runtime)) {
+                !permanent_menu_hold_poll(&runtime) && permanent_disable_admit(&runtime)) {
                 uint32_t leg = r14_recovery_start(&runtime.recovery, ready_source.producer_pid,
                                                   ready_source.generation, now);
                 if (leg) {
@@ -3737,11 +4278,6 @@ static int permanent_worker(void)
                     source = aa_perm_media_current(runtime.output.ring, g_perm_boot,
                                                     runtime.stream.owner, runtime.stream.generation,
                                                     now_ms, aa_ring_producer_alive);
-#if defined(AIDNAV_CARPLAY_111) && AIDNAV_CARPLAY_111
-                if (periodic && permanent_is_carplay(&runtime) &&
-                    process_identity_check(runtime.carplay_pid, runtime.carplay_start) != PROCESS_LIVE_SAME)
-                    source = AA_PERM_DENY;
-#endif
                 if (source == 1) runtime.source_seen_at = now;
                 if (!permanent_is_carplay(&runtime) &&
                     (source < 0 || (source == 0 && now - runtime.source_seen_at > AA_PERM_TTL_MS)))
@@ -3751,9 +4287,11 @@ static int permanent_worker(void)
             }
             if (runtime.command.state & AA_PERM_REVOKE) {
                 permanent_finish_tx(&runtime, now);
+                permanent_cancel_after_drain(&runtime, now);
                 int completed = permanent_complete_leg(&runtime, &reply, own_reply, now);
                 permanent_cleanup_timing(&runtime, now, &reply, own_reply,
                     completed ? runtime.status_state :
+                    (runtime.command.state & AA_PERM_CANCEL_OWN) ? "cancel_own" :
                     (runtime.command.state & AA_PERM_TXDONE) ? "wait_clean_reply" : "wait_tx_drain");
                 if (completed) {
                     in_leg = 0;
@@ -3768,13 +4306,16 @@ static int permanent_worker(void)
 
         if ((runtime.quarantined || runtime.opted_out) && !runtime.stopping &&
             !runtime.reset_stage && now - runtime.last_status >= 1000u) {
-            permanent_status(&runtime, runtime.quarantined ? "QUARANTINED" : "RECOVERY_WAIT_BINDING");
+            permanent_status(&runtime, runtime.child_exit_unproven ? "WAIT_CLEANUP" :
+                (runtime.command.state & AA_PERM_CANCEL_OWN) ? "RECOVERY_CANCELLING" :
+                runtime.reset_failed ? "RECOVERY_FAILED" :
+                runtime.quarantined ? "QUARANTINED" : "RECOVERY_WAIT_BINDING");
             runtime.last_status = now;
         }
         if (runtime.stopping) {
             if (!shutdown_at) shutdown_at = now;
             if (runtime.child_reaped && !in_leg && !runtime.stream.prepared.active &&
-                runtime.tx.fd < 0)
+                !runtime.tx_io_pending && runtime.tx.fd < 0)
                 break;
             if (shutdown_turns < 34000u) ++shutdown_turns;
             if ((shutdown_turns == 34000u || now - shutdown_at >= 65000u) &&
@@ -3800,8 +4341,8 @@ static int permanent_worker(void)
 #endif
         permanent_status_refresh(&runtime, now);
         permanent_pes_report(&runtime, now);
-        int wait_rc = in_leg && runtime.stream.prepared.active
-            ? tx_executor_wait(runtime.executor, 2u) : ms_sleep(in_leg ? 2u : AA_PERM_TICK_MS);
+        int wait_rc = in_leg && (runtime.stream.prepared.active || runtime.tx_io_pending)
+            ? tx_executor_wait(runtime.executor, 2u) : ms_sleep(in_leg ? 2u : CONTROL_PROBE_POLL_MS);
         if (wait_rc != 0) ++failed_sleeps;
         else failed_sleeps = 0;
     }
@@ -3818,8 +4359,12 @@ static int permanent_worker(void)
         return 1;
     }
     runtime.executor = 0;
+    control_probe_stop();
 #if defined(AIDNAV_CM_OWNER_RECOVERY) && AIDNAV_CM_OWNER_RECOVERY
-    cm_runtime_stop();
+    while (cm_runtime_stop()!=CMOWN_DONE) {
+        permanent_status(&runtime,"SHUTDOWN_CM_WAIT");
+        if (ms_sleep(AA_PERM_TICK_MS)!=0) {recovery_fault_writer_stop();return 1;}
+    }
 #endif
     r14_focus_close(&runtime.focus);
     send_probe_disconnect_arm(0,0);
@@ -3831,7 +4376,11 @@ static int permanent_worker(void)
     aa_ring_detach(&runtime.output);
 #endif
     aa_ring_detach(&runtime.input);
-    int restored = direct_stop();
+    int restored;
+    while ((restored=direct_stop())==RB_LOCK_FAILED) {
+        permanent_status(&runtime,"SHUTDOWN_ROUTE_WAIT");
+        if (ms_sleep(AA_PERM_TICK_MS)!=0) {recovery_fault_writer_stop();return 1;}
+    }
     if (direct_binding.published && restored != RB_RESTORED) runtime.quarantined = 1;
     if (runtime.terminal && runtime.child_reaped)
         aa_perm_close(&g_perm_map, ppath(AA_PERM_PAGE_FILE));

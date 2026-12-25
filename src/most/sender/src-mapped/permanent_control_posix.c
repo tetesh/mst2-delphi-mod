@@ -248,23 +248,48 @@ int aa_perm_menu_held_publish(const struct aa_menu_reboot_hold *hold, uint32_t o
     return 0;
 }
 
-int aa_perm_disable_requested(const char *path)
+enum aa_perm_disable_state aa_perm_disable_check(const char *path, int *error)
 {
     struct stat info;
-    if (!path || lstat(path, &info) == 0 || errno != ENOENT) return 1;
-    /* ENOENT on an absent ancestor is different from a valid installation
-     * directory with no disable file. Check the direct parent as well. */
+    int failure = EINVAL;
+    if (!path) goto unknown;
+    if (lstat(path, &info) == 0) {
+        if (error) *error = 0;
+        return AA_PERM_DISABLE_PRESENT;
+    }
+    failure = errno;
+    if (failure != ENOENT) goto unknown;
+    /* Absence can be established only while the installation directory exists. */
     char parent[256];
     size_t length = 0;
     while (length < sizeof(parent) && path[length]) {
         parent[length] = path[length];
         ++length;
     }
-    if (!length || length == sizeof(parent)) return 1;
+    failure = EINVAL;
+    if (!length || length == sizeof(parent)) goto unknown;
     while (length && parent[length - 1] != '/') --length;
-    if (length < 2u) return 1;
+    if (length < 2u) goto unknown;
     parent[length - 1u] = 0;
-    return lstat(parent, &info) != 0 || !S_ISDIR(info.st_mode);
+    if (lstat(parent, &info) != 0) {
+        failure = errno;
+        goto unknown;
+    }
+    if (!S_ISDIR(info.st_mode)) {
+        failure = ENOTDIR;
+        goto unknown;
+    }
+    if (error) *error = 0;
+    return AA_PERM_DISABLE_ABSENT;
+unknown:
+    if (error) *error = failure;
+    return AA_PERM_DISABLE_UNKNOWN;
+}
+
+/* Other consumers of this API retain the original fail-closed contract. */
+int aa_perm_disable_requested(const char *path)
+{
+    return aa_perm_disable_check(path, NULL) != AA_PERM_DISABLE_ABSENT;
 }
 
 int aa_perm_reap_child(int pid)

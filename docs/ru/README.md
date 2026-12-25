@@ -6,6 +6,7 @@
 - [Матрица совместимости по ГУ, AID и версии мода](PROJECT-compatibility-matrix.md)
 - [CarPlay на Delphi MST2](PROJECT-carplay.md)
 - [Установка, обновление, удаление и диагностика](PROJECT-user-guide.md)
+- [Выпуск 1.0.5: изменения и проверки](PROJECT-release-1.0.5.md)
 - [Выпуск 1.0.3: изменения и проверки](PROJECT-release-1.0.3.md)
 - [Выпуск 1.0.2](PROJECT-release-1.0.2.md)
 - [Заметки о выпуске 0.0.7](PROJECT-release-0.0.7.md)

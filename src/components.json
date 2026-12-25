@@ -173,12 +173,12 @@
   },
   "other_files": "verbatim source text under src/platform/<firmware_adapter>/runtime/",
   "installer": {
-    "installer-engine": "78bbedabe7d7d86c02cd7ef585f49d67c45e737656b8f035b8d3d85362db5909",
+    "installer-engine": "2252599e82fae846f08f6187e283818a3330d91afe3f725e5959ebebd41f484b",
     "identity-reader": "9b43608e4192445e3da46296b29005665be58a76372c61b9455cd87c69526420",
     "package-io": "849c1bddfca013350331b55578b0762f0ef0cb0f883b4486d29c3366714b7558",
     "diag-collector": "d71b5fb5797977c5bc433d71e68211516d45e10fc7f42eabacd791f89659dfb5"
   },
   "sd_installer": {
-    "installer-engine-sd": "25082c4ece089a1f82608e91045d11f9eb0b4a7f752d3aa86f84c8c2ff62563e"
+    "installer-engine-sd": "038e55771005c0e033a1764bd45cd514e5144d0fe2ee69e302743ae97b2f8e24"
   }
 }

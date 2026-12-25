@@ -112,6 +112,10 @@ final class NativeModMenu implements ViewChangedListener {
     private MenuInformation.Snapshot snapshot;
     private MenuSettings settings;
     private String observedApplyState;
+    private Hashtable serviceProjectionValues;
+    private boolean serviceProcessPending;
+    private boolean serviceProcessRequested;
+    private Object serviceProcessRequest;
     private Page page;
     private String language;
 
@@ -723,6 +727,7 @@ final class NativeModMenu implements ViewChangedListener {
         String locale = configuration == null ? null : configuration.getCurrentGuiLanguage();
         language = MenuCatalog.language(locale);
         snapshot = MenuInformation.read();
+        serviceProjectionValues = null;
         if (host.interruptedSettings != null) {
             settings = host.interruptedSettings;
             host.interruptedSettings = null;
@@ -1034,6 +1039,7 @@ final class NativeModMenu implements ViewChangedListener {
     private void open(Page next) {
         history.add(page);
         page = next;
+        if (MenuService.PROJECTION.equals(next.id)) requestProcessObservation();
         renderPage();
     }
 
@@ -1192,7 +1198,13 @@ final class NativeModMenu implements ViewChangedListener {
     }
 
     private void renderSummary(ArrayList widgets, int width) {
-        Hashtable service = MenuService.detailPage(page.id) ? MenuService.read(page.id) : null;
+        Hashtable service = null;
+        if (MenuService.PROJECTION.equals(page.id)) {
+            startProcessObservation();
+            service = serviceProjectionValues == null ? MenuService.checkingProjection() : serviceProjectionValues;
+        } else if (MenuService.FAILURE.equals(page.id)) {
+            service = MenuService.readFailure();
+        }
         int content = listWidth(width);
         ArrayList rows = new ArrayList();
         for (int i = 0; i < MenuCatalog.ITEMS.length; i++) {
@@ -1208,7 +1220,12 @@ final class NativeModMenu implements ViewChangedListener {
         if (service != null) {
             bottom -= ROW_HEIGHT;
             button(widgets, "RefreshService", text("service.refresh"), "", "", MARGIN, bottom, content,
-                    ROW_HEIGHT, ICON_NONE, false, !saving(), new Runnable() { public void run() { renderPage(); } });
+                    ROW_HEIGHT, ICON_NONE, false, !saving()
+                            && (!MenuService.PROJECTION.equals(page.id) || !serviceProcessPending),
+                    new Runnable() { public void run() {
+                        if (MenuService.PROJECTION.equals(page.id)) requestProcessObservation();
+                        renderPage();
+                    } });
             bottom -= FOOTER_PADDING;
         }
         scrollList(widgets, rows, width, bottom);
@@ -1217,9 +1234,88 @@ final class NativeModMenu implements ViewChangedListener {
     private String serviceValue(Hashtable service, String id) {
         String actual = (String)service.get(id);
         if (actual == null) return text("ui.no_data");
+        if (actual.startsWith("!")) {
+            int slash = actual.indexOf('/');
+            if (slash > 1) return text("service.file." + actual.substring(1, slash)) + ": "
+                    + text("service.reason." + actual.substring(slash + 1));
+        }
+        if ("service.projection.age".equals(id)) {
+            long age = Long.parseLong(actual);
+            String formatted = age < 1000 ? actual + " " + text("service.unit.ms")
+                    : Long.toString(age / 1000) + " " + text("service.unit.seconds");
+            return service.containsKey("_legacy_age")
+                    ? formatted + " (" + text("service.projection.age.legacy") + ")" : formatted;
+        }
         String translationKey = key(id + ".", actual.toLowerCase(Locale.ENGLISH));
         String translated = text(translationKey);
         return translationKey.equals(translated) ? actual : translated;
+    }
+
+    private void requestProcessObservation() {
+        serviceProjectionValues = null;
+        serviceProcessRequest = new Object();
+        serviceProcessRequested = true;
+    }
+
+    private void startProcessObservation() {
+        if (serviceProcessPending || !serviceProcessRequested) return;
+        final Object token = openToken;
+        final Object request = serviceProcessRequest;
+        serviceProcessRequested = false;
+        serviceProcessPending = true;
+        try {
+            Thread worker = new Thread(new Runnable() {
+                public void run() {
+                    Hashtable observed = null;
+                    try {
+                        // Capture once, before the helper samples the clock. Rendering uses these values
+                        // until the operator explicitly requests another observation.
+                        MenuService.ProjectionSnapshot projection = MenuService.readProjection();
+                        Hashtable captured = projection.values(null);
+                        Hashtable process = MenuProcessProbe.observe((String)captured.get("_process_pid"),
+                                (String)captured.get("_process_start"));
+                        observed = projection.values(process);
+                    } catch (RuntimeException error) {
+                        MenuDiagnostics.failure("SERVICE_PROCESS_FAILED", error);
+                    } catch (LinkageError error) {
+                        MenuDiagnostics.failure("SERVICE_PROCESS_FAILED", error);
+                    } catch (OutOfMemoryError error) {
+                        MenuDiagnostics.failure("SERVICE_PROCESS_FAILED", error);
+                    } finally {
+                        final Hashtable result = observed;
+                        host.enqueue(new Runnable() {
+                            public void run() {
+                                serviceProcessPending = false;
+                                if (openToken == token && serviceProcessRequest == request)
+                                    serviceProjectionValues = result == null ? failedServiceObservation() : result;
+                                if (pageChildren != null && page != null && MenuService.PROJECTION.equals(page.id)
+                                        && menuView(desktop) == root && closeReason == null) renderPage();
+                            }
+                        });
+                    }
+                }
+            }, "mst2-service-process");
+            worker.setDaemon(true);
+            worker.start();
+        } catch (RuntimeException error) {
+            serviceProcessFailed(error);
+        } catch (OutOfMemoryError error) {
+            serviceProcessFailed(error);
+        }
+    }
+
+    private void serviceProcessFailed(Throwable error) {
+        serviceProcessPending = false;
+        serviceProjectionValues = failedServiceObservation();
+        MenuDiagnostics.failure("SERVICE_PROCESS_START_FAILED", error);
+    }
+
+    private static Hashtable failedServiceObservation() {
+        Hashtable values = new Hashtable();
+        values.put("service.projection.process", "helper_failed");
+        values.put("service.projection.process_match", "unknown");
+        values.put("service.projection.process_pid", "!process/no_pid");
+        return values;
     }
 
     private void renderHelp(ArrayList widgets, int width) {
@@ -1584,6 +1680,7 @@ final class NativeModMenu implements ViewChangedListener {
         snapshot = null;
         closeReason = null;
         page = null;
+        serviceProjectionValues = null;
         history.clear();
         disposePage(previous);
         if (previous != null) {

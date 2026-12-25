@@ -98,7 +98,8 @@ static struct point scale_point(struct point p, unsigned width, unsigned height)
                           p.y * (int)height * PIXEL_UNITS / GLYPH_HEIGHT};
 }
 
-static void paint_digit(uint8_t *tile, unsigned value, unsigned left, unsigned top,
+static void paint_digit(uint8_t *tile, uint8_t *glyph, unsigned luma,
+                        unsigned value, unsigned left, unsigned top,
                         unsigned width, unsigned height, int radius)
 {
     struct stroke strokes[MAX_STROKES];
@@ -131,8 +132,10 @@ static void paint_digit(uint8_t *tile, unsigned value, unsigned left, unsigned t
                     }
                 }
             }
-            uint8_t *pixel = tile + ((int)top + row) * SPEED_SIGN_SIZE + (int)left + col;
-            *pixel = (uint8_t)((24u * ink + *pixel * (SAMPLES - ink) + SAMPLES / 2) / SAMPLES);
+            unsigned at = ((int)top + row) * SPEED_SIGN_SIZE + (int)left + col;
+            uint8_t *pixel = tile + at;
+            *pixel = (uint8_t)((luma * ink + *pixel * (SAMPLES - ink) + SAMPLES / 2) / SAMPLES);
+            if (glyph && ink > glyph[at]) glyph[at] = (uint8_t)ink;
         }
     }
 }
@@ -142,7 +145,7 @@ static size_t tile_offset(unsigned plane)
     return plane ? LUMA_TILE + (plane - 1) * (LUMA_TILE / 4) : 0;
 }
 
-static void paint_digits(uint8_t *tile, unsigned kmh)
+static void paint_digits(uint8_t *tile, uint8_t *glyph, unsigned kmh, unsigned red)
 {
     unsigned digits = kmh >= 100 ? 3 : kmh >= 10 ? 2 : 1;
     /* The two-digit number occupies about half the sign width and a third
@@ -155,15 +158,16 @@ static void paint_digits(uint8_t *tile, unsigned kmh)
     int radius = digits == 3 ? 7 : 10;
     for (unsigned index = digits; index; --index, kmh /= 10) {
         unsigned x = left + (index - 1) * advance;
-        paint_digit(tile, kmh % 10, x, top, width, height, radius);
+        paint_digit(tile, glyph, red ? 235u : 24u, kmh % 10, x, top, width, height, radius);
     }
 }
 
-static void make_tile(struct speed_sign *sign, unsigned kmh)
+static void make_tile(struct speed_sign *sign, unsigned kmh, unsigned red)
 {
     /* Limited-range YUV. U/V are neutral on the white face and dark digits. */
     static const uint8_t rim[] = {102, 108, 210};
     static const uint8_t face[] = {235, 128, 128};
+    uint8_t glyph[LUMA_TILE] = {0};
     for (unsigned plane = 0; plane < 3; ++plane) {
         unsigned shift = plane != 0;
         unsigned size = SPEED_SIGN_SIZE >> shift;
@@ -191,14 +195,33 @@ static void make_tile(struct speed_sign *sign, unsigned kmh)
                 if (!span.width)
                     span.left = (uint8_t)col;
                 ++span.width;
-                tile[i] = (uint8_t)((face[plane] * white + rim[plane] * (opaque - white) +
+                tile[i] = (uint8_t)(((red ? rim[plane] : face[plane]) * white +
+                                     rim[plane] * (opaque - white) +
                                      opaque / 2) / opaque);
             }
             sign->spans[shift][row] = span;
         }
     }
-    paint_digits(sign->tile, kmh);
+    paint_digits(sign->tile, red ? glyph : NULL, kmh, red);
+    if (red) {
+        /* White glyphs need neutral chroma, not just brighter Y on a red
+         * background. Average their coverage over each 4:2:0 sample. */
+        for (unsigned row = 0; row < SPEED_SIGN_SIZE / 2; ++row) {
+            for (unsigned col = 0; col < SPEED_SIGN_SIZE / 2; ++col) {
+                unsigned at = 2 * row * SPEED_SIGN_SIZE + 2 * col;
+                unsigned ink = glyph[at] + glyph[at + 1] +
+                    glyph[at + SPEED_SIGN_SIZE] + glyph[at + SPEED_SIGN_SIZE + 1];
+                for (unsigned plane = 1; plane < 3; ++plane) {
+                    uint8_t *pixel = sign->tile + tile_offset(plane) +
+                        row * (SPEED_SIGN_SIZE / 2) + col;
+                    *pixel = (uint8_t)((128u * ink + *pixel * (4 * SAMPLES - ink) +
+                                        2 * SAMPLES) / (4 * SAMPLES));
+                }
+            }
+        }
+    }
     sign->cached_kmh = kmh;
+    sign->cached_red = red;
 }
 
 static uint8_t blend_edge(uint8_t sign, uint8_t map, uint8_t coverage)
@@ -254,7 +277,13 @@ static void copy_tile(struct speed_sign *sign, int restore)
 void speed_sign_apply(struct speed_sign *sign, const struct speed_sign_surface *surface,
                       unsigned kmh)
 {
-    if (sign->applied || kmh < 5 || kmh > 160 ||
+    speed_sign_apply_state(sign, surface, kmh, 0);
+}
+
+void speed_sign_apply_state(struct speed_sign *sign, const struct speed_sign_surface *surface,
+                            unsigned kmh, unsigned red)
+{
+    if (sign->applied || red > 1 || kmh < 5 || kmh > 160 ||
         surface->width != FRAME_WIDTH || surface->height != FRAME_HEIGHT)
         return;
     for (unsigned plane = 0; plane < 3; ++plane) {
@@ -267,8 +296,8 @@ void speed_sign_apply(struct speed_sign *sign, const struct speed_sign_surface *
             surface->stride[plane] > SIZE_MAX / height)
             return;
     }
-    if (sign->cached_kmh != kmh)
-        make_tile(sign, kmh);
+    if (sign->cached_kmh != kmh || sign->cached_red != red)
+        make_tile(sign, kmh, red);
     sign->surface = *surface;
     copy_tile(sign, 0);
     sign->applied = 1;
@@ -285,8 +314,14 @@ void speed_sign_restore(struct speed_sign *sign)
 void speed_sign_bake(struct speed_sign *sign, const struct speed_sign_surface *surface,
                      unsigned kmh)
 {
+    speed_sign_bake_state(sign, surface, kmh, 0);
+}
+
+void speed_sign_bake_state(struct speed_sign *sign, const struct speed_sign_surface *surface,
+                           unsigned kmh, unsigned red)
+{
     if (sign->applied)
         return;
-    speed_sign_apply(sign, surface, kmh);
+    speed_sign_apply_state(sign, surface, kmh, red);
     sign->applied = 0;
 }

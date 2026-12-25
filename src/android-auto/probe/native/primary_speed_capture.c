@@ -164,11 +164,12 @@ static void *recognize(void *unused)
             .color = SPEED_LIMIT_BT601_LIMITED,
         };
         int limit;
-        if (speed_limit_detect(&frame, &limit)) {
+        bool red;
+        if (speed_limit_detect_sign(&frame, &limit, &red)) {
             uint64_t now = monotonic_ms();
             if (now >= sample.captured_ms && now - sample.captured_ms < SAMPLE_EXPIRY_MS) {
                 __atomic_fetch_add(&cap_limits, 1u, __ATOMIC_RELAXED);
-                r14_direct_speed_limit((unsigned)limit, sample.captured_ms, sample.generation);
+                r14_direct_speed_sign((unsigned)limit, red, sample.captured_ms, sample.generation);
             } else {
                 __atomic_fetch_add(&cap_expired, 1u, __ATOMIC_RELAXED);
             }

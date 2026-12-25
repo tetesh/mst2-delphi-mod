@@ -113,6 +113,8 @@ Updates preserve the installed video profile and settings. New fields start with
 
 ## Update
 
+Repeating `action=install` with the same version number does not replace installed files and may return `ALREADY_INSTALLED`. A different ZIP with the same number is not an upgrade. To replace that installation, perform a [complete uninstall](#removal), then install again; save any settings you need beforehand.
+
 Complete a saved menu transaction by rebooting without SD before starting an update or rollback. Supported starting versions are listed in the target release notes. If the installed version has a higher version number than the target release, `action=install` will not downgrade it: fully remove the mod in two phases with a compatible SD package first.
 
 1. Read the target release notes and confirm support for your profile and an upgrade from your installed version.

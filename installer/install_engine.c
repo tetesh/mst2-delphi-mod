@@ -3631,6 +3631,7 @@ static int menu_boot(Run *run, Journal *journal, const char *expect, const char 
 }
 
 #include "menu_reboot_handoff.h"
+#include "menu_service_probe.h"
 
 static int menu_entry(int argc, char **argv)
 {
@@ -3802,6 +3803,10 @@ int main(int argc, char **argv)
     Package *package;
     Journal *journal;
     int ok = 0;
+    if (argc > 1 && !strcmp(argv[1], "--menu-service-probe"))
+        return menu_service_entry(argc, argv, 1);
+    if (argc > 1 && !strcmp(argv[1], "--menu-service-probe2"))
+        return menu_service_entry(argc, argv, 2);
     if (argc > 1 && (!strcmp(argv[1], "--menu-boot") || !strcmp(argv[1], "--menu-configure") ||
                     !strcmp(argv[1], "--menu-status") || !strcmp(argv[1], "--menu-reboot-status") ||
                     !strcmp(argv[1], "--menu-reboot-claim") ||

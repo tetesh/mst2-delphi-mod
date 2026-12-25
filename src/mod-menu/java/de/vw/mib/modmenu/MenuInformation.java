@@ -22,6 +22,7 @@ public final class MenuInformation {
     private static final String SETTINGS = "/extbin/apps/mst2-projection.conf";
     private static final String MARKER = "/extbin/apps/mst2-menu-info.conf";
     private static final String APPS_VERSION = "/extbin/apps/cfg/version.txt";
+    private static final String ALPS_PART_NO = "/persistence/phone/ALPS_PartNo";
     private static final String RELEASE_VARIANT_SOURCE = "STD2Plus_EU_VW/metainfo2.txt";
     static final String HMI_0879 = "H29.319.115-201909261449";
     static final String HMI_0883 = "H29.319.120-202003251528";
@@ -41,7 +42,8 @@ public final class MenuInformation {
     private static final String[] IDENTITY = {
         "identity.firmware_train", "identity.mu_version", "identity.part_number",
         "identity.hw_version", "identity.hmi_version", "identity.variant_class",
-        "identity.factory_variant_id", "identity.skin_id", "identity.software_variant"
+        "identity.factory_variant_id", "identity.skin_id", "identity.software_variant",
+        "identity.alps_part_number"
     };
     private static final String[] OEM_SOURCES = {
         "SWDL/ASL list 402", "ConfigurationManager/MU", "ConfigurationManager/PN",
@@ -74,7 +76,7 @@ public final class MenuInformation {
     public static Snapshot read() {
         return read(new File(SETTINGS), new File(MARKER), new File(APPS_VERSION),
                 new String[] {readTrain(), readConfiguration(1), readConfiguration(2),
-                        readHardware(), readConfiguration(4), readConfiguration(5)});
+                        readHardware(), readConfiguration(4), readConfiguration(5)}, new File(ALPS_PART_NO));
     }
 
     public static String[] keys() {
@@ -113,6 +115,11 @@ public final class MenuInformation {
     }
 
     static Snapshot read(File settingsFile, File markerFile, File appsVersionFile, String[] observed) {
+        return read(settingsFile, markerFile, appsVersionFile, observed, null);
+    }
+
+    static Snapshot read(File settingsFile, File markerFile, File appsVersionFile, String[] observed,
+                         File alpsPartNoFile) {
         Snapshot snapshot = new Snapshot();
         for (int i = 0; i < OEM_SOURCES.length; ++i) {
             String value = identityValue(i, observed[i]);
@@ -128,6 +135,10 @@ public final class MenuInformation {
                 releaseVariant == null ? "unavailable" : "matched-release");
         String skin = observed.length > 5 && number(observed[5], 255) > 0 ? observed[5] : null;
         snapshot.put(IDENTITY[7], skin, "ConfigurationManager/SkinID", skin == null ? "unavailable" : "observed");
+        FileRead alps = alpsPartNoFile == null ? new FileRead(null, "unavailable") : readFile(alpsPartNoFile, 32);
+        String alpsPartNo = alpsPartNumber(alps.text);
+        snapshot.put(IDENTITY[9], alpsPartNo, ALPS_PART_NO,
+                alpsPartNo != null ? "recorded-by-phoneserver" : alps.text == null ? alps.status : "invalid-part-number");
 
         FileRead marker = readFile(markerFile, 256);
         Marker installed = parseMarker(marker.text);
@@ -143,6 +154,14 @@ public final class MenuInformation {
         snapshot.diagnostic = new StringBuffer("settings=").append(settingsStatus)
                 .append(" installed=").append(markerStatus).append(" software_class=").append(appsStatus).toString();
         return snapshot;
+    }
+
+    /** PhoneServer writes its unsigned 16-bit AppInit PartNo as decimal text. */
+    private static String alpsPartNumber(String text) {
+        int part = number(text == null ? null : text.trim(), 65535);
+        if (part < 0) return null;
+        String hex = Integer.toHexString(part).toUpperCase(java.util.Locale.ENGLISH);
+        return "0x" + "0000".substring(hex.length()) + hex;
     }
 
     static Snapshot readProjectionSettings() {

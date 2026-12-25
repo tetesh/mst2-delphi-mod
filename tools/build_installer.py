@@ -62,7 +62,8 @@ def main():
             dependencies.append(ROOT / 'installer/vip_database.h')
         if component in ('engine', 'engine-sd'):
             dependencies += [ROOT / path for path in (
-                'installer/menu_reboot_handoff.h', 'src/most/common/menu_reboot_hold.h',
+                'installer/menu_reboot_handoff.h', 'installer/menu_service_probe.h',
+                'src/most/common/menu_reboot_hold.h',
                 'src/most/common/owner_lease.h', 'src/most/common/process_identity.h',
                 'src/launchers/most_launch_status.h')]
         if component == 'engine-sd':

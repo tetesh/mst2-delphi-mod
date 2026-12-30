@@ -43,7 +43,7 @@ Portable builds record the video IDs offered for each HU profile in `MANIFEST.js
 
 The IDs are stable compatibility identifiers. `aid-10` is for the 10.25-inch AID, and `aid-12` targets the 12.3-inch `3G0920791D`. The chosen video profile selects the layout. The head unit is identified automatically. In the complete toolbox package, `config.ini` selects AID on first installation only; later changes use nextGet toolbox on the HU, and updates retain the installed choice. Consult the model and software tables below when choosing a layout. [Video selection](PROJECT-user-guide.md#configuration)
 
-See also the [candidate AID models for geometry testing](#aid-geometry-candidates).
+See [Other AIDs and limitations](#aid-geometry-candidates) for additional models and map-video input restrictions.
 
 <a id="video-1010x376"></a>
 
@@ -66,19 +66,40 @@ CarPlay on `aid-10` accepts the same 1024×384 coded and 1010×376 visible dimen
 
 Video profile [`aid-12`](../../video-profiles/aid-12.json) specifies an **800 × 480** coded and visible area for the 12.3-inch `3G0920791D`, SW `4191`. Android Auto uses the whole 800×480 phone frame and re-encodes it. CarPlay uses the same raster for a separate H.264 stream passed to MOST without re-encoding. [Video selection](PROJECT-user-guide.md#configuration) · [CarPlay geometry](PROJECT-carplay.md)
 
-> EXPERIMENTAL: 12.3-inch AID has not been tested on physical hardware with either Android Auto or Apple CarPlay. Host/stand results are listed separately.
+> EXPERIMENTAL: full Android Auto and Apple CarPlay compatibility has not yet been confirmed for the 12.3-inch candidates listed below.
 
 <a id="aid-geometry-candidates"></a>
+<a id="candidates-for-geometry-testing"></a>
 
-### Candidates for geometry testing
+### Other AIDs and limitations
 
-These are leads from external MIB2 High research. They describe the map input geometry or a related cluster family. Compatibility with this Delphi mod requires a separate check on the exact HU, AID part number and AID software.
+#### Compatibility candidates
 
-| Layout to test | Additional AIDs | Evidence |
+The following clusters are likely candidates based on their generation and MOST video input. This does not establish support by this mod. Verify the complete part number including its suffix, HW/SW and the exact pairing with a supported HU. Working with another project or factory maps does not replace Android Auto and CarPlay validation with this mod.
+
+| Video profile | AID | Evidence |
 |---|---|---|
-| `aid-10` · 1010 × 376 | `5E0920790A` | The external reference measured a 1010 × 376 factory map surface with SW `1691` / HW `508`. [Map-surface measurements](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/research/firmware/MIB2_CLUSTER_DISPLAY_TRANSPORT_KNOWLEDGE_BASE.md#capability-matrix) |
-| `aid-10` · 1010 × 376 | `5F0920790A`, `565920790A` | Related Continental FPK Entry units. The map-input geometry still needs confirmation for these exact parts. [Cluster families](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/testing/COMPATIBILITY_MATRIX.md#cluster-family-capability-summary) |
-| `aid-12` · 800 × 480 | Other suffixes of `3G0920791`, plus `5NA920791` and `5G1920791` families | 800 × 480 is a community reference for this older Continental FPK family. Confirm geometry and MOST/H.264 operation on the exact revision. [Cluster families](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/testing/COMPATIBILITY_MATRIX.md#cluster-family-capability-summary) |
+| `aid-10` · 10.25-inch | `5E0920790A`, SW `1691` / HW `508` | External video input and a 1010 × 376 factory map surface are documented. [Reference](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/research/firmware/MIB2_CLUSTER_DISPLAY_TRANSPORT_KNOWLEDGE_BASE.md#capability-matrix) |
+| `aid-10` · 10.25-inch | `5F0920790A`, `565920790A` | Related Continental FPK Entry generation; confirm the exact input geometry. [Reference](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/testing/COMPATIBILITY_MATRIX.md#cluster-family-capability-summary) |
+| `aid-12` · 12.3-inch | `3G0920791D`, SW `4191` / HW `403` | Candidate for the 800 × 480 layout; full compatibility with this mod is not yet confirmed. |
+| `aid-12` · 12.3-inch | Other revisions of `3G0920791`, plus `5NA920791` and `5G1920791` families | MOST/H.264 map-video input with an 800 × 480 surface is known for this generation. [Reference](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/research/firmware/MIB2_CLUSTER_DISPLAY_TRANSPORT_KNOWLEDGE_BASE.md#capability-matrix) |
+| `aid-12` · 12.3-inch | `5G1920794`, `5G1920795`, `5G1920798` and `3CG920791` families | Listed in the external reference among clusters with MOST video input. [Reference](https://github.com/harman-f/mhi2_altscreen_carplay/blob/main/docs/research/firmware/MIB2_CLUSTER_DISPLAY_TRANSPORT_KNOWLEDGE_BASE.md#oneb1t--vcmostrendermqb) |
+
+A family listing does not establish compatibility for every suffix. This table does not add Škoda or SEAT HU profiles to the installer.
+
+#### 12.3-inch AIDs not recommended for this mod
+
+**Based on the available information, map-video display over MOST is not supported.**
+
+This applies to the following 12.3-inch AID variants. An optical connector and working artwork do not establish map-video support. These findings must not be applied to the tested 10.25-inch clusters with similar part numbers.
+
+| AID | Source |
+|---|---|
+| `5NA920790B`, `5NA920790C` | Owner reports of missing map video despite working artwork and radio logos. [Tiguan](https://cartechnology.co.uk/archive/index.php/thread-65829.html) |
+| `3G0920790C`, `3G0920790D` | Owner reports describing variants without map display. [Passat](https://www.motor-talk.de/forum/active-info-display-nachruesten-t6194423.html?page=49) |
+| `5G1920790A`, SW `3197` | Results of testing with this mod. [Issue #33](https://github.com/tetesh/mst2-delphi-mod/issues/33) |
+
+Forum reports are not a factory specification. For these exact variants, it has not yet been established whether the limitation comes from hardware, software or configuration; a missing decoder must not be presented as proven.
 
 ## Original project configuration
 

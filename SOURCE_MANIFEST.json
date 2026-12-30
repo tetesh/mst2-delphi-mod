@@ -75,7 +75,7 @@
       "bytes": 2633
     },
     "LICENSING.json": {
-      "sha256": "8e3e39e0f88863da74fbc413ae2d265f5bedd1ab1c08961e7bf5bcec76280be2",
+      "sha256": "950abb1d3c0c688ac527f7c51fd485bf6d24a1c1e25d47302494d301788713f6",
       "bytes": 314439
     },
     "README.md": {
@@ -179,8 +179,8 @@
       "bytes": 4768
     },
     "docs/en/PROJECT-compatibility-matrix.md": {
-      "sha256": "87821e65dd9b1b6feccd383c9cf456676a62492ef7af4ba2d02cbda53046292e",
-      "bytes": 10301
+      "sha256": "606a84bdd1921055f266e61f6ef844c3f0f82339408cab7a5cc55534006f6ef6",
+      "bytes": 12146
     },
     "docs/en/PROJECT-contributing.md": {
       "sha256": "95e5a5157768f556cf88e10f21fd5ab7943b5aa22f392821c3f0f734f5dda76c",
@@ -431,8 +431,8 @@
       "bytes": 7738
     },
     "docs/ru/PROJECT-compatibility-matrix.md": {
-      "sha256": "4cc9fd13ba4a905183ae66d90f22a568191eef5fc7476882125f59a9f1e98093",
-      "bytes": 14467
+      "sha256": "958293a16b52fe9b0fe1605bc6cf2b0b4290a03d5737704c45f7faa1a64035c7",
+      "bytes": 17170
     },
     "docs/ru/PROJECT-contributing.md": {
       "sha256": "dbf964b7eae11af158a45730b76d94ebb47cd1f8fc7e6c620e0f19110fb6f218",
